@@ -3,6 +3,13 @@
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
 ## Ngày 2026-11-21 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-21 06:15:** Hoàn tất toàn bộ 4 phân hệ ML & Core theo `plan.md` (Mục 2A):
+  - Phân hệ 1 (`map_vision`): Tích hợp MediaPipe ObjectDetector (`drift_detector.py`), Depth-Anything-V2 Small metric depth với Pinhole calibration (`depth_estimator.py`), cảnh báo rung Haptic & bíp tăng dần (`haptic_alert.py`), và định vị Trilateration đa mốc (`localizer.py`).
+  - Phân hệ 2 (`medicine_ocr` & `vnd_currency`): Tích hợp PaddleOCR PP-OCRv6, bộ phân loại hộp thuốc Lớp 2 MobileLiteDW, Fallback Lớp 3 External Vision API qua `.env` (`medicine_checker.py`), và mô hình MobileNet nhận diện 6 mệnh giá polymer VNĐ kèm kiểm chứng chữ số OCR (`vnd_currency/`).
+  - Phân hệ 3 (`lifestyle_tracker` & `api`): Bộ lọc EMA đếm bước & phát hiện ngã 2 pha (`step_counter.py`), mô hình PyOD IForest/LOF trên dữ liệu 30 ngày (`activity_monitor.py`), WebSocket `/ws/sensors` và `/ws/camera` stream live `VISION_GUIDANCE` (`code/api/server.py`).
+  - Phân hệ 4 (`voice_io` & `sos_engine`): faster-whisper int8 CPU STT tiếng Việt, phân loại ý định, đếm ngược xác minh SOS 15–30s và cảnh báo HTTP/Push (`smart_sos.py`, `notifier.py`).
+  - Phân hệ 5 (`evaluation`): Xây dựng mô-đun `code/evaluation/` (`run_benchmarks.py`) và test `code/test_evaluation.py` tính toán Precision, Recall, F1-Score, độ trễ và xuất báo cáo markdown/json.
+  - Đồng bộ quy trình: Tích chọn checkbox `plan.md`, tạo biên bản `docs/chat_logs/2026-11-21_hoan_thien_ml_core_va_quy_trinh_duc_huy.md`, và chạy lại `tree /F /A > tree.txt`.
 - **[Đức Huy / AI] | 2026-11-21 05:16:** Khởi tạo nền tảng M1 (`m1_env_git_foundation`): tạo nhánh `feature/ml-core-implementation`, cập nhật `.gitignore` (bỏ qua `*.pkl`, `*.joblib`, `*.h5`, `*.keras`, `*.safetensors`, `*.bin`, `.cache/`, `.pytest_cache/`, `build/`, `dist/`), tạo `.env.example` (`L1–L33`, không chứa secret thật) và `models/.gitkeep`, cập nhật `code/requirements.txt` (`L1–L33`, chốt 25 gói tương thích Python 3.11 CPU), bổ sung mục 3 kiểm tra giấy phép mã nguồn mở vào `docs/repo_reviews/REVIEW_TONG_HOP_CORE_REPOS.md`, và đồng bộ `tree.txt`.
 
 ## Ngày 2026-11-21 (`feature/core-skeleton-and-data-guide`)

@@ -47,7 +47,10 @@ def validate_sensor_payload(payload: Any) -> Tuple[Optional[Dict[str, Any]], Opt
             return None, err
         clean[axis] = val
 
-    unit_raw = str(payload.get("unit", "m/s2")).strip().lower()
+    raw_unit = payload.get("unit", "m/s2")
+    unit_raw = "m/s2" if raw_unit is None else str(raw_unit).strip().lower()
+    if unit_raw in {"m/s²", "m/s^2", "ms2"}:
+        unit_raw = "m/s2"
     if unit_raw not in VALID_UNITS:
         return None, f"Đơn vị '{unit_raw}' không hợp lệ (chỉ hỗ trợ 'm/s2' hoặc 'g')."
     clean["unit"] = unit_raw
@@ -95,7 +98,16 @@ class PhoneSensorStepCounter:
         min_step_interval_sec: float = 0.30,
         ema_alpha: float = 0.45,
         unit: str = "m/s2",
+        adaptive_threshold: bool = True,
+        min_step_prominence: float = 1.0,
+        fall_max_window_sec: float = 2.5,
     ):
+        unit_norm = str(unit).strip().lower()
+        if unit_norm in {"m/s²", "m/s^2", "ms2"}:
+            unit_norm = "m/s2"
+        if unit_norm not in VALID_UNITS:
+            raise ValueError(f"Đơn vị '{unit}' không hợp lệ (chỉ hỗ trợ 'm/s2' hoặc 'g').")
+
         self.stride_length_m = stride_length_m
         self.step_peak_threshold = step_peak_threshold
         self.step_reset_threshold = step_reset_threshold
@@ -103,7 +115,10 @@ class PhoneSensorStepCounter:
         self.fall_stillness_window_sec = fall_stillness_window_sec
         self.min_step_interval_sec = min_step_interval_sec
         self.ema_alpha = ema_alpha
-        self.unit = unit
+        self.unit = unit_norm
+        self.adaptive_threshold = adaptive_threshold
+        self.min_step_prominence = min_step_prominence
+        self.fall_max_window_sec = fall_max_window_sec
 
         self.total_steps = 0
         self._filtered_mag: Optional[float] = None
@@ -111,6 +126,23 @@ class PhoneSensorStepCounter:
         self._last_step_ts: Optional[float] = None
         self._impact_candidate_ts: Optional[float] = None
         self._impact_still_samples = 0
+        self._baseline_mag = GRAVITY_MS2
+        self._recent_valley_mag = GRAVITY_MS2
+        self._last_sample_ts: Optional[float] = None
+        self._post_impact_active_samples = 0
+
+    def reset(self) -> None:
+        """Đặt lại toàn bộ bộ đếm bước, bộ lọc EMA và trạng thái phát hiện té ngã."""
+        self.total_steps = 0
+        self._filtered_mag = None
+        self._was_above = False
+        self._last_step_ts = None
+        self._impact_candidate_ts = None
+        self._impact_still_samples = 0
+        self._baseline_mag = GRAVITY_MS2
+        self._recent_valley_mag = GRAVITY_MS2
+        self._last_sample_ts = None
+        self._post_impact_active_samples = 0
 
     def process_sample(
         self,
@@ -121,53 +153,120 @@ class PhoneSensorStepCounter:
         unit: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Xử lý từng mẫu gia tốc (ax, ay, az) theo thời gian thực."""
-        active_unit = (unit or self.unit).lower()
+        raw_unit = unit if unit is not None else self.unit
+        active_unit = str(raw_unit).strip().lower()
+        if active_unit in {"m/s²", "m/s^2", "ms2"}:
+            active_unit = "m/s2"
+        if active_unit not in VALID_UNITS:
+            raise ValueError(f"Đơn vị '{raw_unit}' không hợp lệ (chỉ hỗ trợ 'm/s2' hoặc 'g').")
+
         scale = GRAVITY_MS2 if active_unit == "g" else 1.0
         raw_mag = math.sqrt(ax * ax + ay * ay + az * az) * scale
 
-        # 1. Lọc nhiễu EMA (low-pass) cho đếm bước chân
-        if self._filtered_mag is None:
+        now_ts = float(timestamp_sec) if timestamp_sec is not None else time.monotonic()
+
+        # Bảo vệ khi client kết nối lại hoặc đồng hồ timestamp lùi về trước
+        if self._last_sample_ts is not None and now_ts < self._last_sample_ts:
+            self._last_step_ts = None
+            self._filtered_mag = None
+            self._was_above = False
+            self._impact_candidate_ts = None
+            self._impact_still_samples = 0
+            self._post_impact_active_samples = 0
+            self._baseline_mag = GRAVITY_MS2
+            self._recent_valley_mag = GRAVITY_MS2
+
+        dt = 0.1 if self._last_sample_ts is None else (now_ts - self._last_sample_ts)
+        self._last_sample_ts = now_ts
+
+        # 1. Lọc nhiễu EMA theo khoảng thời gian dt (low-pass) cho đếm bước chân
+        if self.ema_alpha >= 1.0:
             self._filtered_mag = raw_mag
+        elif self._filtered_mag is None or dt > 1.0:
+            self._filtered_mag = raw_mag
+            self._recent_valley_mag = min(raw_mag, GRAVITY_MS2)
+            if raw_mag < self.fall_impact_threshold:
+                self._baseline_mag = min(max(raw_mag, 8.0), 16.0)
         else:
-            self._filtered_mag = self.ema_alpha * raw_mag + (1.0 - self.ema_alpha) * self._filtered_mag
+            dt_clamped = min(max(dt, 0.01), 0.30)
+            alpha_eff = 1.0 - (1.0 - self.ema_alpha) ** (dt_clamped / 0.1)
+            self._filtered_mag = alpha_eff * raw_mag + (1.0 - alpha_eff) * self._filtered_mag
         filt_mag = self._filtered_mag
 
-        now_ts = timestamp_sec if timestamp_sec is not None else time.monotonic()
+        if self.ema_alpha < 1.0 and raw_mag < self.fall_impact_threshold:
+            clamped_bg = min(max(raw_mag, 8.0), 16.0)
+            dt_bg = min(max(dt, 0.01), 0.30)
+            bg_alpha = 1.0 - (1.0 - 0.08) ** (dt_bg / 0.1)
+            self._baseline_mag = bg_alpha * clamped_bg + (1.0 - bg_alpha) * self._baseline_mag
+            self._recent_valley_mag = min(self._recent_valley_mag, filt_mag)
 
-        # 2. Phát hiện nghi té ngã 2 pha (không kích hoạt chỉ từ 1 mẫu va đập đơn lẻ)
+        # 2. Phát hiện nghi té ngã 2 pha (kiểm tra timeout và vận động tích cực trước khi chốt bất động)
         fall_suspected = False
         activity_state = "STILL"
-        if raw_mag >= self.fall_impact_threshold:
-            if self._impact_candidate_ts is None:
+        is_impact_spike = raw_mag >= self.fall_impact_threshold
+
+        if is_impact_spike:
+            if (
+                self._impact_candidate_ts is None
+                or ((now_ts - self._impact_candidate_ts) > 0.35 and self._impact_still_samples == 0)
+            ):
                 self._impact_candidate_ts = now_ts
                 self._impact_still_samples = 0
+                self._post_impact_active_samples = 0
             activity_state = "IMPACT_CANDIDATE"
         elif self._impact_candidate_ts is not None:
             elapsed_since_impact = now_ts - self._impact_candidate_ts
-            is_still_post_impact = 8.0 <= raw_mag <= 11.5
-            if is_still_post_impact:
+            if elapsed_since_impact < 0 or elapsed_since_impact > self.fall_max_window_sec:
+                # Hết cửa sổ theo dõi -> hủy ứng viên va đập cũ
+                self._impact_candidate_ts = None
+                self._impact_still_samples = 0
+                self._post_impact_active_samples = 0
+            elif 8.0 <= raw_mag <= 11.5:
                 self._impact_still_samples += 1
                 if elapsed_since_impact >= self.fall_stillness_window_sec and self._impact_still_samples >= 2:
                     fall_suspected = True
                     activity_state = "FALL_SUSPECTED"
                     self._impact_candidate_ts = None
                     self._impact_still_samples = 0
+                    self._post_impact_active_samples = 0
+                    self._was_above = False
                 else:
                     activity_state = "IMPACT_CANDIDATE"
-            elif elapsed_since_impact > 2.5:
-                # Hết cửa sổ theo dõi nhưng người dùng vẫn cử động bình thường -> xóa nghi ngờ
-                self._impact_candidate_ts = None
+            else:
+                # Vận động tích cực sau va đập (nhặt điện thoại / tiếp tục đi) -> hủy bất động & xóa nghi ngờ
+                self._post_impact_active_samples += 1
                 self._impact_still_samples = 0
+                if self._post_impact_active_samples >= 2 or (elapsed_since_impact > 0.35 and raw_mag >= 11.8):
+                    self._impact_candidate_ts = None
+                    self._post_impact_active_samples = 0
+                else:
+                    activity_state = "IMPACT_CANDIDATE"
 
-        # 3. Đếm bước chân trên tín hiệu đã lọc nhiễu + khoảng trễ tối thiểu giữa 2 bước
+        # 3. Đếm bước chân trên tín hiệu đã lọc + ngưỡng thích nghi + độ nổi bật (prominence) + chặn xung va đập
+        if self.adaptive_threshold and self.ema_alpha < 1.0:
+            dyn_peak = max(self.step_peak_threshold - 0.85, self._baseline_mag + 0.55)
+            dyn_reset = max(self.step_reset_threshold - 0.50, self._baseline_mag - 0.10)
+            prominence_ok = (filt_mag - self._recent_valley_mag) >= self.min_step_prominence
+        else:
+            dyn_peak = self.step_peak_threshold
+            dyn_reset = self.step_reset_threshold
+            prominence_ok = True
+
         enough_gap = self._last_step_ts is None or (now_ts - self._last_step_ts) >= self.min_step_interval_sec
         step_detected = False
-        if filt_mag >= self.step_peak_threshold and not self._was_above and enough_gap:
+        if (
+            not is_impact_spike
+            and filt_mag >= dyn_peak
+            and prominence_ok
+            and not self._was_above
+            and enough_gap
+        ):
             self.total_steps += 1
             step_detected = True
             self._was_above = True
             self._last_step_ts = now_ts
-        elif filt_mag <= self.step_reset_threshold:
+            self._recent_valley_mag = filt_mag
+        elif filt_mag <= dyn_reset:
             self._was_above = False
 
         if activity_state == "STILL":

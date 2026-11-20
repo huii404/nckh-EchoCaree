@@ -1,10 +1,10 @@
 """
 Bộ máy OCR trích xuất thông tin hộp/vỉ/đơn thuốc tiếng Việt & tiếng Anh.
-Khung sườn tích hợp: PaddlePaddle/PaddleOCR (Apache-2.0).
+Khung sườn tích hợp: PaddlePaddle/PaddleOCR (Apache-2.0, chưa nạp model thật).
 """
 
 import re
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 
 
 class MedicineOCREngine:
@@ -16,7 +16,7 @@ class MedicineOCREngine:
         self.ocr = None
         # TODO: Khởi tạo PaddleOCR(use_angle_cls=use_angle_cls, lang=lang)
         # Tham khảo repo: https://github.com/PaddlePaddle/PaddleOCR
-        self.exp_keywords = [r"hsd", r"exp", r"hạn\s*dùng", r"ngày\s*hết\s*hạn"]
+        self.exp_keywords = [r"\bhsd\b", r"\bexp\b", r"hạn\s*dùng", r"ngày\s*hết\s*hạn"]
         self.dosage_patterns = [
             r"(\d+(?:\.\d+)?\s*(?:mg|g|ml|mcg))",
             r"(\d+\s*viên(?:\s*/\s*ngày)?)",
@@ -43,7 +43,11 @@ class MedicineOCREngine:
             "is_valid_format": False,
         }
 
-        date_pattern = r"(?:0?[1-9]|[12][0-9]|3[01])?[/.-]?(?:0?[1-9]|1[012])[/.-](?:20\d{2}|\d{2})"
+        # Regex chặt hơn: khớp DD/MM/YYYY, DD/MM/YY hoặc MM/YYYY, MM/YY với biên từ rõ ràng
+        date_pattern = (
+            r"\b(?:(?:0?[1-9]|[12][0-9]|3[01])[/.-](?:0?[1-9]|1[0-2])[/.-](?:20\d{2}|\d{2})"
+            r"|(?:0?[1-9]|1[0-2])[/.-](?:20\d{2}|\d{2}))\b"
+        )
         for line in raw_lines:
             if any(re.search(kw, line.lower()) for kw in self.exp_keywords):
                 match = re.search(date_pattern, line)

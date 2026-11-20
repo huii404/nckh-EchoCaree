@@ -4,6 +4,7 @@ G:.
 |   .gitignore
 |   LICENSE.md
 |   note.txt
+|   plan.md
 |   quy_tac_lam_viec.md
 |   README.md
 |   tree.txt
@@ -13,22 +14,35 @@ G:.
 +---code
 |   |   main_pipeline.py
 |   |   requirements.txt
+|   |   test_skeleton.py
 |   |   
 |   +---api
+|   |   |   event_logger.py
 |   |   |   server.py
 |   |   |   __init__.py
 |   |   |   
 |   |   \---__pycache__
+|   |           event_logger.cpython-311.pyc
+|   |           event_logger.cpython-314.pyc
+|   |           server.cpython-311.pyc
 |   |           server.cpython-314.pyc
+|   |           __init__.cpython-311.pyc
+|   |           __init__.cpython-314.pyc
 |   |           
 |   +---lifestyle_tracker
 |   |   |   activity_monitor.py
+|   |   |   simulate_phone_sensors.py
 |   |   |   step_counter.py
 |   |   |   __init__.py
 |   |   |   
 |   |   \---__pycache__
+|   |           activity_monitor.cpython-311.pyc
 |   |           activity_monitor.cpython-314.pyc
+|   |           simulate_phone_sensors.cpython-314.pyc
+|   |           step_counter.cpython-311.pyc
 |   |           step_counter.cpython-314.pyc
+|   |           __init__.cpython-311.pyc
+|   |           __init__.cpython-314.pyc
 |   |           
 |   +---map_vision
 |   |   |   depth_estimator.py
@@ -37,9 +51,13 @@ G:.
 |   |   |   __init__.py
 |   |   |   
 |   |   \---__pycache__
+|   |           depth_estimator.cpython-311.pyc
 |   |           depth_estimator.cpython-314.pyc
+|   |           drift_detector.cpython-311.pyc
 |   |           drift_detector.cpython-314.pyc
+|   |           localizer.cpython-311.pyc
 |   |           localizer.cpython-314.pyc
+|   |           __init__.cpython-311.pyc
 |   |           __init__.cpython-314.pyc
 |   |           
 |   +---medicine_ocr
@@ -48,8 +66,12 @@ G:.
 |   |   |   __init__.py
 |   |   |   
 |   |   \---__pycache__
+|   |           medicine_checker.cpython-311.pyc
 |   |           medicine_checker.cpython-314.pyc
+|   |           ocr_engine.cpython-311.pyc
 |   |           ocr_engine.cpython-314.pyc
+|   |           __init__.cpython-311.pyc
+|   |           __init__.cpython-314.pyc
 |   |           
 |   +---sos_engine
 |   |   |   notifier.py
@@ -57,8 +79,12 @@ G:.
 |   |   |   __init__.py
 |   |   |   
 |   |   \---__pycache__
+|   |           notifier.cpython-311.pyc
 |   |           notifier.cpython-314.pyc
+|   |           smart_sos.cpython-311.pyc
 |   |           smart_sos.cpython-314.pyc
+|   |           __init__.cpython-311.pyc
+|   |           __init__.cpython-314.pyc
 |   |           
 |   +---voice_io
 |   |   |   stt_engine.py
@@ -66,11 +92,17 @@ G:.
 |   |   |   __init__.py
 |   |   |   
 |   |   \---__pycache__
+|   |           stt_engine.cpython-311.pyc
 |   |           stt_engine.cpython-314.pyc
+|   |           tts_engine.cpython-311.pyc
 |   |           tts_engine.cpython-314.pyc
+|   |           __init__.cpython-311.pyc
+|   |           __init__.cpython-314.pyc
 |   |           
 |   \---__pycache__
+|           main_pipeline.cpython-311.pyc
 |           main_pipeline.cpython-314.pyc
+|           test_skeleton.cpython-314.pyc
 |           
 +---configs
 |       indoor_map_sample.json
@@ -79,6 +111,7 @@ G:.
 +---docs
 |   |   02_uoc_luong_khoang_cach_camera.md
 |   |   03_du_lieu_va_nguon_train_data.md
+|   |   04_giao_thuc_cam_bien_dien_thoai.md
 |   |   CHANGELOG_CODE.md
 |   |   
 |   +---chat_logs
@@ -92,6 +125,10 @@ G:.
 |   |       04_training_pipeline.md
 |   |       05_ui_nguoi_giam_ho_va_ket_noi_dien_thoai.md
 |   |       
+|   +---noi-quy
+|   |       Mau1_HoSoMoTa_BangA.docx
+|   |       The-le-Cuoc-thi-Sang-tao-cung-AI-2026.docx
+|   |       
 |   \---repo_reviews
 |       |   REVIEW_TONG_HOP_CORE_REPOS.md
 |       |   
@@ -104,15 +141,21 @@ G:.
 |               yzhao062_pyod_README.md
 |               
 +---models
-\---train_data
-    |   README.md
-    |   
-    +---labels
-    +---processed
-    |   +---lifestyle_features
-    |   \---map_features
-    +---raw
-    |   +---indoor_maps
-    |   +---lifestyle_logs
-    |   \---medicine_boxes
-    \---scripts
++---train_data
+|   |   README.md
+|   |   
+|   +---labels
+|   +---processed
+|   |   +---lifestyle_features
+|   |   \---map_features
+|   +---raw
+|   |   +---indoor_maps
+|   |   +---lifestyle_logs
+|   |   \---medicine_boxes
+|   \---scripts
+\---web_caregiver
+        app.js
+        index.html
+        phone_sensor.html
+        styles.css
+        

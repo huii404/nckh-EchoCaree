@@ -1,6 +1,6 @@
 """
 Bộ điều phối trung tâm (Orchestrator) cho hệ thống hỗ trợ người khiếm thị
-theo định hướng Web – App – Theo dõi Lối sống & Smart SOS.
+theo định hướng Web – App – Theo dõi Lối sống & Smart SOS (Phiên bản Khung Demo).
 """
 
 import json
@@ -25,7 +25,7 @@ class BlindAssistPipeline:
         self.map_path = map_path
         self.config = json.loads(Path(config_path).read_text(encoding="utf-8"))
 
-        # 1. Map Vision & Indoor Localization
+        # 1. Map Vision & Indoor Localization (khung sườn)
         self.drift_detector = MapDriftDetector(reference_map_path=map_path)
         self.depth_estimator = MetricDepthEstimator()
         self.localizer = IndoorLandmarkLocalizer(reference_map_path=map_path)
@@ -67,7 +67,7 @@ class BlindAssistPipeline:
         return self.tts.speak(f"Đã nhận lệnh '{command_text}'. Lối đi an toàn.{pos_text}")
 
     def handle_medicine_scan(self, raw_lines: List[str], ocr_confidence: float = 1.0) -> Dict[str, Any]:
-        """Luồng nhận diện & kiểm tra an toàn thuốc (Hybrid 3 lớp)."""
+        """Luồng nhận diện & kiểm tra an toàn thuốc."""
         result = self.medicine_checker.evaluate_medicine(raw_lines=raw_lines, ocr_confidence=ocr_confidence)
         self.tts.speak(result["voice_prompt"])
         return result
@@ -95,10 +95,26 @@ class BlindAssistPipeline:
             )
         return status
 
-    def handle_fall_or_sos(self, trigger_reason: str, gps: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
-        """Kích hoạt Smart SOS và leo thang nếu hết thời gian xác minh."""
-        self.sos_engine.start_verification(trigger_reason=trigger_reason, gps=gps)
-        result = self.sos_engine.escalate_sos()
+    def handle_fall_or_sos(
+        self,
+        trigger_reason: str,
+        gps: Optional[Dict[str, float]] = None,
+        force_escalate: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Kích hoạt quy trình Smart SOS:
+        - Mặc định CHỈ bắt đầu đếm ngược xác minh 15–30s và hỏi thăm bằng giọng nói.
+        - Chỉ leo thang khi gọi `escalate_if_expired()` sau khi hết hạn hoặc khi `force_escalate=True`.
+        """
+        verify_state = self.sos_engine.start_verification(trigger_reason=trigger_reason, gps=gps)
+        self.tts.speak(verify_state["prompt"])
+        if force_escalate:
+            return self.escalate_if_expired(force=True)
+        return verify_state
+
+    def escalate_if_expired(self, force: bool = False) -> Dict[str, Any]:
+        """Kiểm tra hết hạn xác minh ở backend; chỉ phát còi & gửi SOS khi đã hết giờ hoặc force=True."""
+        result = self.sos_engine.escalate_sos(force=force)
         if result["status"] == "ESCALATED":
             self.tts.play_emergency_siren(result["local_alarm_text"])
         return result

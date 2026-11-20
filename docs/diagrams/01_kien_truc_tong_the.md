@@ -1,50 +1,55 @@
-# Sơ đồ 1: Kiến trúc Tổng thể Hệ thống (Mermaid)
+# Sơ đồ 1: Kiến trúc Tổng thể Hệ thống (Web – App – Lifestyle – Python ML)
 
 ```mermaid
 flowchart LR
-    subgraph INPUT["1. ĐẦU VÀO & CẢM BIẾN"]
-        V["Giọng nói & Âm thanh nền<br/>(Lệnh, từ khóa SOS, khàn tiếng, ho)"]
+    subgraph INPUT["1. ĐẦU VÀO PHẦN MỀM & THIẾT BỊ SẴN CÓ"]
+        V["Giọng nói người dùng<br/>(Lệnh tìm đồ, chỉ đường, từ khóa SOS)"]
         C["Camera & Sơ đồ nhà<br/>(Hộp/đơn thuốc, đồ vật, Map)"]
-        SW["Đồng hồ thông minh (BLE)<br/>(Nhịp tim, Huyết áp, Té ngã)"]
-        MP["Hồ sơ y tế số<br/>(Nhóm máu, bệnh nền, dị ứng)"]
+        LS["Dữ liệu Lối sống (App / Điện thoại)<br/>(Số km/bước đi mỗi ngày, khung giờ<br/>thức dậy/ngủ, cảm biến té ngã điện thoại)"]
+        MP["Hồ sơ y tế số & Cấu hình<br/>(Nhóm máu, bệnh nền, dị ứng,<br/>thói quen sinh hoạt chuẩn)"]
     end
 
-    subgraph CORE["2. PYTHON ML CORE (AI LOCAL - PERMISSIVE LICENSE)"]
-        STT["SYSTRAN/faster-whisper (MIT)<br/>STT & Từ khóa khẩn cấp"]
-        OCR["PaddlePaddle/PaddleOCR (Apache-2.0)<br/>Đọc hộp & đơn thuốc"]
+    subgraph CORE["2. PYTHON ML & BACKEND CORE (PERMISSIVE LICENSE)"]
+        API_GW["fastapi/fastapi (MIT)<br/>Web/App REST & WebSocket API"]
+        STT["SYSTRAN/faster-whisper (MIT)<br/>Nhận diện giọng nói & từ khóa SOS"]
+        OCR["PaddlePaddle/PaddleOCR (Apache-2.0)<br/>Đọc hộp & đơn thuốc tiếng Việt"]
         VIS["MediaPipe + Depth-Anything-V2 (Apache-2.0)<br/>Nhận diện đồ vật & Đo khoảng cách (mét)"]
-        AUD["Librosa + SpeechBrain (ISC / Apache-2.0)<br/>Phân tích tiếng ho & sắc thái giọng"]
-        BLE["hbldh/bleak (MIT)<br/>Đọc GATT nhịp tim / huyết áp"]
-        SOS["Smart SOS Engine<br/>Xác minh 15-30s & Lọc báo giả"]
+        LIFE["yzhao062/pyod (BSD-2-Clause)<br/>Theo dõi lối sống & phát hiện bất thường<br/>(quá giờ dậy, ít vận động, bất động lâu)"]
+        SOS["Smart SOS Engine<br/>Xác minh 15-30s & Lọc báo động giả"]
     end
 
-    subgraph CLOUD["3. WEB / APP BACKEND & EXTERNAL API"]
-        API["External AI API<br/>(Giảm tải NLP & ngữ cảnh phức tạp)"]
-        DB["Nhật ký Y tế & Bản đồ<br/>(Uống thuốc 2 chiều, lịch sử sinh tồn)"]
+    subgraph CLOUD["3. WEB / APP QUẢN LÝ NGƯỜI THÂN"]
+        EXT["External AI API<br/>(Giảm tải NLP & tổng hợp báo cáo)"]
+        DB["Cơ sở dữ liệu Nhật ký<br/>(Lịch uống thuốc 2 chiều,<br/>biểu đồ km/ngày & giờ ngủ/thức)"]
     end
 
     subgraph OUTPUT["4. ĐẦU RA & CẢNH BÁO"]
-        TTS["Phản hồi tại chỗ (TTS + Còi)<br/>Chỉ dẫn mét, đọc thuốc, đọc hồ sơ cấp cứu"]
-        CARE["Smart SOS Đa tầng<br/>Gửi GPS + Sinh tồn + Hồ sơ y tế<br/>theo thứ tự ưu tiên tới người thân"]
+        TTS["Phản hồi tại chỗ (Giọng nói + Còi)<br/>Chỉ dẫn mét, đọc thuốc, nhắc uống thuốc,<br/>nhắc vận động & đọc hồ sơ cấp cứu"]
+        CARE["Smart SOS Đa tầng & Báo cáo<br/>Gửi GPS + Hồ sơ y tế số theo thứ tự ưu tiên<br/>và nhật ký lối sống cho người thân"]
     end
 
     V --> STT
-    V --> AUD
     C --> OCR
     C --> VIS
-    SW --> BLE
+    LS --> LIFE
     MP --> SOS
+    MP --> LIFE
+
+    STT --> API_GW
+    OCR --> API_GW
+    VIS --> API_GW
+    LIFE --> API_GW
 
     STT --> SOS
-    AUD --> SOS
-    BLE --> SOS
+    LIFE -->|"Bất thường sinh hoạt / Té ngã"| SOS
     VIS --> TTS
     OCR --> TTS
     OCR --> DB
-    BLE --> DB
+    LIFE --> DB
 
-    CORE <--> API
-    SOS -->|"Cảnh báo sớm / Còi tại chỗ"| TTS
+    API_GW <--> EXT
+    API_GW <--> DB
+    SOS -->|"Hỏi thăm / Còi tại chỗ"| TTS
     SOS -->|"Không phản hồi sau 15-30s"| CARE
     DB --> CARE
 ```

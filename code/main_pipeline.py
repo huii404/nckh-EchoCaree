@@ -1,64 +1,53 @@
 """
-Bộ điều phối trung tâm (Orchestrator) cho hệ thống hỗ trợ người khiếm thị & giám sát y tế.
-Chạy 3 luồng song song:
-1. Voice & Map Navigation (On-demand)
-2. Medical Audio Monitoring (Background: Cough / Respiratory)
-3. Vibration / IMU Safety Interrupt
+Bộ điều phối trung tâm (Orchestrator) cho hệ thống hỗ trợ người khiếm thị
+theo định hướng Web – App – Theo dõi Lối sống & Smart SOS.
 """
 
-import time
-import threading
-from audio_health.feature_librosa import extract_mel_spectrogram
+import json
+from pathlib import Path
 from map_vision.drift_detector import check_map_drift
-from alerts.notifier import CaregiverNotifier
+from lifestyle_tracker.activity_monitor import LifestyleMonitor
+from sos_engine.notifier import CaregiverNotifier
 
 
 class BlindAssistPipeline:
-    def __init__(self, map_path: str, caregiver_endpoint: str):
+    def __init__(self, config_path: str, map_path: str, caregiver_endpoint: str):
         self.map_path = map_path
+        config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+        self.lifestyle = LifestyleMonitor(config.get("lifestyle_baseline", {}))
         self.notifier = CaregiverNotifier(endpoint=caregiver_endpoint)
-        self.running = False
-        self.cough_count_window = 0
 
-    def run_medical_audio_loop(self):
-        """Luồng nền: thu âm 2s, trích Mel-Spectrogram và kiểm tra tiếng ho."""
-        while self.running:
-            # TODO: Kết nối micro thực tế (sounddevice / pyaudio)
-            # mel = extract_mel_spectrogram(audio_buffer, sr=16000)
-            # prob = cough_model.predict(mel)
-            time.sleep(2.0)
-
-    def handle_voice_navigation(self, command_text: str):
+    def handle_voice_navigation(self, command_text: str) -> str:
         """Luồng định hướng: nhận lệnh giọng nói và đối chiếu bản đồ."""
         drift_result = check_map_drift(self.map_path, current_frame=None)
         if drift_result["has_drift"]:
             return f"Cảnh báo: {drift_result['message']}"
         return f"Đã nhận lệnh '{command_text}'. Lối đi an toàn."
 
-    def handle_vibration_interrupt(self, vibration_level: float, threshold: float = 2.5):
-        """Luồng ngắt cảm biến độ rung: cảnh báo va vấp / té ngã."""
-        if vibration_level >= threshold:
+    def check_lifestyle_status(self, distance_km: float, inactive_minutes: int) -> dict:
+        """Luồng theo dõi lối sống: km/ngày, khung giờ sinh hoạt & phát hiện bất thường."""
+        status = self.lifestyle.evaluate_daily_activity(distance_km, inactive_minutes)
+        if status["has_anomaly"]:
             self.notifier.send_alert(
-                alert_type="FALL_OR_COLLISION",
-                message=f"Phát hiện rung chấn mạnh ({vibration_level:.2f}g). Cần kiểm tra ngay!",
+                alert_type="LIFESTYLE_ANOMALY",
+                message="; ".join(status["alerts"]),
             )
+        return status
 
-    def start(self):
-        self.running = True
-        audio_thread = threading.Thread(target=self.run_medical_audio_loop, daemon=True)
-        audio_thread.start()
-        print("[Pipeline] Hệ thống đã khởi động (Voice + Map + Medical Audio + Safety).")
-
-    def stop(self):
-        self.running = False
-        print("[Pipeline] Hệ thống đã dừng.")
+    def handle_fall_or_sos(self, trigger_reason: str):
+        """Kích hoạt Smart SOS sau khi hết thời gian xác minh 15–30s."""
+        self.notifier.send_alert(
+            alert_type="SMART_SOS",
+            message=f"Kích hoạt SOS ({trigger_reason}). Gửi GPS & Hồ sơ y tế số theo thứ tự ưu tiên.",
+        )
 
 
 if __name__ == "__main__":
+    base = Path(__file__).resolve().parent.parent
     app = BlindAssistPipeline(
-        map_path="../train_data/raw/indoor_maps/sample_map.json",
+        config_path=str(base / "configs" / "medical_profile_sample.json"),
+        map_path=str(base / "train_data" / "raw" / "indoor_maps" / "sample_map.json"),
         caregiver_endpoint="https://api.example.com/alerts",
     )
-    app.start()
     print(app.handle_voice_navigation("Tìm đường ra cửa"))
-    app.stop()
+    print(app.check_lifestyle_status(distance_km=1.4, inactive_minutes=30))

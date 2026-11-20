@@ -1,0 +1,34 @@
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+
+# Personal user data & real medical profiles (keep only *_sample.json)
+configs/*.json
+!configs/*_sample.json
+train_data/raw/*
+!train_data/raw/.gitkeep
+train_data/processed/*
+!train_data/processed/.gitkeep
+
+# Python & ML artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+models/*.onnx
+models/*.tflite
+models/*.pth
+models/*.pt
+*.log
+
+# OS & Office temp files
+~$*.docx
+~$*.xlsx
+.DS_Store
+Thumbs.db

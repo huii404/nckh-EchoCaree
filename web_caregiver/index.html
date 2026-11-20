@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wayfinder Caregiver — Dashboard Người Giám Hộ</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">WF</div>
+      <div>
+        <h1>Wayfinder Caregiver</h1>
+        <p class="subtitle">Theo dõi Lối sống, Thuốc &amp; Smart SOS (Dữ liệu động từ JSON/WebSocket)</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span id="connectionBadge" class="badge badge-neutral">Đang kết nối...</span>
+      <button id="refreshBtn" class="btn btn-secondary" type="button">Làm mới</button>
+    </div>
+  </header>
+
+  <!-- Thanh điều hướng Tab gọn gàng (Responsive Mobile & Desktop) -->
+  <nav class="tabbar" aria-label="Điều hướng phân hệ">
+    <button class="tab-btn active" data-tab="overview" type="button">Tổng quan</button>
+    <button class="tab-btn" data-tab="lifestyle" type="button">Lối sống</button>
+    <button class="tab-btn" data-tab="medicine" type="button">Thuốc &amp; Y tế</button>
+    <button class="tab-btn" data-tab="logs" type="button">Nhật ký &amp; Test</button>
+  </nav>
+
+  <main class="container">
+    <!-- Banner Cảnh báo Khẩn cấp Smart SOS (luôn nổi trên mọi tab khi có SOS) -->
+    <section id="sosBanner" class="sos-banner hidden" role="alert">
+      <div class="sos-banner-content">
+        <div>
+          <span class="sos-tag">SMART SOS</span>
+          <h2 id="sosBannerTitle">Đang xác minh tình trạng người bệnh...</h2>
+          <p id="sosBannerDesc">Đang chờ phản hồi xác minh an toàn.</p>
+        </div>
+        <div class="sos-countdown-box">
+          <span id="sosTimer" class="sos-timer">20s</span>
+          <div class="sos-actions">
+            <button id="btnSosEscalate" class="btn btn-danger" type="button">Leo thang</button>
+            <button id="btnSosCancel" class="btn btn-secondary" type="button">An toàn</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1: TỔNG QUAN -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="kpi-grid">
+        <article class="card kpi-card">
+          <span class="kpi-label">Trạng thái</span>
+          <strong id="kpiStatus" class="kpi-value">--</strong>
+          <span id="kpiStatusSub" class="kpi-sub">Đang tải...</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">Vận động hôm nay</span>
+          <strong id="kpiDistance" class="kpi-value">0.00 km</strong>
+          <span id="kpiStepsSub" class="kpi-sub">0 bước</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">Giờ thức dậy</span>
+          <strong id="kpiWakeup" class="kpi-value">--:--</strong>
+          <span id="kpiWakeupSub" class="kpi-sub">Đang tải...</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">Tuân thủ thuốc</span>
+          <strong id="kpiMedRate" class="kpi-value">--%</strong>
+          <span id="kpiMedSub" class="kpi-sub">0 cảnh báo</span>
+        </article>
+      </div>
+
+      <div class="two-col">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Vị trí GPS gần nhất</h2>
+              <p class="card-desc">Cập nhật tự động từ điện thoại qua /ws/sensors</p>
+            </div>
+            <a id="gpsMapLink" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener">Mở bản đồ</a>
+          </div>
+          <div class="gps-box">
+            <strong id="gpsCoords">Chưa có tín hiệu GPS</strong>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Cảnh báo gần nhất</h2>
+              <p class="card-desc">Các sự kiện cần chú ý mới ghi nhận</p>
+            </div>
+          </div>
+          <div id="overviewAlertsList" class="list-stack"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 2: LỐI SỐNG & BIỂU ĐỒ -->
+    <section id="tab-lifestyle" class="tab-panel">
+      <article class="card">
+        <div class="card-header">
+          <div>
+            <h2>Biểu đồ Vận động 7 ngày</h2>
+            <p class="card-desc">Dữ liệu động từ snapshot JSON &amp; luồng cảm biến</p>
+          </div>
+          <span id="pyodBadge" class="badge badge-neutral">PyOD: Chưa nạp</span>
+        </div>
+        <div id="lifestyleChart" class="chart-container"></div>
+        <div class="chart-legend">
+          <span><i class="dot dot-normal"></i> Bình thường</span>
+          <span><i class="dot dot-low"></i> Bất thường</span>
+          <span><i class="line-goal"></i> Mục tiêu (2.0 km)</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- TAB 3: THUỐC & HỒ SƠ Y TẾ -->
+    <section id="tab-medicine" class="tab-panel">
+      <div class="two-col">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Quản lý Thuốc 2 chiều</h2>
+              <p class="card-desc">Đọc từ hồ sơ y tế &amp; lịch sử quét OCR</p>
+            </div>
+            <button id="btnRemindMed" class="btn btn-primary btn-sm" type="button">Nhắc uống thuốc</button>
+          </div>
+          <h3 class="section-mini-title">Đơn thuốc đang dùng</h3>
+          <div id="medScheduleList" class="list-stack"></div>
+          <h3 class="section-mini-title">Lịch sử quét gần đây</h3>
+          <div id="medLogsList" class="list-stack"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Hồ sơ Y tế số &amp; Liên hệ</h2>
+              <p class="card-desc">Dữ liệu từ configs/medical_profile_sample.json</p>
+            </div>
+          </div>
+          <div id="medicalProfileBox" class="profile-box"></div>
+          <h3 class="section-mini-title">Liên hệ Khẩn cấp Ưu tiên</h3>
+          <div id="contactsList" class="list-stack"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 4: NHẬT KÝ WEBSOCKET & GIẢ LẬP TEST -->
+    <section id="tab-logs" class="tab-panel">
+      <div class="two-col">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Log WebSocket lưu từ file JSONL</h2>
+              <p class="card-desc">Đọc trực tiếp từ <code>/api/v1/logs/recent</code></p>
+            </div>
+            <button id="btnReloadLogs" class="btn btn-secondary btn-sm" type="button">Tải lại log</button>
+          </div>
+          <div id="wsLogsList" class="list-stack scroll-box"></div>
+        </article>
+
+        <article class="card simulator-card">
+          <div class="card-header">
+            <div>
+              <h2>Công cụ Test &amp; Trưng bày Demo</h2>
+              <p class="card-desc">Gửi sự kiện tới Backend FastAPI và lưu vào file JSON</p>
+            </div>
+            <button id="btnResetDemo" class="btn btn-secondary btn-sm" type="button">Reset dữ liệu</button>
+          </div>
+          <div class="sim-buttons">
+            <button id="simWalk" class="btn btn-secondary" type="button">+500 bước đi bộ</button>
+            <button id="simInactivity" class="btn btn-warning" type="button">Bất động 190 phút</button>
+            <button id="simAllergyMed" class="btn btn-danger-outline" type="button">Quét thuốc dị ứng</button>
+            <button id="simFallSos" class="btn btn-danger" type="button">Giả lập Té ngã (SOS)</button>
+          </div>
+          <h3 class="section-mini-title">Nhật ký Cảnh báo hệ thống</h3>
+          <div id="alertsList" class="list-stack scroll-box"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

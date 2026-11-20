@@ -1,10 +1,10 @@
 """
-Định vị vị trí tương đối của người dùng trong nhà dựa trên bản đồ tham chiếu
-(Indoor Landmark-based Localization).
+Ước lượng vị trí tương đối của người dùng trong nhà dựa trên mốc cố định
+(Indoor Landmark-based Localization — phiên bản khung demo).
 
-Giải quyết bài toán (note.txt Câu 5):
-Camera AI nhận diện >= 2 đồ vật cố định (landmark) có trong map + đo khoảng cách mét
--> suy ra tọa độ ước lượng (x, y) của người dùng so với sơ đồ phòng.
+Lưu ý kỹ thuật:
+- Phiên bản hiện tại mới tính trung bình vector ước lượng độc lập từ từng mốc và đo độ phân tán (spread_m)
+  để kiểm tra độ nhất quán, CHƯA phải giải hệ phương trình Trilateration đầy đủ.
 """
 
 import json
@@ -14,7 +14,7 @@ from typing import Dict, Any, List, Optional, Tuple
 
 
 class IndoorLandmarkLocalizer:
-    """Định vị người dùng trong phòng bằng giao điểm khoảng cách tới các mốc cố định."""
+    """Ước lượng sơ bộ vị trí người dùng trong phòng từ các mốc cố định có trong map."""
 
     def __init__(self, reference_map_path: str):
         self.map_path = Path(reference_map_path)
@@ -35,9 +35,8 @@ class IndoorLandmarkLocalizer:
         self, observations: List[Dict[str, Any]]
     ) -> Optional[Dict[str, Any]]:
         """
-        observations: danh sách vật thể nhận diện được từ camera, ví dụ:
-            [{"label": "door", "distance_m": 2.5, "angle_deg": -10.0}, ...]
-        Trả về tọa độ ước lượng (x_m, y_m) và độ tin cậy.
+        observations: [{"label": "door", "distance_m": 2.5, "angle_deg": -10.0}, ...]
+        Trả về tọa độ ước lượng kèm độ phân tán (`spread_m`) để đánh giá độ tin cậy.
         """
         matched = [
             obs for obs in observations
@@ -47,32 +46,28 @@ class IndoorLandmarkLocalizer:
         if not matched:
             return None
 
-        # Khung sườn: Nếu chỉ thấy 1 mốc, ước lượng dựa trên góc lệch và khoảng cách
-        if len(matched) == 1:
-            obs = matched[0]
-            lx, ly = self.landmarks[obs["label"].lower()]
-            rad = math.radians(obs.get("angle_deg", 0.0))
-            est_x = round(lx - obs["distance_m"] * math.sin(rad), 2)
-            est_y = round(ly - obs["distance_m"] * math.cos(rad), 2)
-            return {
-                "x_m": est_x,
-                "y_m": est_y,
-                "matched_landmarks": [obs["label"]],
-                "confidence": "low",
-            }
-
-        # TODO: Khi có >= 2 mốc cố định, giải bài toán tối ưu bình phương tối thiểu
-        # (Least-Squares Trilateration) hoặc kết hợp Visual Odometry / ARCore / AprilTag.
-        xs, ys = [], []
+        estimates: List[Tuple[float, float]] = []
         for obs in matched:
             lx, ly = self.landmarks[obs["label"].lower()]
             rad = math.radians(obs.get("angle_deg", 0.0))
-            xs.append(lx - obs["distance_m"] * math.sin(rad))
-            ys.append(ly - obs["distance_m"] * math.cos(rad))
+            estimates.append((lx - obs["distance_m"] * math.sin(rad), ly - obs["distance_m"] * math.cos(rad)))
 
+        avg_x = sum(p[0] for p in estimates) / len(estimates)
+        avg_y = sum(p[1] for p in estimates) / len(estimates)
+
+        # Kiểm tra độ phân tán giữa các ước lượng độc lập (nếu lệch > 1.0m thì độ tin cậy thấp)
+        spread_m = max(math.hypot(px - avg_x, py - avg_y) for px, py in estimates)
+        if len(matched) == 1 or spread_m > 1.0:
+            confidence = "low"
+        else:
+            confidence = "medium"
+
+        # TODO: Thay bằng giải bài toán Least-Squares Trilateration + kiểm tra đồng tuyến mốc
         return {
-            "x_m": round(sum(xs) / len(xs), 2),
-            "y_m": round(sum(ys) / len(ys), 2),
+            "x_m": round(avg_x, 2),
+            "y_m": round(avg_y, 2),
+            "spread_m": round(spread_m, 2),
             "matched_landmarks": [o["label"] for o in matched],
-            "confidence": "medium" if len(matched) == 2 else "high",
+            "confidence": confidence,
+            "method": "landmark_vector_average_demo",
         }

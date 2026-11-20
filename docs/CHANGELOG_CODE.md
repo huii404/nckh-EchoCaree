@@ -1,5 +1,55 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
+## [2026-11-21] Tối ưu UI Tab gọn gàng, Responsive Mobile & Dynamic Data 100% từ JSON/JSONL
+- `web_caregiver/index.html`, `styles.css`, `app.js`: Chuyển giao diện thành 4 Tab rõ ràng (*Tổng quan*, *Lối sống*, *Thuốc & Y tế*, *Nhật ký & Test*), responsive cho mobile, bỏ hardcode dữ liệu mẫu ở JS, đọc trực tiếp từ Backend JSON/JSONL (`/api/v1/caregiver/dashboard`, `/api/v1/logs/recent`).
+- `code/api/server.py`: Thêm `default_caregiver_state()`, endpoint `POST /api/v1/demo/reset`, và lưu snapshot JSON cho mọi thao tác.
+
+## [2026-11-21] Lưu Log WebSocket & Snapshot Trạng thái Demo (`event_logger.py`)
+- Tạo `code/api/event_logger.py` (`L1–L58`): Ghi log JSONL theo ngày (`train_data/raw/lifestyle_logs/ws_events_YYYY-MM-DD.jsonl`) và lưu/khôi phục snapshot `caregiver_state_snapshot.json` khi tắt/bật lại server.
+- `code/api/server.py`: Tích hợp `DemoEventLogger` vào `/ws/sensors`, tự khôi phục snapshot khi khởi động và thêm endpoint `GET /api/v1/logs/recent`.
+- Mở rộng `code/test_skeleton.py` (10 unit tests) và cập nhật `tree.txt`.
+
+## [2026-11-21] Bổ sung thư viện WebSocket vào `requirements.txt`
+- `code/requirements.txt` (`L5–L7`): Đổi `uvicorn` thành `uvicorn[standard]` và thêm `websockets>=12.0` để hỗ trợ WebSocket `/ws/sensors`, `/ws/caregiver`.
+
+## [2026-11-21] Liên thông Real-time `/ws/sensors` → `/ws/caregiver` & Trang Test Điện thoại
+- `code/api/server.py` (`L111–L143`, `L271–L313`): Thêm `caregiver_ws_clients`, `/ws/caregiver` và `broadcast_dashboard_update()` để đẩy dữ liệu bước chân, GPS, thuốc, SOS real-time sang Dashboard ngay khi `/ws/sensors` hoặc REST API nhận sự kiện.
+- `web_caregiver/app.js` (`L51–L90`): Kết nối WebSocket `/ws/caregiver` (tự động reconnect mỗi 3s) để cập nhật giao diện trực tiếp không cần bấm Refresh.
+- Tạo `web_caregiver/phone_sensor.html`: Giao diện test trực tiếp trên điện thoại (đọc `DeviceMotionEvent` + `Geolocation` hoặc gửi mẫu test bước chân/té ngã). Cập nhật `tree.txt`.
+
+## [2026-11-21] Hoàn thiện Luồng Cảm biến Điện thoại (`/ws/sensors`), Lọc nhiễu Bước chân & Mô phỏng
+- Tạo `docs/04_giao_thuc_cam_bien_dien_thoai.md`: Chốt giao thức JSON (`timestamp, ax, ay, az`, optional `lat, lng`, đơn vị chuẩn `m/s²`), quy tắc kiểm tra và 3 sự kiện phản hồi (`STEP_UPDATE`, `SOS_VERIFY`, `INVALID_PAYLOAD`).
+- `code/lifestyle_tracker/step_counter.py` (`L1–L179`): Thêm `validate_sensor_payload()` (chặn NaN/Inf/bool/GPS lỗi), lọc nhiễu EMA, khoảng trễ tối thiểu 0.30s, và phát hiện nghi té ngã 2 pha (va đập + bất động ngắn sau va đập).
+- `code/api/server.py` (`L111–L151`, `L243–L266`): Tách hàm `process_sensor_message()`, bắt lỗi JSON không làm sập WebSocket `/ws/sensors`, cập nhật GPS & quãng đường lên Dashboard.
+- Tạo `code/lifestyle_tracker/simulate_phone_sensors.py` & mở rộng `code/test_skeleton.py` (9 unit tests). Cập nhật `tree.txt`.
+
+## [2026-11-21] Rà soát & Sửa các lỗi logic quan trọng theo Review (SOS, Hạn thuốc, Dashboard, Scope Demo)
+- `code/sos_engine/smart_sos.py` (`L1–L94`) & `code/main_pipeline.py` (`L95–L117`): Quản lý thời điểm bắt đầu và `remaining_sec` ở backend; chặn tự động leo thang khi chưa hết hạn (`force=False`); `handle_fall_or_sos()` chỉ bắt đầu xác minh thay vì leo thang ngay.
+- `code/medicine_ocr/medicine_checker.py` (`L1–L148`) & `code/medicine_ocr/ocr_engine.py` (`L1–L64`): Phân tích hạn dùng đầy đủ ngày/tháng/năm (`parse_expiry_date`); trả `NEEDS_VERIFICATION` thay vì `SAFE` khi thiếu hạn dùng hoặc OCR độ tin cậy thấp; siết chặt regex ngày tháng.
+- `code/lifestyle_tracker/activity_monitor.py` (`L1–L113`): Xử lý lệch giờ thức dậy qua nửa đêm, tách mức `REMINDER` vs `NEEDS_CHECK`, thêm `pyod_status="not_loaded"` khi chưa nạp model.
+- `code/lifestyle_tracker/step_counter.py` (`L1–L77`): Thêm khoảng trễ tối thiểu `min_step_interval_sec=0.30` và hỗ trợ đơn vị `g`/`m/s2`.
+- `code/map_vision/localizer.py` (`L1–L63`): Ghi rõ phương pháp trung bình vector (demo) và đo độ phân tán `spread_m`.
+- `code/api/server.py` (`L1–L240`), `web_caregiver/index.html`, `web_caregiver/app.js`: Giới hạn CORS cho `localhost`/`127.0.0.1`, bỏ GPS giả mặc định, đồng bộ `remaining_sec` từ backend, hiển thị rõ trạng thái mất kết nối/mô phỏng local (không báo giả đã gửi thành công).
+- Tạo `code/test_skeleton.py` (`L1–L102`) và cập nhật `README.md` (ghi rõ trạng thái Prototype/Demo & bảng tính năng) + `tree.txt`.
+
+## [2026-11-21] Cập nhật phân công nhóm trong `plan.md`
+- `plan.md` (`L1–L90`): Điều chỉnh đúng vai trò 3 thành viên: **Đức Huy** (code khó / AI-ML & WebSocket Core), **Huyphan** (code dễ: `web_caregiver/` UI, `configs/`, script sinh CSV & regex đơn giản), và **Tuấn Anh** (No code — research tài liệu trên mạng, tổng hợp tính năng/phong cách & viết báo cáo `.docx`).
+
+## [2026-11-21] Lập kế hoạch phân công nhóm 3 thành viên (`plan.md`)
+- Tạo `plan.md` (`L1–L84`): Phân công chi tiết cho **Huy** (ML & Core), **Tuấn Anh** (Tổng hợp nghiệp vụ thuốc/giọng nói, dữ liệu train & code nhẹ), và **Huyphan** (UI Web Người giám hộ `web_caregiver/`, tài liệu NCKH & kiểm thử), kèm lộ trình 3 tuần và quy tắc tránh xung đột Git.
+- Cập nhật `tree.txt`.
+
+## [2026-11-21] Xây dựng Giao diện Web Thống kê Người Giám Hộ (`web_caregiver/`)
+
+### 1. Thêm mới thư mục `web_caregiver/`
+- Tạo `web_caregiver/index.html` (`L1–L147`): Giao diện Dashboard Người Giám Hộ gồm 4 thẻ KPI, banner đếm ngược Smart SOS (20s), biểu đồ vận động 7 ngày, quản lý thuốc 2 chiều, Hồ sơ y tế số + GPS, nhật ký cảnh báo và bộ giả lập tín hiệu từ thiết bị người bệnh.
+- Tạo `web_caregiver/styles.css` (`L1–L270`): Giao diện responsive, tương phản cao.
+- Tạo `web_caregiver/app.js` (`L1–L373`): Kết nối `FastAPI` (`/api/v1/caregiver/dashboard`, `/api/v1/lifestyle/log`, `/api/v1/medicine/scan`, `/api/v1/sos/*`) và tự động chuyển sang chế độ Demo Local khi chưa bật backend.
+
+### 2. Cập nhật `code/api/server.py` & `tree.txt`
+- `code/api/server.py` (`L1–L218`): Bổ sung dữ liệu khởi tạo mẫu 7 ngày, endpoint `/api/v1/medicine/remind`, `/api/v1/sos/escalate`, cấu hình CORS và mount `web_caregiver/` tại `/`.
+- Cập nhật `tree.txt` theo quy tắc.
+
 ## [2026-11-21] Xây dựng Khung sườn Logic 6 Repo Core, API WebSocket & Tài liệu Train Data (`feature/core-skeleton-and-data-guide`)
 
 ### 1. Thêm mới thư mục & file khung sườn Python Core (theo 6 repo Core & câu hỏi phản biện trong `note.txt`)

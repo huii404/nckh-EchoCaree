@@ -1,50 +1,113 @@
 """
-Khung sườn Backend API kết nối giữa:
-1. Thiết bị người khiếm thị (Điện thoại stream Camera/Cảm biến qua WebSocket hoặc App).
-2. Python ML Core (BlindAssistPipeline).
-3. Giao diện Web/App Người giám hộ (Caregiver Dashboard).
+Khung sườn Backend API (Bản Demo Local) kết nối giữa:
+1. Thiết bị người khiếm thị (Điện thoại stream Camera/Cảm biến qua WebSocket).
+2. Python ML Core (BlindAssistPipeline — hiện chạy ở chế độ khung sườn/mô phỏng).
+3. Giao diện Web Người giám hộ (web_caregiver/) nhận cập nhật real-time qua `/ws/caregiver`.
 
-Khung sườn tích hợp: fastapi/fastapi (MIT).
-Chạy thử (sau khi cài fastapi & uvicorn):
+Lưu ý bảo mật:
+- Đây là bản DEMO LOCAL (chưa có JWT/OAuth). Không mở port ra Internet công khai.
+
+Chạy thử:
     uvicorn api.server:app --app-dir code --host 0.0.0.0 --port 8000 --reload
 """
 
+import json
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Set
 
 try:
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.staticfiles import StaticFiles
     from pydantic import BaseModel
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Cần cài đặt `fastapi` và `uvicorn` từ code/requirements.txt để chạy server.") from exc
 
 from main_pipeline import BlindAssistPipeline
+from lifestyle_tracker.step_counter import validate_sensor_payload
+from api.event_logger import DemoEventLogger
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+WEB_DIR = BASE_DIR / "web_caregiver"
+LOG_DIR = BASE_DIR / "train_data" / "raw" / "lifestyle_logs"
+
 pipeline = BlindAssistPipeline(
     config_path=str(BASE_DIR / "configs" / "medical_profile_sample.json"),
     map_path=str(BASE_DIR / "configs" / "indoor_map_sample.json"),
-    caregiver_endpoint="http://localhost:8000/api/v1/caregiver/alerts",
+    caregiver_endpoint="http://127.0.0.1:8000/api/v1/caregiver/alerts",
 )
+event_logger = DemoEventLogger(log_dir=LOG_DIR)
 
 app = FastAPI(
-    title="NCKH Wayfinder API",
-    description="Backend AI hỗ trợ người khiếm thị & Dashboard Người giám hộ",
-    version="0.2.0-skeleton",
+    title="NCKH Wayfinder API (Demo Prototype)",
+    description="Backend khung sườn hỗ trợ người khiếm thị & Dashboard Người giám hộ (chỉ dùng demo local)",
+    version="0.3.3-realtime-ws",
 )
 
-# Bộ nhớ tạm cho demo (TODO: thay bằng SQLite / PostgreSQL ở giai đoạn triển khai)
-caregiver_state: Dict[str, Any] = {
-    "latest_lifestyle": {},
-    "latest_location": None,
-    "medicine_logs": [],
-    "alerts": [],
-}
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+    ],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+# Trạng thái mặc định ban đầu (chỉ dùng khi chưa có snapshot JSON lưu trên đĩa)
+def default_caregiver_state() -> Dict[str, Any]:
+    return {
+        "is_demo_data": True,
+        "latest_lifestyle": {
+            "timestamp": datetime.now().isoformat(),
+            "distance_km": 0.0,
+            "goal_progress_pct": 0.0,
+            "wakeup_delay_min": 0,
+            "actual_wakeup_time": pipeline.config.get("lifestyle_baseline", {}).get("typical_wakeup_time", "06:30"),
+            "medication_adherence_rate": 1.0,
+            "pyod_status": "not_loaded",
+            "pyod_anomaly": False,
+            "severity": "NORMAL",
+            "has_anomaly": False,
+            "reminders": [],
+            "alerts": [],
+        },
+        "lifestyle_history_7d": [
+            {"day": "T2", "distance_km": 2.2, "anomaly": False},
+            {"day": "T3", "distance_km": 2.0, "anomaly": False},
+            {"day": "T4", "distance_km": 1.8, "anomaly": False},
+            {"day": "T5", "distance_km": 2.4, "anomaly": False},
+            {"day": "T6", "distance_km": 0.7, "anomaly": True},
+            {"day": "T7", "distance_km": 2.1, "anomaly": False},
+            {"day": "CN", "distance_km": 0.0, "anomaly": False},
+        ],
+        "latest_location": None,
+        "medicine_logs": [],
+        "alerts": [],
+    }
+
+
+caregiver_state: Dict[str, Any] = default_caregiver_state()
+
+# Tự động khôi phục trạng thái đã lưu từ file JSON phiên trước (nếu có)
+_saved_snapshot = event_logger.load_snapshot()
+if _saved_snapshot and isinstance(_saved_snapshot.get("caregiver_state"), dict):
+    caregiver_state.update(_saved_snapshot["caregiver_state"])
+    pipeline.step_counter.total_steps = int(_saved_snapshot.get("total_steps", 0))
+
+caregiver_ws_clients: Set[WebSocket] = set()
 
 
 class MedicineScanRequest(BaseModel):
     ocr_lines: List[str]
     ocr_confidence: float = 0.9
+
+
+class MedicineRemindRequest(BaseModel):
+    medicine_name: str
 
 
 class LifestyleLogRequest(BaseModel):
@@ -53,28 +116,173 @@ class LifestyleLogRequest(BaseModel):
     actual_wakeup_time: Optional[str] = None
     is_phone_charging: bool = False
     medication_adherence_rate: float = 1.0
+    steps_override: Optional[int] = None
 
 
 class SOSTriggerRequest(BaseModel):
     reason: str
-    lat: float = 0.0
-    lng: float = 0.0
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+class SOSEscalateRequest(BaseModel):
+    force: bool = False
+
+
+def build_dashboard_snapshot() -> Dict[str, Any]:
+    """Tạo snapshot trạng thái hiện tại để trả REST API hoặc broadcast qua /ws/caregiver."""
+    sos_state = pipeline.sos_engine.get_state()
+    if sos_state and sos_state.get("status") == "VERIFYING" and sos_state.get("is_expired"):
+        escalated = pipeline.escalate_if_expired(force=False)
+        if escalated.get("status") == "ESCALATED":
+            caregiver_state["alerts"].append(
+                {
+                    "time": datetime.now().strftime("%H:%M:%S"),
+                    "level": "danger",
+                    "message": f"SMART SOS HẾT HẠN XÁC MINH — ĐÃ LEO THANG: {escalated.get('local_alarm_text')}",
+                }
+            )
+            sos_state = pipeline.sos_engine.get_state()
+
+    return {
+        "is_demo_data": caregiver_state["is_demo_data"],
+        "user_profile": pipeline.config.get("user_profile", {}),
+        "emergency_contacts_priority": pipeline.config.get("emergency_contacts_priority", []),
+        "step_counter": {
+            "total_steps": pipeline.step_counter.total_steps,
+        },
+        "latest_lifestyle": caregiver_state["latest_lifestyle"],
+        "lifestyle_history_7d": caregiver_state["lifestyle_history_7d"],
+        "latest_location": caregiver_state["latest_location"],
+        "recent_medicine_logs": caregiver_state["medicine_logs"][-10:],
+        "recent_alerts": caregiver_state["alerts"][-10:],
+        "sos_state": sos_state,
+    }
+
+
+async def broadcast_dashboard_update() -> None:
+    """Đẩy dữ liệu mới nhất sang toàn bộ trình duyệt Người giám hộ đang mở `/ws/caregiver`."""
+    if not caregiver_ws_clients:
+        return
+    snapshot = build_dashboard_snapshot()
+    dead_clients: List[WebSocket] = []
+    for ws in list(caregiver_ws_clients):
+        try:
+            await ws.send_json({"event": "DASHBOARD_UPDATE", "data": snapshot})
+        except Exception:
+            dead_clients.append(ws)
+    for ws in dead_clients:
+        caregiver_ws_clients.discard(ws)
+
+
+def process_sensor_message(raw_payload: Any) -> Dict[str, Any]:
+    """
+    Xử lý 1 mẫu JSON cảm biến nhận từ /ws/sensors (được tách khỏi vòng lặp WebSocket).
+    Trả về một trong 3 sự kiện chuẩn: `INVALID_PAYLOAD`, `STEP_UPDATE`, `SOS_VERIFY`.
+    """
+    clean, err = validate_sensor_payload(raw_payload)
+    if err or clean is None:
+        return {"event": "INVALID_PAYLOAD", "error": err or "Payload không hợp lệ.", "data": None}
+
+    caregiver_state["is_demo_data"] = False
+    if clean["gps"] is not None:
+        caregiver_state["latest_location"] = clean["gps"]
+
+    step_state = pipeline.step_counter.process_sample(
+        ax=clean["ax"],
+        ay=clean["ay"],
+        az=clean["az"],
+        timestamp_sec=clean["timestamp"],
+        unit=clean["unit"],
+    )
+
+    caregiver_state["latest_lifestyle"]["distance_km"] = step_state["distance_km"]
+    caregiver_state["latest_lifestyle"]["timestamp"] = datetime.now().isoformat()
+    caregiver_state["lifestyle_history_7d"][-1]["distance_km"] = step_state["distance_km"]
+
+    if step_state["fall_suspected"]:
+        sos_state = pipeline.handle_fall_or_sos(
+            trigger_reason="Cảm biến điện thoại phát hiện va đập nghi té ngã",
+            gps=caregiver_state["latest_location"],
+            force_escalate=False,
+        )
+        caregiver_state["alerts"].append(
+            {
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "level": "danger",
+                "message": "Nghi té ngã từ cảm biến điện thoại — đang đếm ngược xác minh SOS.",
+            }
+        )
+        return {"event": "SOS_VERIFY", "data": sos_state}
+
+    return {"event": "STEP_UPDATE", "data": step_state}
 
 
 @app.get("/health")
-def health_check() -> Dict[str, str]:
-    return {"status": "ok", "mode": "skeleton"}
+def health_check() -> Dict[str, Any]:
+    return {"status": "ok", "mode": "demo_prototype", "is_demo_data": caregiver_state["is_demo_data"]}
+
+
+@app.get("/api/v1/logs/recent")
+def get_recent_ws_logs(limit: int = 50) -> Dict[str, Any]:
+    """Xem/xuất N dòng log WebSocket & sự kiện gần nhất trong ngày để phục vụ demo."""
+    logs = event_logger.read_recent_logs(limit=limit)
+    return {"count": len(logs), "logs": logs}
+
+
+@app.post("/api/v1/demo/reset")
+async def reset_demo_state() -> Dict[str, Any]:
+    """Đưa trạng thái về mặc định sạch và xóa snapshot cũ để test lại từ đầu."""
+    global caregiver_state
+    caregiver_state = default_caregiver_state()
+    pipeline.step_counter.total_steps = 0
+    pipeline.sos_engine.cancel_sos()
+    if event_logger.snapshot_path.exists():
+        event_logger.snapshot_path.unlink()
+    await broadcast_dashboard_update()
+    return {"status": "reset_ok"}
 
 
 @app.post("/api/v1/medicine/scan")
-def scan_medicine(req: MedicineScanRequest) -> Dict[str, Any]:
+async def scan_medicine(req: MedicineScanRequest) -> Dict[str, Any]:
     result = pipeline.handle_medicine_scan(raw_lines=req.ocr_lines, ocr_confidence=req.ocr_confidence)
     caregiver_state["medicine_logs"].append(result)
+    if result.get("status") in ("DANGER_ALLERGY", "EXPIRED"):
+        caregiver_state["alerts"].append(
+            {
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "level": "danger",
+                "message": result.get("voice_prompt", "Cảnh báo an toàn thuốc!"),
+            }
+        )
+    elif result.get("status") == "NEEDS_VERIFICATION":
+        caregiver_state["alerts"].append(
+            {
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "level": "warn",
+                "message": result.get("voice_prompt", "Cần xác minh thông tin thuốc."),
+            }
+        )
+    await broadcast_dashboard_update()
+    event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
     return result
 
 
+@app.post("/api/v1/medicine/remind")
+async def remind_medicine(req: MedicineRemindRequest) -> Dict[str, Any]:
+    msg = f"[Backend] Đã phát lệnh nhắc uống thuốc ({req.medicine_name}) ra loa/TTS."
+    pipeline.tts.speak(f"Đến giờ uống thuốc {req.medicine_name} rồi.")
+    caregiver_state["alerts"].append(
+        {"time": datetime.now().strftime("%H:%M:%S"), "level": "safe", "message": msg}
+    )
+    await broadcast_dashboard_update()
+    return {"status": "sent", "message": msg}
+
+
 @app.post("/api/v1/lifestyle/log")
-def log_lifestyle(req: LifestyleLogRequest) -> Dict[str, Any]:
+async def log_lifestyle(req: LifestyleLogRequest) -> Dict[str, Any]:
+    if req.steps_override is not None:
+        pipeline.step_counter.total_steps = req.steps_override
     result = pipeline.check_lifestyle_status(
         distance_km=req.distance_km,
         inactive_minutes=req.inactive_minutes,
@@ -82,84 +290,125 @@ def log_lifestyle(req: LifestyleLogRequest) -> Dict[str, Any]:
         is_phone_charging=req.is_phone_charging,
         medication_adherence_rate=req.medication_adherence_rate,
     )
+    if req.actual_wakeup_time:
+        result["actual_wakeup_time"] = req.actual_wakeup_time
     caregiver_state["latest_lifestyle"] = result
-    if result["has_anomaly"]:
-        caregiver_state["alerts"].extend(result["alerts"])
+    caregiver_state["lifestyle_history_7d"][-1]["distance_km"] = req.distance_km
+    caregiver_state["lifestyle_history_7d"][-1]["anomaly"] = result["has_anomaly"]
+    for alert_msg in result["alerts"]:
+        level = "warn" if result["has_anomaly"] else "safe"
+        caregiver_state["alerts"].append(
+            {"time": datetime.now().strftime("%H:%M:%S"), "level": level, "message": alert_msg}
+        )
+    await broadcast_dashboard_update()
+    event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
     return result
 
 
 @app.post("/api/v1/sos/trigger")
-def trigger_sos(req: SOSTriggerRequest) -> Dict[str, Any]:
-    return pipeline.sos_engine.start_verification(
-        trigger_reason=req.reason,
-        gps={"lat": req.lat, "lng": req.lng},
-    )
+async def trigger_sos(req: SOSTriggerRequest) -> Dict[str, Any]:
+    gps = {"lat": req.lat, "lng": req.lng} if (req.lat is not None and req.lng is not None) else None
+    if gps:
+        caregiver_state["latest_location"] = gps
+    res = pipeline.handle_fall_or_sos(trigger_reason=req.reason, gps=gps, force_escalate=False)
+    await broadcast_dashboard_update()
+    return res
+
+
+@app.post("/api/v1/sos/escalate")
+async def escalate_sos(req: Optional[SOSEscalateRequest] = None) -> Dict[str, Any]:
+    force = req.force if req is not None else False
+    result = pipeline.escalate_if_expired(force=force)
+    if result.get("status") == "ESCALATED":
+        caregiver_state["alerts"].append(
+            {
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "level": "danger",
+                "message": f"SMART SOS ĐÃ LEO THANG: {result.get('local_alarm_text')}",
+            }
+        )
+    await broadcast_dashboard_update()
+    event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+    return result
 
 
 @app.post("/api/v1/sos/cancel")
-def cancel_sos() -> Dict[str, Any]:
-    return pipeline.sos_engine.cancel_sos()
+async def cancel_sos() -> Dict[str, Any]:
+    res = pipeline.sos_engine.cancel_sos()
+    caregiver_state["alerts"].append(
+        {"time": datetime.now().strftime("%H:%M:%S"), "level": "safe", "message": res["message"]}
+    )
+    await broadcast_dashboard_update()
+    return res
 
 
 @app.get("/api/v1/caregiver/dashboard")
 def get_caregiver_dashboard() -> Dict[str, Any]:
-    """Endpoint cung cấp chỉ số tổng hợp cho UI Người giám hộ (note.txt Câu 1)."""
-    return {
-        "user_profile": pipeline.config.get("user_profile", {}),
-        "step_counter": {
-            "total_steps": pipeline.step_counter.total_steps,
-        },
-        "latest_lifestyle": caregiver_state["latest_lifestyle"],
-        "latest_location": caregiver_state["latest_location"],
-        "recent_medicine_logs": caregiver_state["medicine_logs"][-10:],
-        "recent_alerts": caregiver_state["alerts"][-10:],
-    }
+    """Endpoint cung cấp chỉ số tổng hợp đồng bộ trạng thái thật từ backend cho UI Người giám hộ."""
+    return build_dashboard_snapshot()
+
+
+@app.websocket("/ws/caregiver")
+async def websocket_caregiver_dashboard(websocket: WebSocket):
+    """WebSocket đẩy dữ liệu real-time về giao diện Web Người giám hộ."""
+    await websocket.accept()
+    caregiver_ws_clients.add(websocket)
+    try:
+        await websocket.send_json({"event": "DASHBOARD_UPDATE", "data": build_dashboard_snapshot()})
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        caregiver_ws_clients.discard(websocket)
 
 
 @app.websocket("/ws/sensors")
 async def websocket_phone_sensors(websocket: WebSocket):
     """
-    Nhận luồng cảm biến gia tốc (ax, ay, az) + GPS từ điện thoại qua Wi-Fi (note.txt Câu 4 & 8).
-    Payload mẫu từ điện thoại: {"ax": 0.2, "ay": 9.9, "az": 0.4, "lat": 21.02, "lng": 105.83}
+    Nhận luồng cảm biến gia tốc (ax, ay, az, đơn vị m/s²) + GPS từ điện thoại qua Wi-Fi.
+    Tự động đẩy cập nhật real-time sang `/ws/caregiver`.
     """
     await websocket.accept()
     try:
         while True:
-            data = await websocket.receive_json()
-            step_state = pipeline.step_counter.process_sample(
-                ax=float(data.get("ax", 0.0)),
-                ay=float(data.get("ay", 0.0)),
-                az=float(data.get("az", 9.81)),
-            )
-            if "lat" in data and "lng" in data:
-                caregiver_state["latest_location"] = {"lat": data["lat"], "lng": data["lng"]}
-            if step_state["fall_suspected"]:
-                sos_state = pipeline.sos_engine.start_verification(
-                    trigger_reason="Cảm biến điện thoại phát hiện té ngã",
-                    gps=caregiver_state["latest_location"],
+            raw_text = await websocket.receive_text()
+            try:
+                raw_payload = json.loads(raw_text)
+            except json.JSONDecodeError:
+                await websocket.send_json(
+                    {
+                        "event": "INVALID_PAYLOAD",
+                        "error": "Thông điệp không phải JSON hợp lệ.",
+                        "data": None,
+                    }
                 )
-                await websocket.send_json({"event": "SOS_VERIFY", "data": sos_state})
-            else:
-                await websocket.send_json({"event": "STEP_UPDATE", "data": step_state})
+                continue
+
+            response = process_sensor_message(raw_payload)
+            event_logger.log_event(channel="/ws/sensors", payload=raw_payload, response=response)
+            if response["event"] in ("STEP_UPDATE", "SOS_VERIFY"):
+                event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+                await broadcast_dashboard_update()
+            await websocket.send_json(response)
     except WebSocketDisconnect:
         pass
 
 
 @app.websocket("/ws/camera")
 async def websocket_phone_camera(websocket: WebSocket):
-    """
-    Khung sườn nhận frame ảnh nét từ camera điện thoại qua WebSocket (note.txt Câu 8).
-    TODO: Giải mã JPEG bytes -> chạy MediaPipe + Depth-Anything-V2 -> trả JSON chỉ dẫn TTS.
-    """
+    """Khung sườn nhận frame ảnh từ camera điện thoại qua WebSocket (chưa nạp model Vision thật)."""
     await websocket.accept()
     try:
         while True:
             _frame_bytes = await websocket.receive_bytes()
             await websocket.send_json(
                 {
-                    "event": "VISION_GUIDANCE",
-                    "message": "Đã nhận khung hình từ điện thoại (khung sườn chờ nạp model Vision).",
+                    "event": "VISION_GUIDANCE_DEMO",
+                    "message": "Đã nhận khung hình (chế độ khung sườn — chưa tích hợp MediaPipe/Depth-Anything-V2).",
                 }
             )
     except WebSocketDisconnect:
         pass
+
+
+if WEB_DIR.exists():
+    app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web_caregiver")

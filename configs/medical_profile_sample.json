@@ -1,0 +1,28 @@
+{
+  "user_profile": {
+    "full_name": "Nguyen Van A",
+    "age": 68,
+    "blood_type": "O+",
+    "chronic_conditions": ["Tăng huyết áp", "Tiểu đường tuýp 2"],
+    "allergies": ["Penicillin", "Hải sản có vỏ"],
+    "current_medications": [
+      {
+        "name": "Amlodipine 5mg",
+        "dosage": "1 viên/ngày sau ăn sáng",
+        "schedule": ["07:30"]
+      }
+    ]
+  },
+  "vitals_thresholds": {
+    "heart_rate_min_bpm": 50,
+    "heart_rate_max_bpm": 120,
+    "systolic_bp_min_mmhg": 90,
+    "systolic_bp_max_mmhg": 150,
+    "sos_verification_timeout_sec": 20
+  },
+  "emergency_contacts_priority": [
+    { "priority": 1, "name": "Con trai (Anh B)", "phone": "+8490xxxxxxx" },
+    { "priority": 2, "name": "Con gái (Chị C)", "phone": "+8491xxxxxxx" },
+    { "priority": 3, "name": "Bác sĩ gia đình / Hàng xóm", "phone": "+8498xxxxxxx" }
+  ]
+}

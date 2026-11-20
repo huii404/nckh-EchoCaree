@@ -14,9 +14,12 @@ Tài liệu này quy định các nguyên tắc bắt buộc khi phát triển d
 - Chỉ merge vào `main` sau khi đã tự rà soát và kiểm tra không làm hỏng chức năng khác.
 
 ## 3. Vibe Code có Kiểm soát (Controlled Changelog)
-- Mọi thay đổi về đoạn code hoặc thêm/xóa thư mục phải được ghi lại rõ ràng trong [docs/CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md), chỉ rõ:
-  - File / thư mục bị tác động.
-  - Khoảng dòng thay đổi (ví dụ: `L12–L45`) và lý do thay đổi.
+- Mọi thay đổi về đoạn code, tài liệu hoặc thêm/xóa thư mục phải được ghi lại rõ ràng trong [docs/CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md) theo đúng định dạng chuẩn để dễ kiểm soát:
+  ```markdown
+  - **[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / thư mục bị tác động, khoảng dòng `L12–L45` và lý do thay đổi).
+  ```
+- Ví dụ:
+  - `**[Đức Huy] | 2026-11-21 04:30:** Cập nhật lọc nhiễu EMA trong code/lifestyle_tracker/step_counter.py (L90–L145) để giảm đếm bước giả.`
 
 ## 4. Tự động Cập nhật Sơ đồ Thư mục (`tree.txt`)
 - Mỗi khi có thao tác **thêm, xóa, đổi tên file hoặc thư mục**, bắt buộc chạy lại lệnh:

@@ -3,7 +3,6 @@ Volume serial number is AA17-33C6
 G:.
 |   .gitignore
 |   LICENSE.md
-|   note.txt
 |   plan.md
 |   quy_tac_lam_viec.md
 |   README.md
@@ -116,6 +115,8 @@ G:.
 |   |   
 |   +---chat_logs
 |   |       2026-11-20_chuyen_huong_loi_song.md
+|   |       2026-11-21_cap_nhat_ten_va_tinh_nang_moi.md
+|   |       2026-11-21_hoi_dap_ky_thuat_note.md
 |   |       2026-11-21_khung_suon_logic_va_train_data.md
 |   |       
 |   +---diagrams
@@ -151,6 +152,9 @@ G:.
 |   +---raw
 |   |   +---indoor_maps
 |   |   +---lifestyle_logs
+|   |   |       caregiver_state_snapshot.json
+|   |   |       ws_events_2026-11-21.jsonl
+|   |   |       
 |   |   \---medicine_boxes
 |   \---scripts
 \---web_caregiver

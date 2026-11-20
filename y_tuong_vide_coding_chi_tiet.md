@@ -1,5 +1,7 @@
 # TÀI LIỆU KỸ THUẬT CHI TIẾT: NỀN TẢNG WEB – APP – PYTHON ML HỖ TRỢ NGƯỜI KHIẾM THỊ & THEO DÕI LỐI SỐNG
 
+> **⚠️ Ghi nhận Đổi tên Dự án (Ưu tiên gấp):** Tên tạm `Wayfinder` trùng với chuẩn quốc tế **Wayfindr** (Anh) và chỉ mô tả phần dẫn đường. Cần đổi sang tên bao quát cả Thị giác, Thuốc & An toàn (đề xuất: **SightCare**, **AnTamAI**, hoặc **SafeSight**).
+
 ## 1. Định hướng Sản phẩm (Thuần Phần mềm – Web – App, Khả thi cao)
 
 Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an toàn cho người khiếm thị sống độc lập bằng **Web, Mobile App và Python Machine Learning** trên chính chiếc điện thoại sẵn có — **không phụ thuộc vào thiết bị y tế đo bên trong cơ thể** (đã loại bỏ nhịp tim, huyết áp, tiếng ho, đồng hồ chuyên dụng để đảm bảo tính thực tế và độ chính xác). Trong giai đoạn demo, điện thoại có thể stream Camera HD & Cảm biến gia tốc/GPS qua **WebSocket** về máy tính chạy `FastAPI` + Python ML Core.
@@ -14,14 +16,15 @@ Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an to�
 > Xem chi tiết dữ liệu huấn luyện & nguồn dataset uy tín tại:
 > - [03_du_lieu_va_nguon_train_data.md](./docs/03_du_lieu_va_nguon_train_data.md)
 
-## 2. Đặc tả 4 Phân hệ Chức năng Cốt lõi
+## 2. Đặc tả 5 Phân hệ Chức năng Cốt lõi
 
 | Phân hệ | Đầu vào (Input) | Logic xử lý & Đầu ra (Output) |
 | :--- | :--- | :--- |
-| **1. Định hướng, Định vị mốc & Đo khoảng cách (mét)** | Giọng nói + Camera điện thoại/PC + Sơ đồ nhà (`indoor_map_sample.json`) | `MediaPipe` nhận diện đồ vật + `Depth-Anything-V2-Small` (Metric Indoor) đo khoảng cách theo mét (trung vị vùng lõi 30–40% bbox) + `IndoorLandmarkLocalizer` ước lượng vị trí tương đối từ >=2 mốc cố định + kiểm tra sai lệch bản đồ → Đọc to hướng & số mét. |
-| **2. Quản lý & Nhận diện thuốc (Hybrid OCR + ML + API)** | Camera chụp hộp/vỉ/đơn thuốc + Lịch uống thuốc | **Lớp 1:** `PaddleOCR` (Apache-2.0) đọc tên thuốc, liều dùng, HSD & đối chiếu dị ứng/đơn thuốc. **Lớp 2:** ML phân loại ảnh bao bì hộp thuốc quen thuộc. **Lớp 3:** Fallback External Vision API khi độ tin cậy local thấp. Nhắc uống thuốc 2 chiều & đồng bộ nhật ký cho người thân. |
+| **1. Định hướng, Định vị mốc, Đo khoảng cách (mét) & Cảnh báo Rung** | Giọng nói + Camera điện thoại/PC + Sơ đồ nhà (`indoor_map_sample.json`) | `MediaPipe` nhận diện đồ vật + `Depth-Anything-V2-Small` (Metric Indoor) đo khoảng cách mét + `IndoorLandmarkLocalizer` ước lượng vị trí tương đối từ mốc cố định + **Cảnh báo Rung (Haptic) / tiếng bíp tần số tăng dần** khi vật cản `< 1.0–1.5m` (nhanh hơn đọc TTS dài) → Đọc hướng & số mét. |
+| **2. Quản lý & Nhận diện thuốc (Hybrid OCR + ML + API)** | Camera chụp hộp/vỉ/đơn thuốc + Lịch uống thuốc | **Lớp 1:** `PaddleOCR` (Apache-2.0) đọc tên thuốc, liều dùng, HSD (đầy đủ ngày/tháng/năm) & đối chiếu dị ứng/đơn thuốc. **Lớp 2:** ML phân loại ảnh bao bì hộp thuốc quen thuộc. **Lớp 3:** Fallback External Vision API khi độ tin cậy local thấp. Nhắc uống thuốc 2 chiều & đồng bộ nhật ký cho người thân. |
 | **3. Theo dõi Lối sống bên ngoài (Lifestyle Tracking)** | Cảm biến gia tốc/GPS điện thoại (WebSocket) + Nhật ký tương tác & uống thuốc | `PhoneSensorStepCounter` đếm bước/km & phát hiện va đập té ngã; `LifestyleMonitor` + **`PyOD`** phân tích chuỗi 7–14 ngày (km/ngày, giờ thức/ngủ, bất động ban ngày có lọc trạng thái đang sạc, tỷ lệ uống thuốc) để hỏi thăm sớm và báo người thân. |
 | **4. Smart SOS Đa tầng & Hồ sơ y tế số** | Té ngã (gia tốc điện thoại) / Từ khóa khẩn cấp (`faster-whisper`) / Bất thường sinh hoạt | Xác minh **15–30 giây** lọc báo động giả. Nếu không phản hồi: phát còi + đọc to Hồ sơ y tế số (nhóm máu, bệnh nền, thuốc đang dùng, dị ứng) tại chỗ, đồng thời leo thang gửi GPS + Hồ sơ y tế số theo thứ tự ưu tiên tới Dashboard/App người giám hộ. |
+| **5. Nhận diện Mệnh giá Tiền Việt Nam (VNĐ) *(Mới bổ sung)*** | Camera chụp/quét tờ tiền polymer (10k–500k VNĐ) | Mô hình phân loại ảnh nhẹ (`MobileNet` / `EfficientNet`) kết hợp kiểm tra số mệnh giá qua OCR → Đọc to mệnh giá tờ tiền và tổng tiền giúp người khiếm thị mua bán độc lập. |
 
 ## 3. Danh sách 6 Repo GitHub Core Đạt Chuẩn (Active + Permissive License)
 

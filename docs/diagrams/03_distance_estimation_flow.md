@@ -18,5 +18,8 @@ flowchart TD
 
     I --> K["Làm tròn 0.5m & kiểm tra sai lệch Map gốc"]
     J --> K
-    K --> L["Phát TTS: 'Phía trước 1.5 mét bên phải có ghế'"]
+    K --> HAPTIC{"Khoảng cách < 1.5m?"}
+    HAPTIC -->|"Có"| VIB["Kích hoạt Cảnh báo Rung (Haptic) / Bíp nhanh dần"]
+    HAPTIC -->|"Không"| L["Phát TTS: 'Phía trước 1.5 mét bên phải có ghế'"]
+    VIB --> L
 ```

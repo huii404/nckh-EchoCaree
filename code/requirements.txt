@@ -1,12 +1,34 @@
-numpy>=1.24.0
-pandas>=2.0.0
-scikit-learn>=1.3.0
-pyod>=2.0.0
-fastapi>=0.115.0
-uvicorn[standard]>=0.30.0
-websockets>=12.0
-opencv-python>=4.8.0
-mediapipe>=0.10.0
-faster-whisper>=1.0.0
-paddleocr>=2.8.0
-requests>=2.31.0
+# Core Scientific & ML
+numpy>=1.26.0,<2.4.0
+pandas>=2.0.0,<4.0.0
+scikit-learn>=1.3.0,<2.0.0
+scipy>=1.11.0,<2.0.0
+joblib>=1.5.0,<2.0.0
+pyod>=2.0.0,<4.0.0
+
+# Backend API & Real-time WebSocket
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.30.0,<1.0.0
+websockets>=12.0,<18.0
+
+# Computer Vision & Image I/O (pinned parity avoids cv2/cv2-headless collisions)
+opencv-python==4.10.0.84
+opencv-contrib-python==4.10.0.84
+pillow>=10.0.0,<14.0.0
+
+# HTTP & Configuration
+requests>=2.31.0,<3.0.0
+httpx>=0.27.0,<1.0.0
+python-dotenv>=1.0.0,<2.0.0
+
+# Vision, Depth, OCR, Voice & Multimodal Fallback (CPU-only Windows Python 3.11)
+mediapipe>=1.0.0,<2.0.0
+torch>=2.6.0,<3.0.0
+torchvision>=0.21.0,<1.0.0
+transformers>=4.45.0,<6.0.0
+timm>=1.0.0,<2.0.0
+onnxruntime>=1.19.0,<2.0.0
+faster-whisper>=1.1.0,<2.0.0
+paddlepaddle>=3.0.0,<4.0.0
+paddleocr>=3.4.0,<3.8.0
+google-generativeai>=0.8.0,<1.0.0

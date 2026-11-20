@@ -1,6 +1,7 @@
 Folder PATH listing for volume ÐI H?T
 Volume serial number is AA17-33C6
 G:.
+|   .env.example
 |   .gitignore
 |   LICENSE.md
 |   plan.md
@@ -101,6 +102,7 @@ G:.
 |   \---__pycache__
 |           main_pipeline.cpython-311.pyc
 |           main_pipeline.cpython-314.pyc
+|           test_skeleton.cpython-311.pyc
 |           test_skeleton.cpython-314.pyc
 |           
 +---configs
@@ -142,6 +144,8 @@ G:.
 |               yzhao062_pyod_README.md
 |               
 +---models
+|       .gitkeep
+|       
 +---train_data
 |   |   README.md
 |   |   

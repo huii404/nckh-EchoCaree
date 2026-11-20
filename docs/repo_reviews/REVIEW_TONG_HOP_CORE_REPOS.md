@@ -22,3 +22,18 @@ Toàn bộ danh sách dưới đây đã được kiểm chứng qua GitHub API 
 | 4 | **`PaddlePaddle/PaddleOCR`** | 92,927 | **Apache-2.0** | 2026-09-16 | **Quản lý thuốc (OCR):** Nhẹ, hỗ trợ 100+ ngôn ngữ (có tiếng Việt), đọc tên thuốc, liều dùng, hạn sử dụng từ ảnh hộp/đơn thuốc. | [README](./readmes/PaddlePaddle_PaddleOCR_README.md) |
 | 5 | **`DepthAnything/Depth-Anything-V2`** | 9,179 | **Apache-2.0** | 2026-03-24 | **Đo khoảng cách (mét):** Có bản Small (24.8M params) và nhánh **Metric Depth Indoor** để đọc khoảng cách mét tới đồ vật. | [README](./readmes/DepthAnything_Depth-Anything-V2_README.md) |
 | 6 | **`google-ai-edge/mediapipe`** | 37,747 | **Apache-2.0** | 2026-11-19 | **Nhận diện đồ vật & Bản đồ:** Chạy thời gian thực đa nền tảng, thay thế an toàn cho `ultralytics` (AGPL-3.0). | [README](./readmes/google-ai-edge_mediapipe_README.md) |
+
+## 3. Thư viện bổ trợ & Mô hình ML trong M1–M6 (Permissive Licenses)
+
+Toàn bộ thư viện runtime và trọng số mô hình sử dụng trong nhánh `feature/ml-core-implementation` đều tuân thủ `quy_tac_lam_viec.md` Mục 8 (giấy phép mở cho phép thương mại hóa: MIT, Apache-2.0, BSD-3-Clause, HPND — không dùng GPL/AGPL):
+
+| Thành phần | Thư viện / Trọng số | Giấy phép | Vai trò |
+| :--- | :--- | :---: | :--- |
+| Deep Learning & Vision Backbone | `pytorch/pytorch` (`torch`), `pytorch/vision` (`torchvision`) | **BSD-3-Clause** | Runtime CPU cho Depth-Anything-V2 và phân loại thuốc / tiền VNĐ |
+| Image Models & Transformers | `huggingface/pytorch-image-models` (`timm`), `huggingface/transformers` | **Apache-2.0** | Nạp model Depth-Anything-V2-Small và backbone MobileNet/EfficientNet |
+| ONNX Inference | `microsoft/onnxruntime` | **MIT** | Suy luận tối ưu CPU cho model xuất ONNX |
+| PaddleOCR Runtime | `PaddlePaddle/Paddle` (`paddlepaddle`) | **Apache-2.0** | Backend suy luận bắt buộc cho `paddleocr` đọc nhãn/đơn thuốc tiếng Việt |
+| Classical ML & Serialization | `scikit-learn/scikit-learn`, `joblib/joblib` | **BSD-3-Clause** | Tiền xử lý đặc trưng, lưu/tải model PyOD & bộ phân loại |
+| Config & Image I/O | `theskumar/python-dotenv` | **BSD-3-Clause** | Nạp biến môi trường từ `.env` (fallback Vision API & Smart SOS webhook) |
+| Xử lý ảnh | `python-pillow/Pillow` | **HPND (MIT-CMU)** | Đọc/biến đổi ảnh PIL tương thích `transformers` & `torchvision` |
+| Trọng số Depth & Vision & STT | `Depth-Anything-V2-Small` (`Metric-Indoor-Small-hf`, 24.8M), `efficientdet_lite0.tflite`, `faster-whisper` (`small`/`base`) | **Apache-2.0** / **MIT** | **Lưu ý:** Chỉ dùng bản `Depth-Anything-V2-Small` (**Apache-2.0**); **tránh** `Depth-Anything-V2-Large` vì bản Large dính **CC-BY-NC-4.0** (phi thương mại). |

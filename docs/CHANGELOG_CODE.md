@@ -2,6 +2,9 @@
 
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
+## Ngày 2026-11-21 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-21 05:16:** Khởi tạo nền tảng M1 (`m1_env_git_foundation`): tạo nhánh `feature/ml-core-implementation`, cập nhật `.gitignore` (bỏ qua `*.pkl`, `*.joblib`, `*.h5`, `*.keras`, `*.safetensors`, `*.bin`, `.cache/`, `.pytest_cache/`, `build/`, `dist/`), tạo `.env.example` (`L1–L33`, không chứa secret thật) và `models/.gitkeep`, cập nhật `code/requirements.txt` (`L1–L33`, chốt 25 gói tương thích Python 3.11 CPU), bổ sung mục 3 kiểm tra giấy phép mã nguồn mở vào `docs/repo_reviews/REVIEW_TONG_HOP_CORE_REPOS.md`, và đồng bộ `tree.txt`.
+
 ## Ngày 2026-11-21 (`feature/core-skeleton-and-data-guide`)
 - **[Đức Huy / AI] | 2026-11-21 04:33:** Làm sạch & đồng bộ dữ liệu theo kiểm duyệt (mục 1, 3, 4, 5, 6): sửa `4 → 5 phân hệ` trong `y_tuong_vide_coding_chi_tiet.md` (`L19`) và `plan.md` (`L89, L108`); bổ sung Cảnh báo Rung & Tiền VNĐ vào `docs/diagrams/01_`, `03_`, `04_`; giao Tuấn Anh đồng bộ `y_tuong_vide_coding.docx`; chuyển `note.txt` vào `docs/chat_logs/2026-11-21_hoi_dap_ky_thuat_note.md`; cập nhật `docs/02_uoc_luong_khoang_cach_camera.md` (`L25`); chuẩn hóa định dạng `CHANGELOG_CODE.md` và cập nhật `tree.txt`.
 - **[Đức Huy / AI] | 2026-11-21 04:29:** Cập nhật `quy_tac_lam_viec.md` (`L16–L22`) chốt quy chuẩn ghi log kèm `[Tên người làm] | YYYY-MM-DD HH:MM`.

@@ -2,6 +2,7 @@ Folder PATH listing for volume ÐI H?T
 Volume serial number is AA17-33C6
 G:.
 |   .gitignore
+|   LICENSE.md
 |   note.txt
 |   quy_tac_lam_viec.md
 |   README.md
@@ -13,32 +14,83 @@ G:.
 |   |   main_pipeline.py
 |   |   requirements.txt
 |   |   
+|   +---api
+|   |   |   server.py
+|   |   |   __init__.py
+|   |   |   
+|   |   \---__pycache__
+|   |           server.cpython-314.pyc
+|   |           
 |   +---lifestyle_tracker
-|   |       activity_monitor.py
-|   |       
+|   |   |   activity_monitor.py
+|   |   |   step_counter.py
+|   |   |   __init__.py
+|   |   |   
+|   |   \---__pycache__
+|   |           activity_monitor.cpython-314.pyc
+|   |           step_counter.cpython-314.pyc
+|   |           
 |   +---map_vision
-|   |       drift_detector.py
-|   |       
+|   |   |   depth_estimator.py
+|   |   |   drift_detector.py
+|   |   |   localizer.py
+|   |   |   __init__.py
+|   |   |   
+|   |   \---__pycache__
+|   |           depth_estimator.cpython-314.pyc
+|   |           drift_detector.cpython-314.pyc
+|   |           localizer.cpython-314.pyc
+|   |           __init__.cpython-314.pyc
+|   |           
 |   +---medicine_ocr
+|   |   |   medicine_checker.py
+|   |   |   ocr_engine.py
+|   |   |   __init__.py
+|   |   |   
+|   |   \---__pycache__
+|   |           medicine_checker.cpython-314.pyc
+|   |           ocr_engine.cpython-314.pyc
+|   |           
 |   +---sos_engine
-|   |       notifier.py
-|   |       
-|   \---voice_io
+|   |   |   notifier.py
+|   |   |   smart_sos.py
+|   |   |   __init__.py
+|   |   |   
+|   |   \---__pycache__
+|   |           notifier.cpython-314.pyc
+|   |           smart_sos.cpython-314.pyc
+|   |           
+|   +---voice_io
+|   |   |   stt_engine.py
+|   |   |   tts_engine.py
+|   |   |   __init__.py
+|   |   |   
+|   |   \---__pycache__
+|   |           stt_engine.cpython-314.pyc
+|   |           tts_engine.cpython-314.pyc
+|   |           
+|   \---__pycache__
+|           main_pipeline.cpython-314.pyc
+|           
 +---configs
+|       indoor_map_sample.json
 |       medical_profile_sample.json
 |       
 +---docs
 |   |   02_uoc_luong_khoang_cach_camera.md
+|   |   03_du_lieu_va_nguon_train_data.md
 |   |   CHANGELOG_CODE.md
 |   |   
 |   +---chat_logs
 |   |       2026-11-20_chuyen_huong_loi_song.md
+|   |       2026-11-21_khung_suon_logic_va_train_data.md
 |   |       
 |   +---diagrams
 |   |       01_kien_truc_tong_the.md
 |   |       02_smart_sos_sequence.md
 |   |       03_distance_estimation_flow.md
 |   |       04_training_pipeline.md
+|   |       05_ui_nguoi_giam_ho_va_ket_noi_dien_thoai.md
 |   |       
 |   \---repo_reviews
 |       |   REVIEW_TONG_HOP_CORE_REPOS.md

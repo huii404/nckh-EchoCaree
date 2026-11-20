@@ -1,0 +1,16 @@
+{
+  "room_name": "Phong khach mau (Sample)",
+  "room_size_m": {
+    "width": 5.0,
+    "length": 6.0
+  },
+  "static_landmarks": [
+    { "label": "door", "position_m": [2.5, 6.0], "note": "Cua chinh ra vao" },
+    { "label": "dining_table", "position_m": [4.0, 3.0], "note": "Ban an co dinh" },
+    { "label": "sofa", "position_m": [1.0, 2.5], "note": "Ghe sofa sat tuong" }
+  ],
+  "movable_objects": [
+    { "label": "chair", "position_m": [3.5, 3.0] },
+    { "label": "fan", "position_m": [1.8, 4.0] }
+  ]
+}

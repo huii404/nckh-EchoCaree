@@ -5,28 +5,89 @@ theo định hướng Web – App – Theo dõi Lối sống & Smart SOS.
 
 import json
 from pathlib import Path
-from map_vision.drift_detector import check_map_drift
+from typing import Dict, Any, List, Optional
+
+from map_vision.drift_detector import MapDriftDetector
+from map_vision.depth_estimator import MetricDepthEstimator
+from map_vision.localizer import IndoorLandmarkLocalizer
+from medicine_ocr.medicine_checker import MedicineSafetyChecker
 from lifestyle_tracker.activity_monitor import LifestyleMonitor
+from lifestyle_tracker.step_counter import PhoneSensorStepCounter
+from voice_io.stt_engine import VoiceSTTEngine
+from voice_io.tts_engine import VoiceTTSEngine
 from sos_engine.notifier import CaregiverNotifier
+from sos_engine.smart_sos import SmartSOSEngine
 
 
 class BlindAssistPipeline:
     def __init__(self, config_path: str, map_path: str, caregiver_endpoint: str):
+        self.config_path = config_path
         self.map_path = map_path
-        config = json.loads(Path(config_path).read_text(encoding="utf-8"))
-        self.lifestyle = LifestyleMonitor(config.get("lifestyle_baseline", {}))
+        self.config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+
+        # 1. Map Vision & Indoor Localization
+        self.drift_detector = MapDriftDetector(reference_map_path=map_path)
+        self.depth_estimator = MetricDepthEstimator()
+        self.localizer = IndoorLandmarkLocalizer(reference_map_path=map_path)
+
+        # 2. Medicine OCR + Hybrid Safety Checker
+        self.medicine_checker = MedicineSafetyChecker(profile_path=config_path)
+
+        # 3. Lifestyle Tracker & Phone Step Counter
+        self.lifestyle = LifestyleMonitor(self.config.get("lifestyle_baseline", {}))
+        self.step_counter = PhoneSensorStepCounter()
+
+        # 4. Voice I/O & Smart SOS
+        self.stt = VoiceSTTEngine()
+        self.tts = VoiceTTSEngine()
         self.notifier = CaregiverNotifier(endpoint=caregiver_endpoint)
+        self.sos_engine = SmartSOSEngine(profile_data=self.config, notifier=self.notifier)
 
-    def handle_voice_navigation(self, command_text: str) -> str:
-        """Luồng định hướng: nhận lệnh giọng nói và đối chiếu bản đồ."""
-        drift_result = check_map_drift(self.map_path, current_frame=None)
+    def handle_voice_navigation(
+        self,
+        command_text: str,
+        observations: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        """Luồng định hướng: nhận lệnh giọng nói, định vị mốc cố định và kiểm tra sai lệch bản đồ."""
+        intent = self.stt.classify_intent(command_text)
+        if intent["intent"] == "SOS_TRIGGER":
+            sos_state = self.sos_engine.start_verification(trigger_reason=f"Từ khóa giọng nói: {command_text}")
+            return self.tts.speak(sos_state["prompt"])
+
+        if intent["intent"] == "SOS_CANCEL":
+            res = self.sos_engine.cancel_sos()
+            return self.tts.speak(res["message"])
+
+        drift_result = self.drift_detector.check_drift(detected_objects=observations)
+        position = self.localizer.estimate_user_position(observations or [])
+        pos_text = f" Vị trí ước lượng: ({position['x_m']}m, {position['y_m']}m)." if position else ""
+
         if drift_result["has_drift"]:
-            return f"Cảnh báo: {drift_result['message']}"
-        return f"Đã nhận lệnh '{command_text}'. Lối đi an toàn."
+            return self.tts.speak(f"Cảnh báo: {drift_result['message']}{pos_text}")
+        return self.tts.speak(f"Đã nhận lệnh '{command_text}'. Lối đi an toàn.{pos_text}")
 
-    def check_lifestyle_status(self, distance_km: float, inactive_minutes: int) -> dict:
-        """Luồng theo dõi lối sống: km/ngày, khung giờ sinh hoạt & phát hiện bất thường."""
-        status = self.lifestyle.evaluate_daily_activity(distance_km, inactive_minutes)
+    def handle_medicine_scan(self, raw_lines: List[str], ocr_confidence: float = 1.0) -> Dict[str, Any]:
+        """Luồng nhận diện & kiểm tra an toàn thuốc (Hybrid 3 lớp)."""
+        result = self.medicine_checker.evaluate_medicine(raw_lines=raw_lines, ocr_confidence=ocr_confidence)
+        self.tts.speak(result["voice_prompt"])
+        return result
+
+    def check_lifestyle_status(
+        self,
+        distance_km: float,
+        inactive_minutes: int,
+        actual_wakeup_time: Optional[str] = None,
+        is_phone_charging: bool = False,
+        medication_adherence_rate: float = 1.0,
+    ) -> Dict[str, Any]:
+        """Luồng theo dõi lối sống: km/ngày, khung giờ dậy, uống thuốc & phát hiện bất thường."""
+        status = self.lifestyle.evaluate_daily_activity(
+            distance_km=distance_km,
+            minutes_since_last_activity=inactive_minutes,
+            actual_wakeup_time=actual_wakeup_time,
+            is_phone_charging=is_phone_charging,
+            medication_adherence_rate=medication_adherence_rate,
+        )
         if status["has_anomaly"]:
             self.notifier.send_alert(
                 alert_type="LIFESTYLE_ANOMALY",
@@ -34,20 +95,36 @@ class BlindAssistPipeline:
             )
         return status
 
-    def handle_fall_or_sos(self, trigger_reason: str):
-        """Kích hoạt Smart SOS sau khi hết thời gian xác minh 15–30s."""
-        self.notifier.send_alert(
-            alert_type="SMART_SOS",
-            message=f"Kích hoạt SOS ({trigger_reason}). Gửi GPS & Hồ sơ y tế số theo thứ tự ưu tiên.",
-        )
+    def handle_fall_or_sos(self, trigger_reason: str, gps: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+        """Kích hoạt Smart SOS và leo thang nếu hết thời gian xác minh."""
+        self.sos_engine.start_verification(trigger_reason=trigger_reason, gps=gps)
+        result = self.sos_engine.escalate_sos()
+        if result["status"] == "ESCALATED":
+            self.tts.play_emergency_siren(result["local_alarm_text"])
+        return result
 
 
 if __name__ == "__main__":
     base = Path(__file__).resolve().parent.parent
     app = BlindAssistPipeline(
         config_path=str(base / "configs" / "medical_profile_sample.json"),
-        map_path=str(base / "train_data" / "raw" / "indoor_maps" / "sample_map.json"),
+        map_path=str(base / "configs" / "indoor_map_sample.json"),
         caregiver_endpoint="https://api.example.com/alerts",
     )
-    print(app.handle_voice_navigation("Tìm đường ra cửa"))
-    print(app.check_lifestyle_status(distance_km=1.4, inactive_minutes=30))
+    print(
+        app.handle_voice_navigation(
+            "Tìm đường ra cửa",
+            observations=[
+                {"label": "door", "distance_m": 2.5, "angle_deg": 0.0},
+                {"label": "dining_table", "distance_m": 1.5, "angle_deg": 45.0},
+            ],
+        )
+    )
+    print(app.handle_medicine_scan(["Amlodipine 5mg", "HSD: 12/2027"]))
+    print(
+        app.check_lifestyle_status(
+            distance_km=1.4,
+            inactive_minutes=30,
+            actual_wakeup_time="06:45",
+        )
+    )

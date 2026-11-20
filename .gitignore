@@ -21,6 +21,7 @@ __pycache__/
 .venv/
 venv/
 env/
+external/
 models/*.onnx
 models/*.tflite
 models/*.pth

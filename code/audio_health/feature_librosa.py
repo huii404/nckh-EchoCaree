@@ -3,6 +3,14 @@ Trích xuất đặc trưng âm thanh (Mel-Spectrogram & MFCC) bằng Librosa (I
 phục vụ bài toán nhận diện tiếng ho và âm thanh y tế.
 """
 
+import os
+from pathlib import Path
+
+# Cấu hình Numba lưu cache trong thư mục dự án để tránh lỗi phân quyền trên Windows
+_cache_dir = Path(__file__).resolve().parent.parent.parent / ".cache" / "numba"
+_cache_dir.mkdir(parents=True, exist_ok=True)
+os.environ.setdefault("NUMBA_CACHE_DIR", str(_cache_dir))
+
 import numpy as np
 import librosa
 

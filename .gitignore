@@ -1,0 +1,15 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Caches and virtual environments
+.cache/
+.numba_cache/
+env/
+venv/
+.venv/
+ENV/
+
+# Logs
+*.log

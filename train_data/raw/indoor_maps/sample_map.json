@@ -1,0 +1,44 @@
+{
+  "map_name": "LivingRoom_Standard",
+  "version": "1.0",
+  "created_at": "2026-11-20T19:45:00",
+  "dimensions": {
+    "width_meters": 6.0,
+    "length_meters": 8.0,
+    "height_meters": 2.8
+  },
+  "landmarks": [
+    {
+      "id": "main_door",
+      "name": "Cửa chính",
+      "type": "door",
+      "position": { "x": 0.0, "y": 4.0, "z": 0.0 },
+      "size_meters": { "width": 0.9, "height": 2.1 },
+      "is_fixed_reference": true
+    },
+    {
+      "id": "dining_table",
+      "name": "Bàn ăn",
+      "type": "table",
+      "position": { "x": 2.5, "y": 2.0, "z": 0.0 },
+      "size_meters": { "width": 1.2, "length": 1.8, "height": 0.75 },
+      "is_fixed_reference": false
+    },
+    {
+      "id": "sofa",
+      "name": "Ghế sofa",
+      "type": "sofa",
+      "position": { "x": 4.0, "y": 5.0, "z": 0.0 },
+      "size_meters": { "width": 0.9, "length": 2.2, "height": 0.8 },
+      "is_fixed_reference": false
+    },
+    {
+      "id": "medicine_cabinet",
+      "name": "Tủ thuốc y tế",
+      "type": "cabinet",
+      "position": { "x": 1.2, "y": 0.2, "z": 1.2 },
+      "size_meters": { "width": 0.4, "height": 0.6 },
+      "is_fixed_reference": true
+    }
+  ]
+}

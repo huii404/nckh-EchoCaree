@@ -22,7 +22,12 @@ Tài liệu này quy định chi tiết loại dữ liệu cần chuẩn bị ch
 ## 2. Cấu trúc Dữ liệu Cần Chuẩn bị trong `train_data/`
 
 - `train_data/raw/indoor_maps/`: Ảnh phòng + nhãn JSON/COCO các vật thể cố định & di động.
-- `train_data/raw/medicine_boxes/`: Ảnh hộp/vỉ/đơn thuốc tiếng Việt chia theo thư mục tên thuốc (`amlodipine_5mg/`, `paracetamol_500mg/`, ...).
+- `train_data/raw/vaipe/`: Dữ liệu và metadata từ dự án **VAIPE** (VinUni-Illinois Smart Health Center & VinIF):
+  - `metadata/mapping_standard.json`: 108 lớp dược phẩm chuẩn tại Việt Nam.
+  - `metadata/class_names.txt`: Danh sách tên thuốc thương mại và hoạt chất.
+  - `sample_images/` & `testset/`: Ảnh thực tế vỉ/viên/đơn thuốc từ nghiên cứu VAIPE.
+  - Script tự động tải và đồng bộ: `python train_data/scripts/download_vaipe_dataset.py`.
+- `train_data/raw/medicine_boxes/`: Bộ ảnh mô phỏng chân thực quy chuẩn vỉ/hộp thuốc Việt Nam lưu hành thực tế (Vỉ nhôm Alu-Alu phản quang ánh kim, vỉ bấm PVC trong suốt thấy viên nang 2 màu / viên nén dài có rãnh bẻ đôi, hộp thuốc chuẩn Bộ Y Tế kèm SĐK, logo Rx, mã vạch và nhà sản xuất DHG/Imexpharm/Stada/Hataphar).
 - `train_data/raw/lifestyle_logs/`: File CSV chuỗi thời gian sinh hoạt (`lifestyle_daily_sample.csv`) & log gia tốc từ điện thoại (`accel_stream_sample.csv`).
 - `train_data/processed/`: Đặc trưng đã trích xuất sẵn sàng đưa vào huấn luyện (`map_features/`, `lifestyle_features/`).
 - `train_data/labels/`: File nhãn chuẩn dùng chia tập **70% Train / 15% Validation / 15% Test**.

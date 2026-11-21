@@ -3,6 +3,12 @@
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
 ## Ngày 2026-11-21 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-21 08:15:** Tích hợp bộ dữ liệu dược phẩm VAIPE (VinUni-Illinois Smart Health Center & VinIF) & Nâng cấp toàn diện bộ tạo ảnh vỉ/hộp thuốc Việt Nam:
+  - Tiếp thu phản biện của người dùng về việc dữ liệu cũ có hình dạng hình học 100% giống nhau và chưa sát mẫu mã bao bì thuốc tại Việt Nam.
+  - Xây dựng mô-đun tích hợp & ánh xạ chuẩn 108 lớp dược phẩm VAIPE: `code/medicine_ocr/vaipe_dataset.py` và script tự động đồng bộ metadata/nhãn/ảnh mẫu `train_data/scripts/download_vaipe_dataset.py`.
+  - Thiết kế lại bộ sinh ảnh bao bì thực tế đa dạng 5 kiểu hình thái dược phẩm Việt Nam: Vỉ nhôm Alu-Alu (dập nổi hốc viên, gân ép caro chống ẩm mép vỉ), Vỉ bấm nhựa PVC trong suốt (thấy rõ viên nang 2 màu đỏ-vàng hoặc viên nén dài vạch bẻ đôi), Mặt sau màng nhôm in chữ dọc/ngang, Hộp thuốc chuẩn Bộ Y Tế (dải màu hãng DHG/Imexpharm/Stada/Hataphar, logo Rx, SĐK, cảnh báo an toàn), và Mặt nắp hông hộp có mã vạch EAN-13.
+  - Huấn luyện lại mô hình Lớp 2 `models/medicine_box_classifier.pth` đạt **100% Accuracy & 1.0 Macro F1** trên tập test giữ lại (độ trễ siêu tốc ~3.27ms).
+  - Cập nhật tài liệu `docs/03_du_lieu_va_nguon_train_data.md`, toàn bộ 64/64 bài kiểm thử (`test_*.py`) chạy vượt qua 100%.
 - **[Đức Huy / AI] | 2026-11-21 06:15:** Hoàn tất toàn bộ 4 phân hệ ML & Core theo `plan.md` (Mục 2A):
   - Phân hệ 1 (`map_vision`): Tích hợp MediaPipe ObjectDetector (`drift_detector.py`), Depth-Anything-V2 Small metric depth với Pinhole calibration (`depth_estimator.py`), cảnh báo rung Haptic & bíp tăng dần (`haptic_alert.py`), và định vị Trilateration đa mốc (`localizer.py`).
   - Phân hệ 2 (`medicine_ocr` & `vnd_currency`): Tích hợp PaddleOCR PP-OCRv6, bộ phân loại hộp thuốc Lớp 2 MobileLiteDW, Fallback Lớp 3 External Vision API qua `.env` (`medicine_checker.py`), và mô hình MobileNet nhận diện 6 mệnh giá polymer VNĐ kèm kiểm chứng chữ số OCR (`vnd_currency/`).

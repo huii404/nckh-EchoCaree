@@ -12,9 +12,14 @@ Chạy thử:
 """
 
 import json
+import os
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Set
+
+import cv2
+import numpy as np
 
 try:
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -26,17 +31,20 @@ except ImportError as exc:  # pragma: no cover
 
 from main_pipeline import BlindAssistPipeline
 from lifestyle_tracker.step_counter import validate_sensor_payload
+from map_vision.haptic_alert import HapticProximityAlert
 from api.event_logger import DemoEventLogger
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = BASE_DIR / "web_caregiver"
 LOG_DIR = BASE_DIR / "train_data" / "raw" / "lifestyle_logs"
 
+caregiver_url = os.getenv("CAREGIVER_WEBHOOK_URL") or "http://127.0.0.1:8000/api/v1/caregiver/alerts"
 pipeline = BlindAssistPipeline(
     config_path=str(BASE_DIR / "configs" / "medical_profile_sample.json"),
     map_path=str(BASE_DIR / "configs" / "indoor_map_sample.json"),
-    caregiver_endpoint="http://127.0.0.1:8000/api/v1/caregiver/alerts",
+    caregiver_endpoint=caregiver_url,
 )
+haptic_alert_engine = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
 event_logger = DemoEventLogger(log_dir=LOG_DIR)
 
 app = FastAPI(
@@ -395,17 +403,88 @@ async def websocket_phone_sensors(websocket: WebSocket):
 
 @app.websocket("/ws/camera")
 async def websocket_phone_camera(websocket: WebSocket):
-    """Khung sườn nhận frame ảnh từ camera điện thoại qua WebSocket (chưa nạp model Vision thật)."""
+    """
+    Nhận frame ảnh camera từ điện thoại qua WebSocket, phân tích đối tượng (MediaPipe),
+    ước lượng độ sâu (Depth-Anything-V2), kiểm tra sai lệch bản đồ & cảnh báo rung Haptic.
+    """
     await websocket.accept()
     try:
         while True:
             _frame_bytes = await websocket.receive_bytes()
-            await websocket.send_json(
-                {
-                    "event": "VISION_GUIDANCE_DEMO",
-                    "message": "Đã nhận khung hình (chế độ khung sườn — chưa tích hợp MediaPipe/Depth-Anything-V2).",
-                }
-            )
+            if not _frame_bytes:
+                await websocket.send_json({
+                    "event": "INVALID_FRAME",
+                    "error": "Khung hình trống.",
+                    "data": None,
+                })
+                continue
+
+            try:
+                raw_arr = np.frombuffer(_frame_bytes, dtype=np.uint8)
+                frame_bgr = cv2.imdecode(raw_arr, cv2.IMREAD_COLOR)
+            except Exception:
+                frame_bgr = None
+
+            if frame_bgr is None or frame_bgr.size == 0:
+                await websocket.send_json({
+                    "event": "INVALID_FRAME",
+                    "error": "Không thể giải mã hình ảnh từ stream byte.",
+                    "data": None,
+                })
+                continue
+
+            t0 = time.perf_counter()
+            try:
+                objects = pipeline.drift_detector.detect_objects(frame_bgr)
+            except Exception:
+                objects = []
+
+            min_dist = None
+            try:
+                dmap = pipeline.depth_estimator.predict_depth_map(frame_bgr)
+                if dmap is not None:
+                    min_dist = pipeline.depth_estimator.estimate_min_distance_m(dmap)
+            except Exception:
+                dmap = None
+
+            if min_dist is None or not (isinstance(min_dist, (int, float)) and min_dist > 0):
+                valid_dists = [obj["distance_m"] for obj in objects if obj.get("distance_m") and obj["distance_m"] > 0]
+                min_dist = min(valid_dists) if valid_dists else 2.5
+
+            haptic_alert = haptic_alert_engine.evaluate_obstacles(objects)
+            if haptic_alert.get("level") == "UNKNOWN" and min_dist is not None:
+                haptic_alert = haptic_alert_engine.evaluate(min_dist)
+
+            try:
+                pos = pipeline.localizer.estimate_user_position(objects)
+            except Exception:
+                pos = None
+
+            try:
+                drift = pipeline.drift_detector.check_drift(detected_objects=objects)
+            except Exception:
+                drift = {"has_drift": False, "drift_distance_m": 0.0, "message": "Không phát hiện sai lệch."}
+
+            if haptic_alert.get("should_alert"):
+                voice_prompt = haptic_alert.get("voice_prompt", "")
+            elif drift.get("has_drift"):
+                voice_prompt = f"Cảnh báo: {drift.get('message', '')}"
+            else:
+                voice_prompt = "Lối đi an toàn."
+
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+            response = {
+                "event": "VISION_GUIDANCE",
+                "objects": objects,
+                "min_distance_m": round(float(min_dist), 3) if min_dist is not None else None,
+                "haptic_alert": haptic_alert,
+                "position": pos,
+                "drift": drift,
+                "voice_prompt": voice_prompt,
+                "latency_ms": latency_ms,
+            }
+            await websocket.send_json(response)
     except WebSocketDisconnect:
         pass
 

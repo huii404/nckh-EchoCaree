@@ -22,7 +22,7 @@ Trong các bài toán Python đo tốc độ ô tô bằng OpenCV, người ta t
 
 Thay vì đoán kích thước thật của từng đồ vật, ta dùng **Monocular Metric Depth Estimation** từ repo **`DepthAnything/Depth-Anything-V2`** (**Apache-2.0**, 9.1k stars, có bản nhẹ `Small 24.8M params` và nhánh `metric_depth` huấn luyện sẵn cho không gian **trong nhà – Indoor Hypersim**):
 
-### Luồng logic (Chưa code, thiết kế kiến trúc):
+### Luồng logic (Khung adapter đã có tại `code/map_vision/depth_estimator.py`, chờ nạp trọng số thật):
 1. **Nhận diện vật thể (`google-ai-edge/mediapipe`):** Trả về tên vật thể (`label`) và khung bao (`bbox = [x1, y1, x2, y2]`) cùng hướng ngang (`trái / giữa / phải` dựa theo tâm $x_c$ của `bbox` so với chiều rộng ảnh).
 2. **Ước lượng bản đồ độ sâu (`Depth-Anything-V2-Small Metric Indoor`):** Trả về ma trận độ sâu $H \times W$ nơi mỗi pixel mang giá trị khoảng cách trực tiếp tính bằng **mét**.
 3. **Trích xuất khoảng cách vật thể (Chống nhiễu nền):**

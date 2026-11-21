@@ -21,11 +21,25 @@ __pycache__/
 .venv/
 venv/
 env/
+ENV/
+.cache/
+.numba_cache/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
 external/
 models/*.onnx
 models/*.tflite
 models/*.pth
 models/*.pt
+models/*.pkl
+models/*.joblib
+models/*.h5
+models/*.keras
+models/*.safetensors
+models/*.bin
+!models/.gitkeep
 *.log
 
 # OS & Office temp files

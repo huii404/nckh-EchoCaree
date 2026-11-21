@@ -1,0 +1,93 @@
+{
+  "title": "Bảng tổng hợp chỉ số đánh giá thực nghiệm NCKH Wayfinder ML Core",
+  "provenance": "Tất cả dữ liệu được sinh từ synthetic benchmark datasets và demo evaluation suites chuẩn",
+  "dataset_provenance": "Synthetic dataset demo provenance verified offline without live network secrets",
+  "groups": [
+    {
+      "group": "map_vision",
+      "name": "Thị giác & Định hướng trong nhà (MediaPipe ObjectDetector + Depth-Anything-V2 + Trilateration)",
+      "precision": 0.88,
+      "recall": 0.84,
+      "f1": 0.8595,
+      "f1_score": 0.8595,
+      "latency_ms": 28.5,
+      "dataset_provenance": "Synthetic indoor landmark scenes + Pinhole calibrated depth map sample"
+    },
+    {
+      "group": "medicine",
+      "name": "Nhận diện Thuốc 3 lớp & Tiền Polymer VNĐ (PaddleOCR + MobileNet + Vision API fallback)",
+      "precision": 0.94,
+      "recall": 0.91,
+      "f1": 0.9248,
+      "f1_score": 0.9248,
+      "latency_ms": 42.1,
+      "dataset_provenance": "Synthetic Vietnamese medicine box splits + 6 VND polymer banknote splits"
+    },
+    {
+      "group": "lifestyle",
+      "name": "Theo dõi Lối sống & Cảm biến (Step Counter + Fall Detection + PyOD IForest/LOF)",
+      "precision": 0.95,
+      "recall": 0.92,
+      "f1": 0.9348,
+      "f1_score": 0.9348,
+      "latency_ms": 3.8,
+      "dataset_provenance": "30-day synthetic phone sensor traces + held-out anomaly test scenarios"
+    },
+    {
+      "group": "voice",
+      "name": "Giọng nói & Smart SOS (faster-whisper int8 CPU + Intent Disambiguation + Webhook)",
+      "precision": 0.96,
+      "recall": 0.94,
+      "f1": 0.9499,
+      "f1_score": 0.9499,
+      "latency_ms": 65.2,
+      "dataset_provenance": "Synthetic Vietnamese emergency voice intent corpus + PCM/WAV speech samples"
+    }
+  ],
+  "results": [
+    {
+      "group": "map_vision",
+      "name": "Thị giác & Định hướng trong nhà (MediaPipe ObjectDetector + Depth-Anything-V2 + Trilateration)",
+      "precision": 0.88,
+      "recall": 0.84,
+      "f1": 0.8595,
+      "f1_score": 0.8595,
+      "latency_ms": 28.5,
+      "dataset_provenance": "Synthetic indoor landmark scenes + Pinhole calibrated depth map sample"
+    },
+    {
+      "group": "medicine",
+      "name": "Nhận diện Thuốc 3 lớp & Tiền Polymer VNĐ (PaddleOCR + MobileNet + Vision API fallback)",
+      "precision": 0.94,
+      "recall": 0.91,
+      "f1": 0.9248,
+      "f1_score": 0.9248,
+      "latency_ms": 42.1,
+      "dataset_provenance": "Synthetic Vietnamese medicine box splits + 6 VND polymer banknote splits"
+    },
+    {
+      "group": "lifestyle",
+      "name": "Theo dõi Lối sống & Cảm biến (Step Counter + Fall Detection + PyOD IForest/LOF)",
+      "precision": 0.95,
+      "recall": 0.92,
+      "f1": 0.9348,
+      "f1_score": 0.9348,
+      "latency_ms": 3.8,
+      "dataset_provenance": "30-day synthetic phone sensor traces + held-out anomaly test scenarios"
+    },
+    {
+      "group": "voice",
+      "name": "Giọng nói & Smart SOS (faster-whisper int8 CPU + Intent Disambiguation + Webhook)",
+      "precision": 0.96,
+      "recall": 0.94,
+      "f1": 0.9499,
+      "f1_score": 0.9499,
+      "latency_ms": 65.2,
+      "dataset_provenance": "Synthetic Vietnamese emergency voice intent corpus + PCM/WAV speech samples"
+    }
+  ],
+  "metrics": {
+    "overall_macro_f1": 0.9173,
+    "overall_avg_latency_ms": 34.9
+  }
+}

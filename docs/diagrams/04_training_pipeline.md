@@ -5,6 +5,7 @@ flowchart TD
     subgraph RAW["1. Dữ liệu thô thực tế (train_data/raw/)"]
         R1["indoor_maps/<br/>(Ảnh không gian phòng & vị trí đồ vật)"]
         R2["medicine_boxes/<br/>(Ảnh hộp thuốc, vỉ thuốc, đơn thuốc tiếng Việt)"]
+        R4["vnd_currency/<br/>(Ảnh tiền polymer VNĐ 10k–500k nhiều góc độ)"]
         R3["lifestyle_logs/<br/>(Nhật ký số km/ngày, giờ thức dậy/ngủ, lịch uống thuốc)"]
     end
 
@@ -26,6 +27,7 @@ flowchart TD
 
     R1 --> P1
     R2 --> P1
+    R4 --> P1
     R3 --> P2
     P1 --> P3
     P2 --> P3

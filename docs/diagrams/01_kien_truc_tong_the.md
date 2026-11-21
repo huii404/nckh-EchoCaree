@@ -13,7 +13,8 @@ flowchart LR
         API_GW["fastapi/fastapi (MIT)<br/>Web/App REST & WebSocket API"]
         STT["SYSTRAN/faster-whisper (MIT)<br/>Nhận diện giọng nói & từ khóa SOS"]
         OCR["PaddlePaddle/PaddleOCR (Apache-2.0)<br/>Đọc hộp & đơn thuốc tiếng Việt"]
-        VIS["MediaPipe + Depth-Anything-V2 (Apache-2.0)<br/>Nhận diện đồ vật & Đo khoảng cách (mét)"]
+        VIS["MediaPipe + Depth-Anything-V2 (Apache-2.0)<br/>Nhận diện đồ vật, Đo mét & Cảnh báo Rung"]
+        VND["VNĐ Currency Classifier (MobileNet)<br/>Nhận diện mệnh giá Tiền Việt Nam"]
         LIFE["yzhao062/pyod (BSD-2-Clause)<br/>Theo dõi lối sống & phát hiện bất thường<br/>(quá giờ dậy, ít vận động, bất động lâu)"]
         SOS["Smart SOS Engine<br/>Xác minh 15-30s & Lọc báo động giả"]
     end
@@ -31,6 +32,7 @@ flowchart LR
     V --> STT
     C --> OCR
     C --> VIS
+    C --> VND
     LS --> LIFE
     MP --> SOS
     MP --> LIFE
@@ -43,6 +45,7 @@ flowchart LR
     STT --> SOS
     LIFE -->|"Bất thường sinh hoạt / Té ngã"| SOS
     VIS --> TTS
+    VND --> TTS
     OCR --> TTS
     OCR --> DB
     LIFE --> DB

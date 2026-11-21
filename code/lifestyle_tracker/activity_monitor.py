@@ -9,18 +9,124 @@ Nâng cấp:
 """
 
 from datetime import datetime
-from typing import Dict, Any, List, Optional
+from pathlib import Path
+import pickle
+from typing import Any, Dict, List, Optional
+
+import numpy as np
 
 
 class LifestyleMonitor:
-    def __init__(self, baseline_config: Dict[str, Any]):
+    DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "lifestyle_pyod.pkl"
+    FEATURE_NAMES = ["distance_km", "wakeup_delay_min", "max_inactive_min", "med_adherence_rate"]
+
+    def __init__(
+        self,
+        baseline_config: Dict[str, Any],
+        model_path: Optional[str] = None,
+        auto_load: bool = False,
+    ):
+        self.baseline_config = dict(baseline_config)
         self.typical_wakeup = baseline_config.get("typical_wakeup_time", "06:30")
         self.wakeup_grace_min = baseline_config.get("wakeup_grace_minutes", 45)
         self.typical_sleep = baseline_config.get("typical_sleep_time", "22:00")
         self.daily_goal_km = baseline_config.get("daily_distance_goal_km", 2.0)
         self.max_inactivity_min = baseline_config.get("max_daytime_inactivity_minutes", 180)
+
         self.pyod_model = None
-        # TODO: Nạp mô hình PyOD đã train từ `models/lifestyle_pyod.pkl`
+        self.pyod_scaler = None
+        self.pyod_threshold: Optional[float] = None
+        self.pyod_model_type: Optional[str] = None
+        self.pyod_metadata: Dict[str, Any] = {}
+
+        if model_path is not None:
+            self.load_pyod_model(model_path)
+        elif auto_load and self.DEFAULT_MODEL_PATH.exists():
+            self.load_pyod_model(str(self.DEFAULT_MODEL_PATH))
+
+    def _clear_pyod_state(self) -> None:
+        self.pyod_model = None
+        self.pyod_scaler = None
+        self.pyod_threshold = None
+        self.pyod_model_type = None
+        self.pyod_metadata = {}
+
+    def load_pyod_model(self, path: Optional[str] = None) -> bool:
+        """Nạp bundle PyOD (scaler, model, threshold) từ đĩa. Trả về False nếu file không hợp lệ."""
+        target = Path(path) if path else self.DEFAULT_MODEL_PATH
+        if not target.exists() or not target.is_file():
+            self._clear_pyod_state()
+            return False
+
+        obj: Any = None
+        try:
+            with target.open("rb") as f:
+                obj = pickle.load(f)
+        except Exception:
+            try:
+                import joblib  # type: ignore
+
+                obj = joblib.load(target)
+            except Exception:
+                self._clear_pyod_state()
+                return False
+
+        if isinstance(obj, dict):
+            model = obj.get("pyod_model")
+            if model is None:
+                self._clear_pyod_state()
+                return False
+            self.pyod_model = model
+            self.pyod_scaler = obj.get("scaler")
+            thresh = obj.get("threshold")
+            if thresh is not None:
+                self.pyod_threshold = float(thresh)
+            else:
+                raw_thresh = getattr(model, "threshold_", None)
+                self.pyod_threshold = float(raw_thresh) if raw_thresh is not None else None
+            self.pyod_model_type = obj.get("model_type") or type(model).__name__.lower()
+            self.pyod_metadata = {
+                k: v for k, v in obj.items() if k not in {"pyod_model", "scaler"}
+            }
+            return True
+
+        if hasattr(obj, "predict"):
+            self.pyod_model = obj
+            self.pyod_scaler = None
+            raw_thresh = getattr(obj, "threshold_", None)
+            self.pyod_threshold = float(raw_thresh) if raw_thresh is not None else None
+            self.pyod_model_type = type(obj).__name__.lower()
+            self.pyod_metadata = {}
+            return True
+
+        self._clear_pyod_state()
+        return False
+
+    def save_pyod_model(self, path: Optional[str] = None) -> str:
+        """Lưu bundle PyOD hiện tại bằng pickle (tương thích cả pickle.load lẫn joblib.load)."""
+        if self.pyod_model is None:
+            raise RuntimeError("Chưa có mô hình PyOD để lưu (self.pyod_model is None).")
+
+        target = Path(path) if path else self.DEFAULT_MODEL_PATH
+        target.parent.mkdir(parents=True, exist_ok=True)
+        bundle = {
+            "model_type": self.pyod_model_type or type(self.pyod_model).__name__.lower(),
+            "scaler": self.pyod_scaler,
+            "pyod_model": self.pyod_model,
+            "threshold": (
+                float(self.pyod_threshold)
+                if self.pyod_threshold is not None
+                else float(getattr(self.pyod_model, "threshold_", 0.0))
+            ),
+            "feature_names": list(self.FEATURE_NAMES),
+            "baseline_config": dict(self.baseline_config),
+            "metrics": self.pyod_metadata.get("metrics", {}),
+            "version": self.pyod_metadata.get("version", "1.0"),
+            "created_at": self.pyod_metadata.get("created_at") or datetime.now().isoformat(),
+        }
+        with target.open("wb") as f:
+            pickle.dump(bundle, f)
+        return str(target)
 
     @staticmethod
     def _time_to_minutes(hhmm: str) -> int:
@@ -37,15 +143,53 @@ class LifestyleMonitor:
             diff += 1440
         return diff
 
-    def fit_pyod_baseline(self, history_feature_matrix: List[List[float]]) -> bool:
-        """Huấn luyện mô hình PyOD trên lịch sử lối sống cá nhân hóa (>= 7 ngày)."""
+    def fit_pyod_baseline(
+        self,
+        history_feature_matrix: List[List[float]],
+        model_type: str = "iforest",
+        contamination: float = 0.05,
+        n_neighbors: int = 10,
+        random_state: int = 42,
+        use_scaler: bool = True,
+    ) -> bool:
+        """Huấn luyện mô hình PyOD (`iforest` hoặc `lof`) trên lịch sử lối sống cá nhân hóa (>= 7 ngày)."""
+        mtype = model_type.strip().lower()
+        if mtype not in ("iforest", "lof"):
+            raise ValueError(f"model_type '{model_type}' không hợp lệ (chỉ hỗ trợ 'iforest' hoặc 'lof').")
         if len(history_feature_matrix) < 7:
             return False
         try:
             from pyod.models.iforest import IForest  # type: ignore
+            from pyod.models.lof import LOF  # type: ignore
+            from sklearn.preprocessing import StandardScaler  # type: ignore
 
-            self.pyod_model = IForest(contamination=0.1, random_state=42)
-            self.pyod_model.fit(history_feature_matrix)
+            x = np.asarray(history_feature_matrix, dtype=float)
+            scaler = None
+            if use_scaler:
+                scaler = StandardScaler()
+                x_fit = scaler.fit_transform(x)
+            else:
+                x_fit = x
+
+            if mtype == "iforest":
+                model = IForest(
+                    contamination=contamination,
+                    n_estimators=150,
+                    random_state=random_state,
+                )
+            else:
+                k = min(n_neighbors, max(2, len(x_fit) - 1))
+                model = LOF(
+                    n_neighbors=k,
+                    contamination=contamination,
+                    novelty=True,
+                )
+
+            model.fit(x_fit)
+            self.pyod_model = model
+            self.pyod_scaler = scaler
+            self.pyod_threshold = float(model.threshold_)
+            self.pyod_model_type = mtype
             return True
         except ImportError:
             return False
@@ -88,10 +232,23 @@ class LifestyleMonitor:
         # 4. Đánh giá bằng mô hình PyOD (chỉ khi model thực sự đã được nạp/train)
         pyod_status = "not_loaded"
         pyod_anomaly = False
+        pyod_score: Optional[float] = None
         if self.pyod_model is not None:
-            features = [[distance_km, float(wakeup_delay_min), float(minutes_since_last_activity), medication_adherence_rate]]
-            pred = int(self.pyod_model.predict(features)[0])
-            pyod_anomaly = pred == 1
+            pyod_inactive_min = float(max(0, minutes_since_last_activity - (60 if is_phone_charging else 0)))
+            x = np.asarray(
+                [[float(distance_km), float(wakeup_delay_min), pyod_inactive_min, float(medication_adherence_rate)]],
+                dtype=float,
+            )
+            if self.pyod_scaler is not None:
+                x = self.pyod_scaler.transform(x)
+
+            if hasattr(self.pyod_model, "decision_function"):
+                pyod_score = float(self.pyod_model.decision_function(x)[0])
+            if self.pyod_threshold is not None and pyod_score is not None:
+                pyod_anomaly = pyod_score > float(self.pyod_threshold)
+            else:
+                pyod_anomaly = int(self.pyod_model.predict(x)[0]) == 1
+
             pyod_status = "anomaly" if pyod_anomaly else "normal"
             if pyod_anomaly:
                 check_alerts.append("Mô hình PyOD phát hiện sai lệch bất thường so với chuỗi thói quen nhiều ngày.")
@@ -108,6 +265,8 @@ class LifestyleMonitor:
             "medication_adherence_rate": medication_adherence_rate,
             "pyod_status": pyod_status,
             "pyod_anomaly": pyod_anomaly,
+            "pyod_score": pyod_score,
+            "pyod_model_type": self.pyod_model_type,
             "severity": severity,
             "has_anomaly": len(check_alerts) > 0,
             "reminders": reminders,

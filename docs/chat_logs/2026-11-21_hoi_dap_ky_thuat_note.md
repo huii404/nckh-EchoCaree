@@ -1,4 +1,4 @@
-1. đã có sơ đồ triển khai ui cho bên người giám hộ chưa
+﻿1. đã có sơ đồ triển khai ui cho bên người giám hộ chưa
 người bệnh(thiết bị chạy mô hình(nếu áp dụng thiết bị arduino))--> người giám hộ theo dõi chỉ số
 
 => [Trả lời 1]:

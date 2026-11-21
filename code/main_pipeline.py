@@ -4,6 +4,7 @@ theo định hướng Web – App – Theo dõi Lối sống & Smart SOS (Phiên
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
@@ -40,7 +41,8 @@ class BlindAssistPipeline:
         # 4. Voice I/O & Smart SOS
         self.stt = VoiceSTTEngine()
         self.tts = VoiceTTSEngine()
-        self.notifier = CaregiverNotifier(endpoint=caregiver_endpoint)
+        caregiver_url = os.getenv("CAREGIVER_WEBHOOK_URL") or caregiver_endpoint
+        self.notifier = CaregiverNotifier(endpoint=caregiver_url)
         self.sos_engine = SmartSOSEngine(profile_data=self.config, notifier=self.notifier)
 
     def handle_voice_navigation(

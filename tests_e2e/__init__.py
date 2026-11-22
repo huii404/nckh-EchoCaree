@@ -1,4 +1,4 @@
-"""Opaque-box E2E test suite package for NCKH Wayfinder (Tiers 1–4)."""
+"""Opaque-box E2E test suite package for nckh-EchoCaree (Tiers 1–4)."""
 
 import sys
 from pathlib import Path

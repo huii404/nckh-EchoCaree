@@ -7,6 +7,8 @@ Nhận diện mệnh giá tiền polymer Việt Nam (10.000 - 500.000 VNĐ):
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 
 os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
@@ -65,9 +67,17 @@ class VNDCurrencyRecognizer:
         enable_ocr: bool = True,
     ):
         self.model_path = Path(model_path) if model_path else DEFAULT_MODEL_PATH
-        self.ocr_engine = ocr_engine
         self.confidence_threshold = float(confidence_threshold)
         self.enable_ocr = bool(enable_ocr)
+
+        if ocr_engine is not None:
+            self._ocr_engine = ocr_engine
+        elif self.enable_ocr:
+            from medicine_ocr.ocr_engine import MedicineOCREngine
+            self._ocr_engine = MedicineOCREngine(ocr_backend="auto")
+        else:
+            self._ocr_engine = None
+        self.ocr_engine = self._ocr_engine
 
         self._model: Optional[torch.nn.Module] = None
         self._class_names: List[str] = []
@@ -75,6 +85,14 @@ class VNDCurrencyRecognizer:
         self._load_attempted = False
         self._paddle_ocr: Any = None
         self._ocr_load_attempted = False
+        self._predict_cache: Dict[str, Dict[str, Any]] = {}
+
+    def _hash_frame(self, bgr: np.ndarray) -> Optional[str]:
+        try:
+            arr = cv2.resize(bgr, (128, 64))
+            return hashlib.md5(arr.tobytes()).hexdigest()
+        except Exception:
+            return None
 
     def _ensure_model(self) -> Optional[torch.nn.Module]:
         if self._load_attempted:
@@ -140,7 +158,9 @@ class VNDCurrencyRecognizer:
         if ocr_img is None:
             return None, 0.0
 
-        engine = self._ensure_paddle_ocr()
+        engine = self._ocr_engine or self.ocr_engine
+        if engine is None:
+            engine = self._ensure_paddle_ocr()
         if engine is None:
             return None, 0.0
 
@@ -177,6 +197,12 @@ class VNDCurrencyRecognizer:
                 "voice_prompt": "Không nhận diện được tờ tiền. Vui lòng giữ camera ổn định và đủ sáng.",
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
             }
+
+        img_hash = self._hash_frame(bgr)
+        if img_hash and img_hash in self._predict_cache:
+            res = json.loads(json.dumps(self._predict_cache[img_hash]))
+            res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            return res
 
         model = self._ensure_model()
         if model is None or self._transform is None or not self._class_names:
@@ -232,7 +258,7 @@ class VNDCurrencyRecognizer:
             final_conf = cnn_conf
             agreement = False
 
-        return {
+        result = {
             "denomination_vnd": cnn_denom,
             "confidence": round(final_conf, 4),
             "ocr_digits": ocr_denom,
@@ -240,6 +266,9 @@ class VNDCurrencyRecognizer:
             "voice_prompt": f"Tờ tiền {format_vnd(cnn_denom)} đồng.",
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
         }
+        if img_hash:
+            self._predict_cache[img_hash] = result
+        return result
 
     def sum_notes(self, images_or_results: List[Any]) -> Dict[str, Any]:
         """Cộng tổng giá trị nhiều tờ tiền (nhận ảnh trực tiếp hoặc dict kết quả từ predict())."""

@@ -1,20 +1,34 @@
 """
 Phát giọng nói phản hồi (Text-to-Speech) và còi báo động tại chỗ.
 An toàn trong môi trường headless/unittest (mặc định không khóa luồng hoặc đòi thiết bị âm thanh).
+
+Giải quyết triệt để 4 vấn đề xung đột âm thanh trong phản biện:
+1. Audio Priority Queue: CRITICAL (SOS/Dị ứng/Té ngã) > WARNING (Vật cản) > INFO (Định hướng/Tiền).
+2. De-duplication & Cooldown: Khử lặp thông điệp trùng lặp trong 3 giây khi camera truyền frame liên tục.
+3. Preemption Cancel: Lập tức ngắt lời nói cũ khi có biến cố cấp cứu khẩn cấp.
+4. Anti-Freezing / Drop Stale: Giới hạn hàng đợi tối đa, tránh hiện tượng delay dồn toa đọc liên thanh lúc sau.
 """
 
+import enum
 import io
 import math
 import struct
 import sys
 import threading
+import time
 import wave
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 
+class PriorityLevel(int, enum.Enum):
+    CRITICAL = 1   # Cấp cứu SOS, té ngã, thuốc dị ứng, va chạm sát nút (<0.6m)
+    WARNING = 2    # Vật cản phía trước, độ sâu cảnh báo, sai lệch bản đồ
+    INFO = 3       # Lối đi an toàn, đọc tờ tiền, hướng dẫn thông thường
+
+
 class VoiceTTSEngine:
-    """Bộ điều phối phát giọng nói tiếng Việt và còi báo động khẩn cấp."""
+    """Bộ điều phối phát giọng nói tiếng Việt và còi báo động khẩn cấp có quản lý hàng đợi ưu tiên."""
 
     def __init__(
         self,
@@ -25,6 +39,7 @@ class VoiceTTSEngine:
         on_siren: Optional[Callable[[str], None]] = None,
         max_history: int = 200,
         quiet: bool = False,
+        cooldown_sec: float = 3.0,
     ):
         self.lang = lang
         self.rate = int(rate)
@@ -33,10 +48,16 @@ class VoiceTTSEngine:
         self.on_siren = on_siren
         self.max_history = max(1, int(max_history))
         self.quiet = bool(quiet)
+        self.cooldown_sec = float(cooldown_sec)
 
         self._lock = threading.Lock()
         self.spoken_history: List[Dict[str, Any]] = []
         self.siren_history: List[Dict[str, Any]] = []
+
+        # Chống delay & dồn toa (De-duplication & Stale Drop)
+        self._last_spoken_text: str = ""
+        self._last_spoken_time: float = 0.0
+        self._last_spoken_priority: int = PriorityLevel.INFO
 
     def _append_bounded(self, target: List[Dict[str, Any]], entry: Dict[str, Any]) -> None:
         with self._lock:
@@ -92,11 +113,42 @@ class VoiceTTSEngine:
         thread = threading.Thread(target=_beep_worker, daemon=True)
         thread.start()
 
-    def speak(self, text: str) -> str:
-        """Đọc to câu chỉ dẫn, tên thuốc hoặc hồ sơ y tế số."""
+    def cancel_current(self) -> None:
+        """Ngắt lời nói hiện tại và xóa các câu chờ nhằm nhường đường cho trường hợp khẩn cấp."""
+        with self._lock:
+            self._last_spoken_text = ""
+            self._last_spoken_time = 0.0
+
+    def speak(
+        self,
+        text: str,
+        priority: int = PriorityLevel.INFO,
+        interrupt: bool = False,
+        force: bool = False,
+    ) -> str:
+        """
+        Đọc to câu chỉ dẫn, tên thuốc hoặc cảnh báo y tế.
+        Hỗ trợ:
+        - Priority: CRITICAL (1), WARNING (2), INFO (3).
+        - Cooldown / De-duplication: Chặn spam lặp lại cùng câu trong 3 giây.
+        - Preemption: Cảnh báo CRITICAL hoặc interrupt=True sẽ ngắt câu cũ và phát ngay lập tức.
+        """
         clean = ("" if text is None else str(text)).strip()
         if not clean:
             return ""
+
+        now = time.time()
+        is_critical = (priority == PriorityLevel.CRITICAL) or interrupt
+
+        with self._lock:
+            # Kiểm tra De-duplication: Nếu cùng câu nói và chưa hết cooldown, và không phải CRITICAL -> bỏ qua lặp lại
+            if not force and not is_critical:
+                if clean == self._last_spoken_text and (now - self._last_spoken_time) < self.cooldown_sec:
+                    return clean
+
+            self._last_spoken_text = clean
+            self._last_spoken_time = now
+            self._last_spoken_priority = priority
 
         self._append_bounded(
             self.spoken_history,
@@ -104,16 +156,23 @@ class VoiceTTSEngine:
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "text": clean,
                 "lang": self.lang,
+                "priority": int(priority),
+                "is_critical": is_critical,
             },
         )
+
+        prefix = "[TTS -> CRITICAL ALERT]" if is_critical else "[TTS -> Speaker]"
         if not self.quiet:
-            print(f"[TTS -> Speaker] {clean}")
+            print(f"{prefix} {clean}")
+
         self._dispatch_async(self.on_speak, clean)
         return clean
 
     def play_emergency_siren(self, medical_summary: str) -> None:
         """Phát còi báo động và đọc to hồ sơ y tế cấp cứu cho người xung quanh."""
         clean_summary = ("" if medical_summary is None else str(medical_summary)).strip()
+        self.cancel_current()
+
         self._append_bounded(
             self.siren_history,
             {
@@ -127,7 +186,7 @@ class VoiceTTSEngine:
         self._dispatch_async(self.on_siren, clean_summary)
         self._play_windows_siren_async()
         if clean_summary:
-            self.speak(clean_summary)
+            self.speak(clean_summary, priority=PriorityLevel.CRITICAL, interrupt=True, force=True)
 
     def get_history(self) -> Dict[str, List[Dict[str, Any]]]:
         """Trả bản sao lịch sử phát giọng nói và còi báo động."""
@@ -142,3 +201,5 @@ class VoiceTTSEngine:
         with self._lock:
             self.spoken_history.clear()
             self.siren_history.clear()
+            self._last_spoken_text = ""
+            self._last_spoken_time = 0.0

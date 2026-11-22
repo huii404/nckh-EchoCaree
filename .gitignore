@@ -1,49 +1,137 @@
-# Secrets & Environment
+# ==============================================================================
+# .gitignore — Dự án nckh-EchoCaree
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. Secrets, Environment Variables & Credentials (Bảo mật tuyệt đối)
+# ------------------------------------------------------------------------------
 .env
 .env.*
 !.env.example
 *.key
 *.pem
+*.crt
+*.p12
+*.pfx
+*.cer
 secrets/
+credentials.json
+client_secret*.json
 
-# Personal user data & real medical profiles (keep only *_sample.json)
+# ------------------------------------------------------------------------------
+# 2. Personal User Data & Real Medical Profiles (Chỉ giữ lại template mẫu)
+# ------------------------------------------------------------------------------
 configs/*.json
 !configs/*_sample.json
+
+# ------------------------------------------------------------------------------
+# 3. Training Data & Raw Datasets (Dữ liệu huấn luyện lớn & file nén)
+# ------------------------------------------------------------------------------
 train_data/raw/*
 !train_data/raw/.gitkeep
 train_data/processed/*
 !train_data/processed/.gitkeep
+train_data/archive/
+train_data/temp/
+train_data/cache/
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.7z
+*.rar
 
-# Python & ML artifacts
+# ------------------------------------------------------------------------------
+# 4. Models, Checkpoints & Pretrained Weights (Chống vượt giới hạn 100MB GitHub)
+# ------------------------------------------------------------------------------
+models/*
+!models/.gitkeep
+models/**
+*.pth
+*.pt
+*.bin
+*.onnx
+*.tflite
+*.pkl
+*.joblib
+*.h5
+*.keras
+*.safetensors
+*.ckpt
+*.weights
+*.model
+
+# ------------------------------------------------------------------------------
+# 5. AI / ML Framework Caches & Checkpoints
+# ------------------------------------------------------------------------------
+.cache/
+.numba_cache/
+.torch/
+.huggingface/
+.paddle/
+checkpoints/
+
+# ------------------------------------------------------------------------------
+# 6. Python Bytecode, Build Artifacts & Virtual Environments
+# ------------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
 *$py.class
+*.so
+*.dylib
+*.pyd
+*.dll
 .venv/
 venv/
 env/
 ENV/
-.cache/
-.numba_cache/
+env.bak/
+venv.bak/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 *.egg-info/
+.eggs/
 build/
 dist/
 external/
-models/*.onnx
-models/*.tflite
-models/*.pth
-models/*.pt
-models/*.pkl
-models/*.joblib
-models/*.h5
-models/*.keras
-models/*.safetensors
-models/*.bin
-!models/.gitkeep
-*.log
 
-# OS & Office temp files
+# ------------------------------------------------------------------------------
+# 7. Runtime Logs & Server Traces
+# ------------------------------------------------------------------------------
+*.log
+logs/
+*.log.*
+
+# ------------------------------------------------------------------------------
+# 8. OS Metadata & Temporary Files
+# ------------------------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+*.tmp
+*.temp
+*~
+
+# ------------------------------------------------------------------------------
+# 9. Office Lockfiles (Word, Excel, PowerPoint temp lockfiles)
+# ------------------------------------------------------------------------------
+~$*
 ~$*.docx
 ~$*.xlsx
-.DS_Store
-Thumbs.db
+~$*.pptx
+Bo_50_Cau_Hoi_Kiem_Thu_Du_An_Khiem_Thi.docx
+
+# ------------------------------------------------------------------------------
+# 10. IDE & Editor Artifacts
+# ------------------------------------------------------------------------------
+.idea/
+*.swp
+*.swo

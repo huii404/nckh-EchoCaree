@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import calendar
+import hashlib
 import json
 import os
 import re
@@ -30,6 +31,7 @@ from torchvision import transforms
 
 from .ocr_engine import MedicineOCREngine, normalize_vi_ascii, prepare_image_bgr
 from .train_medicine_classifier import NORM_MEAN, NORM_STD, build_medicine_model
+from .vaipe_dataset import find_vaipe_match
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DEFAULT_VISUAL_MODEL_PATH = BASE_DIR / "models" / "medicine_box_classifier.pth"
@@ -66,7 +68,7 @@ def _redact_secret(text: str, secret: Optional[str]) -> str:
 
 def _image_to_jpeg_base64(image: Any) -> Optional[str]:
     bgr = prepare_image_bgr(image, max_side=800)
-    if bgr is None or float(np.std(bgr)) < 2.0:
+    if bgr is None:
         return None
     ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     if not ok:
@@ -102,6 +104,7 @@ class MedicineSafetyChecker:
         profile_path: str,
         visual_model_path: Optional[str] = None,
         external_api_enabled: Optional[bool] = None,
+        gemini_model: Optional[str] = None,
     ):
         load_dotenv(override=False)
         self.profile_path = Path(profile_path)
@@ -109,6 +112,7 @@ class MedicineSafetyChecker:
         self.ocr_engine = MedicineOCREngine()
         self.visual_model_path = Path(visual_model_path) if visual_model_path else DEFAULT_VISUAL_MODEL_PATH
         self._explicit_visual_model = visual_model_path is not None
+        self.gemini_model = str(gemini_model or os.getenv("GEMINI_MODEL") or "gemini-2.0-flash").strip()
 
         if external_api_enabled is not None:
             self.external_api_enabled = bool(external_api_enabled)
@@ -123,6 +127,16 @@ class MedicineSafetyChecker:
         self._visual_classes: List[str] = []
         self._visual_transform: Any = None
         self._visual_load_attempted = False
+        self._eval_cache: Dict[str, Dict[str, Any]] = {}
+
+    def _hash_frame(self, image: Any) -> Optional[str]:
+        try:
+            arr = prepare_image_bgr(image, max_side=256)
+            if arr is None:
+                return None
+            return hashlib.md5(arr.tobytes()).hexdigest()
+        except Exception:
+            return None
 
     def _load_profile(self) -> Dict[str, Any]:
         if not self.profile_path.exists():
@@ -192,7 +206,7 @@ class MedicineSafetyChecker:
             return {"predicted_name": None, "confidence": 0.0}
 
         bgr = prepare_image_bgr(image, max_side=512)
-        if bgr is None or float(np.std(bgr)) < 2.0:
+        if bgr is None:
             return {"predicted_name": None, "confidence": 0.0}
 
         model = self._ensure_visual_model()
@@ -206,9 +220,15 @@ class MedicineSafetyChecker:
             with torch.no_grad():
                 probs = torch.softmax(model(tensor), dim=1)[0]
                 conf, idx = torch.max(probs, dim=0)
+
+            c_val = float(conf.item())
+            min_thresh = min(0.35, 1.0 / max(1, len(self._visual_classes)) + 0.1) if len(self._visual_classes) > 2 else 0.0
+            if c_val < min_thresh:
+                return {"predicted_name": None, "confidence": 0.0}
+
             return {
                 "predicted_name": self._visual_classes[int(idx.item())],
-                "confidence": round(float(conf.item()), 4),
+                "confidence": round(c_val, 4),
             }
         except Exception:
             return {"predicted_name": None, "confidence": 0.0}
@@ -225,6 +245,8 @@ class MedicineSafetyChecker:
         if provider == "gemini":
             api_key = os.getenv("GEMINI_API_KEY", "").strip()
             api_url = os.getenv("VISION_API_URL", DEFAULT_GEMINI_URL).strip() or DEFAULT_GEMINI_URL
+            if "gemini-2.0-flash" in api_url and self.gemini_model and self.gemini_model != "gemini-2.0-flash":
+                api_url = api_url.replace("gemini-2.0-flash", self.gemini_model)
         elif provider == "openai_compatible":
             api_key = os.getenv("VISION_API_KEY", "").strip()
             api_url = os.getenv("VISION_API_URL", "").strip()
@@ -235,7 +257,10 @@ class MedicineSafetyChecker:
             return {"predicted_name": None, "confidence": 0.0, "source": "unconfigured"}
 
         # Loại bỏ query key nếu URL cấu hình sai chuẩn để tránh lộ key trong URL
-        api_url = re.sub(r"([?&])key=[^&]*&?", r"\1", api_url).rstrip("?&")
+        api_url = re.sub(r"([?&])key=[^&]*", "", api_url)
+        api_url = re.sub(r"\?&", "?", api_url)
+        api_url = re.sub(r"&&+", "&", api_url)
+        api_url = api_url.rstrip("?&")
 
         b64_jpeg = _image_to_jpeg_base64(image)
         if b64_jpeg is None:
@@ -319,7 +344,12 @@ class MedicineSafetyChecker:
     ) -> Dict[str, Any]:
         """Hợp nhất kết quả 3 lớp và đối chiếu an toàn (Dị ứng -> Hạn dùng -> Xác minh OCR -> Đơn thuốc)."""
         check_date = today or date.today()
+        img_hash = None
         if raw_lines is None and image is not None:
+            img_hash = self._hash_frame(image)
+            if img_hash and img_hash in self._eval_cache:
+                return json.loads(json.dumps(self._eval_cache[img_hash]))
+
             ocr_res = self.ocr_engine.extract_text_from_image(image)
             raw_lines = ocr_res.get("lines", [])
             ocr_confidence = float(ocr_res.get("avg_confidence", 0.0))
@@ -329,39 +359,27 @@ class MedicineSafetyChecker:
         effective_confidence = float(ocr_confidence)
 
         if not parsed["detected_name"] or ocr_confidence < 0.65:
-            api_res: Optional[Dict[str, Any]] = None
-            if self.external_api_enabled and ocr_confidence < 0.35:
+            # Ưu tiên Lớp 2: Mô hình thị giác local nhận diện bao bì hộp/vỉ thuốc trước
+            visual_res = self.predict_box_visual_ml(image)
+            if visual_res.get("predicted_name") and float(visual_res.get("confidence", 0.0)) >= 0.60:
+                parsed["detected_name"] = visual_res["predicted_name"]
+                parsed["visual_confidence"] = visual_res["confidence"]
+                source = "local_visual_ml"
+                effective_confidence = max(effective_confidence, float(visual_res["confidence"]))
+            elif self.external_api_enabled:
+                # Lớp 3: Fallback sang External Vision API khi Lớp 2 không khớp hoặc không đủ tin cậy
                 api_res = self.fallback_external_vision_api(image)
-
-            if api_res and api_res.get("predicted_name"):
-                parsed["detected_name"] = api_res["predicted_name"]
-                parsed["api_confidence"] = api_res.get("confidence", 0.0)
-                if not parsed.get("expiry_date") and api_res.get("expiry_date"):
-                    parsed["expiry_date"] = api_res["expiry_date"]
+                if api_res and api_res.get("predicted_name"):
+                    parsed["detected_name"] = api_res["predicted_name"]
+                    parsed["api_confidence"] = api_res.get("confidence", 0.0)
+                    if api_res.get("expiry_date"):
+                        parsed["expiry_date"] = api_res["expiry_date"]
+                    if api_res.get("dosage"):
+                        parsed["dosage"] = api_res["dosage"]
                     effective_confidence = max(effective_confidence, float(api_res.get("confidence", 0.0)))
-                if not parsed.get("dosage") and api_res.get("dosage"):
-                    parsed["dosage"] = api_res["dosage"]
-                source = api_res["source"]
-            else:
-                visual_res = self.predict_box_visual_ml(image)
-                if visual_res.get("predicted_name") and float(visual_res.get("confidence", 0.0)) >= 0.75:
-                    parsed["detected_name"] = visual_res["predicted_name"]
-                    parsed["visual_confidence"] = visual_res["confidence"]
-                    source = "local_visual_ml"
-                else:
-                    if api_res is None:
-                        api_res = self.fallback_external_vision_api(image)
-                    if api_res.get("predicted_name"):
-                        parsed["detected_name"] = api_res["predicted_name"]
-                        parsed["api_confidence"] = api_res.get("confidence", 0.0)
-                        if not parsed.get("expiry_date") and api_res.get("expiry_date"):
-                            parsed["expiry_date"] = api_res["expiry_date"]
-                            effective_confidence = max(effective_confidence, float(api_res.get("confidence", 0.0)))
-                        if not parsed.get("dosage") and api_res.get("dosage"):
-                            parsed["dosage"] = api_res["dosage"]
-                        source = api_res["source"]
-                    elif api_res.get("source") == "external_api_error":
-                        source = "external_api_error"
+                    source = api_res["source"]
+                elif api_res and api_res.get("source") == "external_api_error":
+                    source = "external_api_error"
 
         med_name = parsed.get("detected_name")
         if not med_name:
@@ -379,9 +397,47 @@ class MedicineSafetyChecker:
         current_meds = user_info.get("current_medications", [])
         med_norm = normalize_vi_ascii(med_name)
 
-        # 1. Kiểm tra dị ứng (luôn ưu tiên cao nhất)
-        if med_norm and any(med_norm in al or al in med_norm for al in allergies):
-            return {
+        # Đối chiếu taxonomy VAIPE để nhận diện hoạt chất & biệt dược chuẩn Việt Nam
+        vaipe_match = find_vaipe_match(med_name)
+        if not vaipe_match and raw_lines:
+            for line in raw_lines:
+                vm = find_vaipe_match(line)
+                if vm:
+                    vaipe_match = vm
+                    break
+
+        aliases = [med_norm]
+        if vaipe_match:
+            _, v_info = vaipe_match
+            if v_info.get("display_name"):
+                med_name = v_info.get("display_name")
+            disp = normalize_vi_ascii(v_info.get("display_name", ""))
+            act = normalize_vi_ascii(v_info.get("active_ingredient", ""))
+            if disp and disp not in aliases:
+                aliases.append(disp)
+            if act and act not in aliases:
+                aliases.append(act)
+            for b in v_info.get("brand_names", []):
+                bn = normalize_vi_ascii(b)
+                if bn and bn not in aliases:
+                    aliases.append(bn)
+
+        # 1. Kiểm tra dị ứng (luôn ưu tiên cao nhất trong phân cấp an toàn)
+        is_allergic = False
+        for al in allergies:
+            if not al:
+                continue
+            for alias in aliases:
+                if not alias:
+                    continue
+                if al in alias or alias in al:
+                    is_allergic = True
+                    break
+            if is_allergic:
+                break
+
+        if is_allergic:
+            res = {
                 "status": "DANGER_ALLERGY",
                 "source": source,
                 "medicine_name": med_name,
@@ -389,12 +445,15 @@ class MedicineSafetyChecker:
                 "voice_prompt": f"Cảnh báo nguy hiểm! Thuốc {med_name} nằm trong danh sách dị ứng. Tuyệt đối không uống!",
                 "details": parsed,
             }
+            if img_hash:
+                self._eval_cache[img_hash] = res
+            return res
 
         # 2. Kiểm tra hạn sử dụng theo ngày/tháng/năm đầy đủ
         expiry_str = parsed.get("expiry_date")
         exp_date = self.parse_expiry_date(expiry_str)
         if exp_date is not None and exp_date < check_date:
-            return {
+            res = {
                 "status": "EXPIRED",
                 "source": source,
                 "medicine_name": med_name,
@@ -402,11 +461,14 @@ class MedicineSafetyChecker:
                 "voice_prompt": f"Cảnh báo! Thuốc {med_name} đã hết hạn ({expiry_str}). Không được sử dụng.",
                 "details": parsed,
             }
+            if img_hash:
+                self._eval_cache[img_hash] = res
+            return res
 
-        # 3. Nếu OCR mơ hồ hoặc không đọc được hạn dùng hợp lệ -> yêu cầu xác minh, không báo SAFE
-        if effective_confidence < 0.65 or exp_date is None:
+        # 3. Nếu không đọc được hạn dùng hợp lệ hoặc độ tin cậy thấp -> yêu cầu xác minh, KHÔNG báo SAFE
+        if exp_date is None or effective_confidence < 0.65:
             reason = "chưa đọc được hạn sử dụng hợp lệ" if exp_date is None else "độ rõ hình ảnh thấp"
-            return {
+            res = {
                 "status": "NEEDS_VERIFICATION",
                 "source": source,
                 "medicine_name": med_name,
@@ -414,24 +476,27 @@ class MedicineSafetyChecker:
                 "voice_prompt": f"Đã đọc tên {med_name} nhưng {reason}. Vui lòng chụp lại hoặc hỏi người thân xác minh trước khi uống.",
                 "details": parsed,
             }
+            if img_hash:
+                self._eval_cache[img_hash] = res
+            return res
 
-        # 4. Đối chiếu đơn thuốc đang dùng (không phụ thuộc dấu tiếng Việt)
-        matched_med = next(
-            (
-                m
-                for m in current_meds
-                if (m_norm := normalize_vi_ascii(m.get("name", "")))
-                and (m_norm in med_norm or med_norm in m_norm)
-            ),
-            None,
-        )
+        # 4. Đối chiếu đơn thuốc đang dùng (qua tên và danh sách biệt dược VAIPE)
+        matched_med = None
+        for m in current_meds:
+            m_norm = normalize_vi_ascii(m.get("name", ""))
+            if not m_norm:
+                continue
+            if any(m_norm in alias or alias in m_norm for alias in aliases if alias):
+                matched_med = m
+                break
+
         if matched_med:
             dosage = matched_med.get("dosage", "theo chỉ định bác sĩ")
             prompt = f"Đã nhận diện {med_name} (HSD {expiry_str}). Thuốc nằm trong đơn. Liều dùng: {dosage}."
         else:
             prompt = f"Đã nhận diện {med_name} (HSD {expiry_str}). Lưu ý: thuốc này không nằm trong đơn thường ngày."
 
-        return {
+        res = {
             "status": "SAFE" if matched_med else "UNLISTED",
             "source": source,
             "medicine_name": med_name,
@@ -439,3 +504,6 @@ class MedicineSafetyChecker:
             "voice_prompt": prompt,
             "details": parsed,
         }
+        if img_hash:
+            self._eval_cache[img_hash] = res
+        return res

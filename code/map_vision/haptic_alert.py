@@ -8,6 +8,7 @@ Ngưỡng mặc định:
 """
 
 import math
+import unicodedata
 from typing import Any, Dict, List, Optional
 
 
@@ -31,21 +32,88 @@ _DIRECTION_ALIASES = {
 
 _LABEL_VI = {
     "chair": "ghế",
+    "bench": "ghế băng",
+    "stool": "ghế đẩu",
     "dining_table": "bàn",
     "dining table": "bàn",
     "table": "bàn",
+    "coffee_table": "bàn",
+    "coffee table": "bàn",
+    "desk": "bàn",
+    "kitchen_&_dining_room_table": "bàn",
+    "kitchen & dining room table": "bàn",
     "sofa": "ghế sofa",
     "couch": "ghế sofa",
+    "studio_couch": "ghế sofa",
+    "studio couch": "ghế sofa",
+    "sofa_bed": "ghế sofa",
+    "sofa bed": "ghế sofa",
+    "loveseat": "ghế sofa",
     "door": "cửa",
+    "stairs": "cầu thang",
+    "staircase": "cầu thang",
+    "stairway": "cầu thang",
+    "stair": "cầu thang",
     "fan": "quạt",
+    "mechanical_fan": "quạt",
+    "mechanical fan": "quạt",
+    "ceiling_fan": "quạt trần",
+    "ceiling fan": "quạt trần",
+    "wardrobe": "tủ quần áo",
+    "closet": "tủ quần áo",
+    "cabinet": "tủ",
+    "cabinetry": "tủ",
+    "cupboard": "tủ",
+    "bathroom_cabinet": "tủ",
+    "filing_cabinet": "tủ",
+    "filing cabinet": "tủ",
+    "chest_of_drawers": "tủ",
+    "chest of drawers": "tủ",
+    "nightstand": "tủ",
+    "bookcase": "kệ sách",
+    "shelf": "kệ",
+    "slippers": "dép",
+    "slipper": "dép",
+    "sandal": "dép",
+    "sandals": "dép",
+    "footwear": "giày dép",
+    "shoe": "giày",
+    "shoes": "giày dép",
+    "boot": "giày",
     "person": "người",
+    "man": "người",
+    "woman": "người",
+    "boy": "người",
+    "girl": "người",
     "bed": "giường",
+    "infant_bed": "giường",
     "tv": "tivi",
+    "television": "tivi",
     "potted_plant": "chậu cây",
     "potted plant": "chậu cây",
+    "houseplant": "chậu cây",
+    "flowerpot": "chậu cây",
+    "plant": "cây cảnh",
     "bottle": "chai",
     "cup": "cốc",
+    "coffee_cup": "cốc",
+    "coffee cup": "cốc",
+    "mug": "cốc",
     "backpack": "ba lô",
+    "luggage_and_bags": "ba lô",
+    "luggage and bags": "ba lô",
+    "suitcase": "vali",
+    "clock": "đồng hồ",
+    "wall_clock": "đồng hồ",
+    "wall clock": "đồng hồ",
+    "alarm_clock": "đồng hồ",
+    "alarm clock": "đồng hồ",
+    "digital_clock": "đồng hồ",
+    "digital clock": "đồng hồ",
+    "refrigerator": "tủ lạnh",
+    "laptop": "máy tính xách tay",
+    "bicycle": "xe đạp",
+    "motorcycle": "xe máy",
 }
 
 
@@ -59,10 +127,14 @@ def _normalize_direction(direction: Optional[str]) -> str:
 def _format_object_name(label: Optional[str]) -> str:
     if not label or not isinstance(label, str):
         return "vật cản"
-    cleaned = label.strip().lower()
+    nfc = unicodedata.normalize("NFC", label)
+    cleaned = " ".join(nfc.strip().lower().split())
     if not cleaned:
         return "vật cản"
-    return _LABEL_VI.get(cleaned, label.strip())
+    if cleaned in _LABEL_VI:
+        return _LABEL_VI[cleaned]
+    underscored = cleaned.replace("-", "_").replace(" ", "_")
+    return _LABEL_VI.get(underscored, nfc.strip())
 
 
 def _direction_phrase(norm_dir: str) -> str:

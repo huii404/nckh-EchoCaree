@@ -22,6 +22,7 @@ flowchart LR
         UI_OVERVIEW["Màn hình Tổng quan<br/>Trạng thái hiện tại: An toàn / Cần hỏi thăm / SOS"]
         UI_LIFE["Biểu đồ Lối sống<br/>Số km/bước 7 ngày, giờ thức/ngủ, thời gian bất động"]
         UI_MED["Quản lý Thuốc 2 chiều<br/>Lịch uống thuốc, log đã uống/bỏ liều, cảnh báo dị ứng"]
+        UI_CAM["Tab Camera AI<br/>Kiểm thử nhận diện Thuốc, Vật cản & Tiền VNĐ"]
         UI_SOS["Bản đồ GPS & Hồ sơ Y tế số<br/>Vị trí khẩn cấp, nhóm máu, bệnh nền, gọi ưu tiên"]
     end
 

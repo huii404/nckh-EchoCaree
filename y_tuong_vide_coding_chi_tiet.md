@@ -1,6 +1,6 @@
-# TÀI LIỆU KỸ THUẬT CHI TIẾT: NỀN TẢNG WEB – APP – PYTHON ML HỖ TRỢ NGƯỜI KHIẾM THỊ & THEO DÕI LỐI SỐNG
+# TÀI LIỆU KỸ THUẬT CHI TIẾT (`nckh-EchoCaree`): NỀN TẢNG WEB – APP – PYTHON ML HỖ TRỢ NGƯỜI KHIẾM THỊ & THEO DÕI LỐI SỐNG
 
-> **⚠️ Ghi nhận Đổi tên Dự án (Ưu tiên gấp):** Tên tạm `Wayfinder` trùng với chuẩn quốc tế **Wayfindr** (Anh) và chỉ mô tả phần dẫn đường. Cần đổi sang tên bao quát cả Thị giác, Thuốc & An toàn (đề xuất: **SightCare**, **AnTamAI**, hoặc **SafeSight**).
+> **Tên dự án chính thức:** **`nckh-EchoCaree`** — bao quát cả Thị giác, Thuốc, Tiền VNĐ, Lối sống & An toàn Smart SOS.
 
 ## 1. Định hướng Sản phẩm (Thuần Phần mềm – Web – App, Khả thi cao)
 

@@ -5,6 +5,7 @@ Khung sườn tích hợp: DepthAnything/Depth-Anything-V2 (Apache-2.0, bản Me
 
 import logging
 import math
+import threading
 from pathlib import Path
 from statistics import median
 from typing import Any, Dict, Optional, Tuple
@@ -35,10 +36,22 @@ DEFAULT_REFERENCE_WIDTHS_M: Dict[str, float] = {
     "chair": 0.50,
     "sofa": 1.40,
     "dining_table": 1.10,
+    "table": 1.10,
+    "bed": 1.60,
+    "stairs": 1.00,
+    "fan": 0.42,
+    "ceiling_fan": 1.20,
+    "wardrobe": 1.20,
+    "cabinet": 0.90,
+    "slippers": 0.24,
+    "clock": 0.35,
+    "potted_plant": 0.35,
     "person": 0.48,
     "tv": 0.90,
     "laptop": 0.35,
     "backpack": 0.35,
+    "suitcase": 0.45,
+    "refrigerator": 0.70,
     "bottle": 0.08,
     "cup": 0.09,
 }
@@ -48,7 +61,20 @@ DEFAULT_REFERENCE_HEIGHTS_M: Dict[str, float] = {
     "person": 1.65,
     "chair": 0.85,
     "dining_table": 0.75,
+    "table": 0.75,
     "sofa": 0.80,
+    "bed": 0.55,
+    "stairs": 1.80,
+    "fan": 1.10,
+    "ceiling_fan": 0.40,
+    "wardrobe": 2.00,
+    "cabinet": 1.20,
+    "slippers": 0.08,
+    "clock": 0.35,
+    "potted_plant": 0.60,
+    "tv": 0.55,
+    "suitcase": 0.65,
+    "refrigerator": 1.70,
     "bottle": 0.25,
     "cup": 0.12,
 }
@@ -84,6 +110,7 @@ class MetricDepthEstimator:
         self._torch = None
         self._load_attempted: bool = False
         self._load_error: Optional[str] = None
+        self._model_lock = threading.Lock()
 
         if preload and not self.use_mock:
             self.ensure_loaded(strict=False)
@@ -94,46 +121,54 @@ class MetricDepthEstimator:
             return True
         if self.use_mock:
             return False
-        if self._load_attempted and not strict:
-            return False
 
-        self._load_attempted = True
-        model_ref = self.checkpoint_path if self.checkpoint_path else DEFAULT_MODEL_ID
-
-        # Nếu là đường dẫn local rõ ràng nhưng không tồn tại (chỉ kiểm tra khi có đuôi file hoặc path gốc)
-        if self.checkpoint_path is not None:
-            cand_path = Path(self.checkpoint_path)
-            if cand_path.suffix in {".pth", ".pt", ".onnx", ".safetensors"} and not cand_path.exists():
-                self._load_error = f"Không tìm thấy checkpoint: {self.checkpoint_path}"
-                if strict:
-                    raise FileNotFoundError(self._load_error)
+        with self._model_lock:
+            if self.model is not None and self.processor is not None:
+                return True
+            if self.use_mock:
+                return False
+            if self._load_attempted and not strict:
                 return False
 
-        try:
-            import torch
-            from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+            self._load_attempted = True
+            model_ref = self.checkpoint_path if self.checkpoint_path else DEFAULT_MODEL_ID
 
-            self._torch = torch
-            self.processor = AutoImageProcessor.from_pretrained(
-                model_ref,
-                local_files_only=self.local_files_only,
-            )
-            self.model = AutoModelForDepthEstimation.from_pretrained(
-                model_ref,
-                local_files_only=self.local_files_only,
-            )
-            self.model.to(self.device)
-            self.model.eval()
-            self._load_error = None
-            return True
-        except Exception as exc:
-            self.model = None
-            self.processor = None
-            self._load_error = str(exc)
-            logger.warning("Không thể nạp Depth-Anything-V2 (%s): %s", model_ref, exc)
-            if strict:
-                raise
-            return False
+            # Nếu là đường dẫn local rõ ràng nhưng không tồn tại (chỉ kiểm tra khi có đuôi file hoặc path gốc)
+            if self.checkpoint_path is not None:
+                cand_path = Path(self.checkpoint_path)
+                if cand_path.suffix in {".pth", ".pt", ".onnx", ".safetensors"} and not cand_path.exists():
+                    self._load_error = f"Không tìm thấy checkpoint: {self.checkpoint_path}"
+                    if strict:
+                        raise FileNotFoundError(self._load_error)
+                    return False
+
+            try:
+                import torch
+                from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+
+                self._torch = torch
+                processor = AutoImageProcessor.from_pretrained(
+                    model_ref,
+                    local_files_only=self.local_files_only,
+                )
+                model = AutoModelForDepthEstimation.from_pretrained(
+                    model_ref,
+                    local_files_only=self.local_files_only,
+                )
+                model.to(self.device)
+                model.eval()
+                self.processor = processor
+                self.model = model
+                self._load_error = None
+                return True
+            except Exception as exc:
+                self.model = None
+                self.processor = None
+                self._load_error = str(exc)
+                logger.warning("Không thể nạp Depth-Anything-V2 (%s): %s", model_ref, exc)
+                if strict:
+                    raise
+                return False
 
     def _resize_tiny_rgb(self, rgb: Any, min_side: int = 14) -> Any:
         h, w = rgb.shape[:2]
@@ -250,11 +285,19 @@ class MetricDepthEstimator:
         Tính khoảng cách thô (float chưa làm tròn) tới vật thể trong bbox `(x1, y1, x2, y2)`.
         Cắt vùng lõi (mặc định 35% ở tâm bbox) để tránh nhiễu nền phía sau.
         """
+        if depth_map is None:
+            return 0.0
+
         scale = self.pinhole_scale if pinhole_scale is None else float(pinhole_scale)
 
         if np is None or not hasattr(depth_map, "shape"):
-            flat = [v for row in depth_map for v in row] if depth_map else [0.0]
-            return float(median(flat)) * scale
+            if isinstance(depth_map, (list, tuple)) and depth_map and isinstance(depth_map[0], (list, tuple)):
+                flat = [v for row in depth_map for v in row]
+                return float(median(flat)) * scale if flat else 0.0
+            return 0.0
+
+        if not isinstance(depth_map, np.ndarray) or depth_map.ndim < 2 or depth_map.size == 0:
+            return 0.0
 
         h, w = depth_map.shape[:2]
         if h <= 0 or w <= 0:
@@ -312,7 +355,7 @@ class MetricDepthEstimator:
         depth_map: Any,
         bbox: Tuple[int, int, int, int],
         core_ratio: float = 0.35,
-        pinhole_scale: float = 1.0,
+        pinhole_scale: Optional[float] = None,
         round_to_half_m: bool = True,
         **kwargs: Any,
     ) -> float:
@@ -384,8 +427,13 @@ class MetricDepthEstimator:
 
         scale = self.pinhole_scale if pinhole_scale is None else float(pinhole_scale)
         if np is None or not hasattr(depth_map, "shape"):
-            flat = [v for row in depth_map for v in row if v and v > 0] if depth_map else []
-            return float(min(flat)) * scale if flat else 0.0
+            if isinstance(depth_map, (list, tuple)) and depth_map and isinstance(depth_map[0], (list, tuple)):
+                flat = [v for row in depth_map for v in row if v and v > 0]
+                return float(min(flat)) * scale if flat else 0.0
+            return 0.0
+
+        if not isinstance(depth_map, np.ndarray) or depth_map.ndim < 2 or depth_map.size == 0:
+            return 0.0
 
         h, w = depth_map.shape[:2]
         if h <= 0 or w <= 0:

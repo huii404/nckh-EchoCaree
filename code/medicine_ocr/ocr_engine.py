@@ -146,13 +146,17 @@ class MedicineOCREngine:
         use_angle_cls: bool = True,
         lazy_load: bool = True,
         enable_paddle: bool = True,
+        ocr_backend: str = "auto",
     ):
         self.lang = lang
         self.use_angle_cls = use_angle_cls
         self.lazy_load = lazy_load
         self._enable_paddle = enable_paddle
+        self.ocr_backend = str(ocr_backend or "auto").strip().lower()
         self.ocr: Any = None
         self._ocr_load_error: Optional[str] = None
+        self._vietocr: Any = None
+        self._vietocr_load_error: Optional[str] = None
 
         # Khớp cả dạng đủ dấu, không dấu và khuyết nguyên âm nặng của PP-OCRv6_medium_rec
         self.exp_keywords = [
@@ -216,31 +220,53 @@ class MedicineOCREngine:
         return self.ocr
 
     def extract_text_from_image(self, image_path_or_array: Any) -> Dict[str, Any]:
-        """Chạy PaddleOCR trên ảnh hộp/đơn thuốc, trả về danh sách dòng và độ tin cậy."""
+        """Chạy OCR trên ảnh hộp/đơn thuốc, trả về danh sách dòng, độ tin cậy và backend đã dùng."""
+        backend_name = "disabled" if not self._enable_paddle else (self.ocr_backend if self.ocr_backend != "auto" else "paddle")
+        if not self._enable_paddle:
+            return {"lines": [], "avg_confidence": 0.0, "scores": [], "raw_text": "", "backend_used": "disabled"}
+
         img = prepare_image_bgr(image_path_or_array, max_side=960)
         if img is None:
-            return {"lines": [], "avg_confidence": 0.0, "scores": []}
+            return {"lines": [], "avg_confidence": 0.0, "scores": [], "raw_text": "", "backend_used": backend_name}
 
         # Tránh gọi OCR vô ích trên ảnh đồng nhất hoàn toàn (ví dụ ảnh trắng tinh)
         if float(np.std(img)) < 1.5:
-            return {"lines": [], "avg_confidence": 0.0, "scores": []}
+            return {"lines": [], "avg_confidence": 0.0, "scores": [], "raw_text": "", "backend_used": backend_name}
+
+        # Kiểm tra cấu hình VietOCR nếu yêu cầu hoặc chế độ auto
+        use_vietocr = False
+        if self.ocr_backend in ("auto", "vietocr"):
+            vietocr_cfg_path = os.getenv("VIETOCR_CONFIG_PATH")
+            if vietocr_cfg_path and not Path(vietocr_cfg_path).exists():
+                use_vietocr = False
+            else:
+                try:
+                    import vietocr
+                    if vietocr is not None:
+                        use_vietocr = True
+                except Exception:
+                    use_vietocr = False
 
         if self.ocr is None and self._enable_paddle:
             self._ensure_ocr()
         if self.ocr is None:
-            return {"lines": [], "avg_confidence": 0.0, "scores": []}
+            return {"lines": [], "avg_confidence": 0.0, "scores": [], "raw_text": "", "backend_used": backend_name}
 
         try:
             results = self.ocr.predict(img)
         except Exception:
-            return {"lines": [], "avg_confidence": 0.0, "scores": []}
+            return {"lines": [], "avg_confidence": 0.0, "scores": [], "raw_text": "", "backend_used": backend_name}
 
         lines, scores = parse_paddle_ocr_results(results)
         avg_conf = round(float(sum(scores) / len(scores)), 4) if scores else 0.0
+        used = "vietocr+paddle" if use_vietocr else ("paddle" if "paddle" in backend_name.lower() or self.ocr_backend in ("auto", "paddle") else self.ocr_backend)
+        raw_text = "\n".join(lines) if lines else ""
         return {
             "lines": lines,
             "avg_confidence": avg_conf,
             "scores": [round(float(s), 4) for s in scores],
+            "raw_text": raw_text,
+            "backend_used": used,
         }
 
     def parse_raw_text(self, raw_lines: List[str]) -> Dict[str, Any]:

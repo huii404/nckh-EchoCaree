@@ -10,6 +10,7 @@ import os
 import socket
 import statistics
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -775,6 +776,175 @@ class TestSmartSOSAndNotifier(unittest.TestCase):
             n2 = CaregiverNotifier(endpoint="http://127.0.0.1:8888/explicit", load_env=False, quiet=True)
             self.assertEqual(n2.endpoint, "http://127.0.0.1:8888/explicit")
             self.assertEqual(n2._push_token, "real_env_token_123")
+
+
+class TestPhoWhisperAndFallback(unittest.TestCase):
+    def test_primary_resolution_and_explicit_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_pho_dir = Path(tmp) / "phowhisper-small-ct2"
+            fake_pho_dir.mkdir(parents=True, exist_ok=True)
+            (fake_pho_dir / "model.bin").write_bytes(b"ct2")
+
+            with patch("voice_io.stt_engine.DEFAULT_PHOWHISPER_DIR", fake_pho_dir):
+                with patch.dict(os.environ, {"PHOWHISPER_MODEL_ID": "", "WHISPER_MODEL_SIZE": "small"}, clear=False):
+                    eng_default = VoiceSTTEngine(lazy_load=True)
+                    self.assertEqual(eng_default.model_size, str(fake_pho_dir))
+                    self.assertEqual(eng_default.fallback_model_size, "small")
+
+                with patch.dict(os.environ, {"PHOWHISPER_MODEL_ID": "vinai/PhoWhisper-small"}, clear=False):
+                    eng_env = VoiceSTTEngine(lazy_load=True)
+                    self.assertEqual(eng_env.model_size, "vinai/PhoWhisper-small")
+
+                    eng_explicit = VoiceSTTEngine(model_size="small", lazy_load=True)
+                    self.assertEqual(eng_explicit.model_size, "small")
+
+                with patch.dict(os.environ, {"PHOWHISPER_MODEL_ID": "disabled", "WHISPER_MODEL_SIZE": "small"}, clear=False):
+                    eng_disabled = VoiceSTTEngine(lazy_load=True)
+                    self.assertEqual(eng_disabled.model_size, "small")
+
+    def test_missing_phowhisper_or_offline_falls_back_to_small(self) -> None:
+        eng = VoiceSTTEngine(
+            model_size="models/nonexistent-phowhisper-ct2",
+            device="cpu",
+            compute_type="int8",
+            local_files_only=True,
+            lazy_load=True,
+        )
+        details = eng.transcribe_with_details(SAFE_OKAY_WAV)
+        self.assertTrue(eng.used_fallback)
+        self.assertEqual(eng.active_model, "small")
+        self.assertEqual(eng.backend_used, "faster-whisper-fallback")
+        self.assertIsNotNone(eng.fallback_reason)
+        self.assertIn("FileNotFoundError", eng.fallback_reason)
+        self.assertTrue(details["used_fallback"])
+        self.assertEqual(details["active_model"], "small")
+        self.assertEqual(details["backend_used"], "faster-whisper-fallback")
+        self.assertEqual(eng.classify_intent(details["text"])["intent"], "SOS_CANCEL")
+
+        # Kiểm tra giữ nguyên fallback_reason qua lần gọi tiếp theo
+        first_reason = eng.fallback_reason
+        silence_details = eng.transcribe_with_details(np.zeros(16000, dtype=np.float32), sample_rate=16000)
+        self.assertEqual(eng.fallback_reason, first_reason)
+        self.assertEqual(silence_details["text"], "")
+        self.assertTrue(silence_details["used_fallback"])
+
+        with patch.dict(
+            os.environ,
+            {"HF_HUB_OFFLINE": "1", "PHOWHISPER_MODEL_ID": "vinai/nonexistent-phowhisper-ct2"},
+            clear=False,
+        ):
+            eng_offline = VoiceSTTEngine(lazy_load=True)
+            eng_offline.load_model()
+            self.assertTrue(eng_offline.used_fallback)
+            self.assertEqual(eng_offline.active_model, "small")
+            self.assertEqual(eng_offline.backend_used, "faster-whisper-fallback")
+
+        eng_no_fb = VoiceSTTEngine(
+            model_size="models/nonexistent-phowhisper-ct2",
+            fallback_model_size=None,
+            local_files_only=True,
+            lazy_load=True,
+        )
+        with self.assertRaises(FileNotFoundError):
+            eng_no_fb.load_model()
+
+    def test_phowhisper_primary_observability_and_real_weights(self) -> None:
+        class _FakeSeg:
+            def __init__(self, text: str) -> None:
+                self.text = text
+
+        class _FakeInfo:
+            language = "vi"
+            language_probability = 0.99
+            duration = 1.5
+
+        class _FakeWhisper:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            def transcribe(self, *args: Any, **kwargs: Any) -> Tuple[List[_FakeSeg], _FakeInfo]:
+                return ([_FakeSeg("Tôi ổn rồi")], _FakeInfo())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_pho_dir = Path(tmp) / "phowhisper-small-ct2"
+            fake_pho_dir.mkdir(parents=True, exist_ok=True)
+            (fake_pho_dir / "model.bin").write_bytes(b"ct2")
+            with (
+                patch("voice_io.stt_engine.DEFAULT_PHOWHISPER_DIR", fake_pho_dir),
+                patch.dict(os.environ, {"PHOWHISPER_MODEL_ID": ""}, clear=False),
+                patch("faster_whisper.WhisperModel", _FakeWhisper),
+            ):
+                mock_eng = VoiceSTTEngine(lazy_load=True)
+                res = mock_eng.transcribe_with_details(np.ones(16000, dtype=np.float32) * 0.05)
+                self.assertFalse(mock_eng.used_fallback)
+                self.assertEqual(mock_eng.backend_used, "phowhisper-ct2")
+                self.assertEqual(mock_eng.active_model, str(fake_pho_dir))
+                self.assertIsNone(mock_eng.fallback_reason)
+                self.assertEqual(res["backend_used"], "phowhisper-ct2")
+                self.assertFalse(res["used_fallback"])
+                self.assertEqual(res["text"], "Tôi ổn rồi")
+
+        real_pho_bin = BASE_DIR / "models" / "phowhisper-small-ct2" / "model.bin"
+        if real_pho_bin.is_file():
+            with patch.dict(os.environ, {"PHOWHISPER_MODEL_ID": ""}, clear=False):
+                real_eng = VoiceSTTEngine(local_files_only=True, lazy_load=True)
+                real_eng.load_model()
+                self.assertFalse(real_eng.used_fallback)
+                self.assertEqual(real_eng.backend_used, "phowhisper-ct2")
+                self.assertIn("phowhisper-small-ct2", str(real_eng.active_model).lower())
+
+                safe_details = real_eng.transcribe_with_details(SAFE_OKAY_WAV)
+                self.assertTrue(len(safe_details["text"]) > 0)
+                self.assertEqual(real_eng.classify_intent(safe_details["text"])["intent"], "SOS_CANCEL")
+
+                sos_details = real_eng.transcribe_with_details(SOS_HELP_WAV)
+                self.assertTrue(len(sos_details["text"]) > 0)
+                self.assertEqual(real_eng.classify_intent(sos_details["text"])["intent"], "SOS_TRIGGER")
+
+                silence_details = real_eng.transcribe_with_details(np.zeros(16000, dtype=np.float32), sample_rate=16000)
+                self.assertEqual(silence_details["text"], "")
+                self.assertEqual(silence_details["segments_count"], 0)
+
+    def test_contraction_cancel_cuu_negation_and_custom_ct2_backend_label(self) -> None:
+        stt = VoiceSTTEngine(lazy_load=True)
+
+        # Apostrophe contraction "I'm ok." / "I'm okay." -> SOS_CANCEL
+        for safe_phrase in ("I'm ok.", "I'm okay.", "i m ok", "I'm OK!"):
+            res = stt.classify_intent(safe_phrase)
+            self.assertEqual(res["intent"], "SOS_CANCEL", f"Failed on {safe_phrase!r}")
+
+        # Negated cứu tôi / cứu với / cứu mạng must NOT trigger SOS_TRIGGER
+        for negated_phrase in (
+            "không cần cứu tôi",
+            "không cần cứu với",
+            "không cần cứu mạng",
+            "đừng cứu tôi",
+            "khong can cuu toi",
+        ):
+            res = stt.classify_intent(negated_phrase)
+            self.assertEqual(res["intent"], "UNKNOWN", f"False SOS on {negated_phrase!r}")
+
+        # Positive & explicit safe phrases remain accurate
+        self.assertEqual(stt.classify_intent("cứu tôi với")["intent"], "SOS_TRIGGER")
+        self.assertEqual(stt.classify_intent("không cần cấp cứu")["intent"], "SOS_CANCEL")
+
+        # Custom PHOWHISPER_MODEL_ID dir without "phowhisper" in name still sets backend_used="phowhisper-ct2"
+        class _FakeWhisper:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_dir = Path(tmp) / "vi_stt_ct2"
+            custom_dir.mkdir(parents=True, exist_ok=True)
+            (custom_dir / "model.bin").write_bytes(b"ct2")
+            with (
+                patch.dict(os.environ, {"PHOWHISPER_MODEL_ID": str(custom_dir)}, clear=False),
+                patch("faster_whisper.WhisperModel", _FakeWhisper),
+            ):
+                custom_eng = VoiceSTTEngine(lazy_load=True)
+                custom_eng.load_model()
+                self.assertEqual(custom_eng.backend_used, "phowhisper-ct2")
+                self.assertFalse(custom_eng.used_fallback)
 
 
 if __name__ == "__main__":

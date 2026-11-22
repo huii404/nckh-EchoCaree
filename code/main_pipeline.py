@@ -12,12 +12,14 @@ from map_vision.drift_detector import MapDriftDetector
 from map_vision.depth_estimator import MetricDepthEstimator
 from map_vision.localizer import IndoorLandmarkLocalizer
 from medicine_ocr.medicine_checker import MedicineSafetyChecker
+from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
 from lifestyle_tracker.activity_monitor import LifestyleMonitor
 from lifestyle_tracker.step_counter import PhoneSensorStepCounter
 from voice_io.stt_engine import VoiceSTTEngine
 from voice_io.tts_engine import VoiceTTSEngine
 from sos_engine.notifier import CaregiverNotifier
 from sos_engine.smart_sos import SmartSOSEngine
+from context_brain.coordinator import ContextAwareCoordinator
 
 
 class BlindAssistPipeline:
@@ -31,11 +33,12 @@ class BlindAssistPipeline:
         self.depth_estimator = MetricDepthEstimator()
         self.localizer = IndoorLandmarkLocalizer(reference_map_path=map_path)
 
-        # 2. Medicine OCR + Hybrid Safety Checker
+        # 2. Medicine OCR + Hybrid Safety Checker & Currency Recognizer
         self.medicine_checker = MedicineSafetyChecker(profile_path=config_path)
+        self.currency_recognizer = VNDCurrencyRecognizer(enable_ocr=True)
 
         # 3. Lifestyle Tracker & Phone Step Counter
-        self.lifestyle = LifestyleMonitor(self.config.get("lifestyle_baseline", {}))
+        self.lifestyle = LifestyleMonitor(self.config.get("lifestyle_baseline", {}), auto_load=True)
         self.step_counter = PhoneSensorStepCounter()
 
         # 4. Voice I/O & Smart SOS
@@ -44,6 +47,9 @@ class BlindAssistPipeline:
         caregiver_url = os.getenv("CAREGIVER_WEBHOOK_URL") or caregiver_endpoint
         self.notifier = CaregiverNotifier(endpoint=caregiver_url)
         self.sos_engine = SmartSOSEngine(profile_data=self.config, notifier=self.notifier)
+
+        # 5. Master Context Brain (Bộ não điều phối chủ động liên tục & kiểm soát xung đột)
+        self.brain = ContextAwareCoordinator(pipeline=self)
 
     def handle_voice_navigation(
         self,
@@ -120,6 +126,17 @@ class BlindAssistPipeline:
         if result["status"] == "ESCALATED":
             self.tts.play_emergency_siren(result["local_alarm_text"])
         return result
+
+    def process_continuous_frame(
+        self,
+        frame_bgr: Any,
+        forced_mode: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Nhận diện chủ động liên tục (Active Continuous Perception) qua Bộ não điều phối.
+        Phân tầng và chống xung đột giữa các module.
+        """
+        return self.brain.process_continuous_frame(frame_bgr=frame_bgr, forced_mode=forced_mode)
 
 
 if __name__ == "__main__":

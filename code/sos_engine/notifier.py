@@ -69,6 +69,22 @@ class CaregiverNotifier:
         sanitized = re.sub(r"(?i)(Bearer\s+)\S+", r"\1[REDACTED]", sanitized)
         return sanitized
 
+    def _sanitize_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        if not self._push_token:
+            return record
+        token = self._push_token
+
+        def _walk(item: Any) -> Any:
+            if isinstance(item, str):
+                return item.replace(token, "[REDACTED]")
+            if isinstance(item, dict):
+                return {k: _walk(v) for k, v in item.items()}
+            if isinstance(item, list):
+                return [_walk(v) for v in item]
+            return item
+
+        return _walk(record)
+
     def send_alert(
         self,
         alert_type: str,
@@ -136,6 +152,7 @@ class CaregiverNotifier:
             "error": error,
             "attempts": attempts,
         }
+        record = self._sanitize_record(record)
 
         with self._lock:
             self.sent_alerts.append(copy.deepcopy(record))

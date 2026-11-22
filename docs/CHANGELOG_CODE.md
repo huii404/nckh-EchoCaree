@@ -3,6 +3,7 @@
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
 ## Ngày 2026-11-21 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-21 08:40:** Cập nhật đồng bộ `README.md` (Mục 1 & lời mở đầu): sửa thông tin cũ lỗi thời ("chưa nạp model / stub / chưa có data tiền") thành trạng thái thực tế chính xác: toàn bộ 5 phân hệ ML Core, 4 mô hình Machine Learning thực tế (`*.pth`, `*.tflite`, `*.pkl`) đã được nạp và huấn luyện hoàn chỉnh, vượt qua 64/64 bài kiểm thử.
 - **[Đức Huy / AI] | 2026-11-21 08:15:** Tích hợp bộ dữ liệu dược phẩm VAIPE (VinUni-Illinois Smart Health Center & VinIF) & Nâng cấp toàn diện bộ tạo ảnh vỉ/hộp thuốc Việt Nam:
   - Tiếp thu phản biện của người dùng về việc dữ liệu cũ có hình dạng hình học 100% giống nhau và chưa sát mẫu mã bao bì thuốc tại Việt Nam.
   - Xây dựng mô-đun tích hợp & ánh xạ chuẩn 108 lớp dược phẩm VAIPE: `code/medicine_ocr/vaipe_dataset.py` và script tự động đồng bộ metadata/nhãn/ảnh mẫu `train_data/scripts/download_vaipe_dataset.py`.

@@ -164,7 +164,7 @@ class TestFeature01EnvAndConfigs(unittest.TestCase):
         self.assertTrue(ENV_EXAMPLE.exists(), ".env.example must exist")
         parsed = dotenv_values(ENV_EXAMPLE)
         expected_keys = {
-            "WAYFINDER_ENV",
+            "ECHOCAREE_ENV",
             "VISION_API_PROVIDER",
             "VISION_FALLBACK_ENABLED",
             "GEMINI_API_KEY",

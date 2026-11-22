@@ -46,7 +46,7 @@ Sau đó mở trình duyệt tại `http://127.0.0.1:8000/`.
 - `code/`: Mã nguồn Python Core (`main_pipeline.py`, `api/`, `map_vision/`, `medicine_ocr/`, `lifestyle_tracker/`, `voice_io/`, `sos_engine/`, `test_skeleton.py`).
 - `web_caregiver/`: Giao diện Web Dashboard cho Người giám hộ (`index.html`, `styles.css`, `app.js`).
 - `configs/`: Cấu hình mẫu (`medical_profile_sample.json`, `indoor_map_sample.json`).
-- `train_data/`: Cấu trúc dữ liệu huấn luyện (xem hướng dẫn nguồn uy tín tại [docs/03_du_lieu_va_nguon_train_data.md](./docs/03_du_lieu_va_nguon_train_data.md)).
+- `train_data/`: Cấu trúc dữ liệu huấn luyện và script kiểm định `train_data/scripts/validate_datasets.py` (xem hướng dẫn nguồn uy tín tại [docs/03_du_lieu_va_nguon_train_data.md](./docs/03_du_lieu_va_nguon_train_data.md)).
 - `docs/`: Sơ đồ Mermaid (`docs/diagrams/`), review 6 repo core (`docs/repo_reviews/`), nhật ký code ([CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md)) và biên bản trao đổi (`docs/chat_logs/`).
 - [plan.md](./plan.md): Phân công nhiệm vụ nhóm 3 thành viên (Đức Huy, Huyphan, Tuấn Anh).
 - [quy_tac_lam_viec.md](./quy_tac_lam_viec.md): Nội quy làm việc bắt buộc của dự án.

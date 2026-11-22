@@ -380,7 +380,10 @@ document.getElementById("refreshBtn").addEventListener("click", () => {
 });
 document.getElementById("btnReloadLogs").addEventListener("click", fetchRecentLogs);
 document.getElementById("btnResetDemo").addEventListener("click", () => sendAction("/api/v1/demo/reset"));
-document.getElementById("btnSosCancel").addEventListener("click", () => sendAction("/api/v1/sos/cancel"));
+document.getElementById("btnSosCancel").addEventListener("click", () => {
+  ttsDispatcher.cancel();
+  sendAction("/api/v1/sos/cancel");
+});
 document.getElementById("btnSosEscalate").addEventListener("click", () => sendAction("/api/v1/sos/escalate", { force: true }));
 document.getElementById("btnRemindMed").addEventListener("click", () =>
   sendAction("/api/v1/medicine/remind", { medicine_name: "Amlodipine 5mg" })
@@ -413,6 +416,7 @@ document.getElementById("simAllergyMed").addEventListener("click", () => {
 });
 
 document.getElementById("simFallSos").addEventListener("click", () => {
+  ttsDispatcher.speak("Cảnh báo khẩn cấp! Phát hiện té ngã, đang xác minh trợ giúp.", "critical");
   sendAction("/api/v1/sos/trigger", {
     reason: "Cảm biến gia tốc phát hiện va đập nghi té ngã (28.4 m/s²)",
     lat: 21.0285,
@@ -420,18 +424,88 @@ document.getElementById("simFallSos").addEventListener("click", () => {
   });
 });
 
+// --- Smart Speech Dispatcher (Chống xung đột, ngắt lời khẩn cấp & khử lặp TTS) ---
+class SmartSpeechDispatcher {
+  constructor() {
+    this.lastSpokenText = "";
+    this.lastSpokenTime = 0;
+    this.cooldownMs = 3500;
+    this.activeUtterance = null;
+  }
+
+  speak(text, priority = "info") {
+    if (!text || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const clean = String(text).trim();
+    if (!clean) return;
+
+    const now = Date.now();
+    const isCritical = priority === "critical" || priority === "danger";
+
+    if (!isCritical && clean === this.lastSpokenText && (now - this.lastSpokenTime) < this.cooldownMs) {
+      return;
+    }
+
+    if (isCritical) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    } else if (window.speechSynthesis.speaking) {
+      return;
+    }
+
+    this.lastSpokenText = clean;
+    this.lastSpokenTime = now;
+
+    try {
+      const utt = new SpeechSynthesisUtterance(clean);
+      utt.lang = "vi-VN";
+      utt.rate = 1.05;
+      this.activeUtterance = utt;
+      window._activeSpeechUtterance = utt;
+
+      utt.onend = () => {
+        this.activeUtterance = null;
+        window._activeSpeechUtterance = null;
+      };
+      utt.onerror = () => {
+        this.activeUtterance = null;
+        window._activeSpeechUtterance = null;
+      };
+
+      window.speechSynthesis.speak(utt);
+    } catch {}
+  }
+
+  cancel() {
+    try {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+    } catch {}
+    this.lastSpokenText = "";
+    this.lastSpokenTime = 0;
+    this.activeUtterance = null;
+  }
+}
+
+const ttsDispatcher = new SmartSpeechDispatcher();
+
 // --- Camera AI & Vision Test Handler ---
 let cameraStream = null;
+let autoPerceptionTimer = null;
+let isAnalyzingFrame = false;
 
 const videoEl = document.getElementById("cameraVideo");
 const canvasEl = document.getElementById("cameraCanvas");
+const overlayCanvasEl = document.getElementById("cameraOverlayCanvas");
 const fileInputEl = document.getElementById("cameraFileInput");
 const taskSelectEl = document.getElementById("cameraTaskSelect");
 const statusBadgeEl = document.getElementById("cameraStatusBadge");
 const resultBoxEl = document.getElementById("cameraResultBox");
 
 function getVisionEndpoint(mode) {
-  const m = (mode || taskSelectEl?.value || "medicine").toLowerCase();
+  const m = (mode || taskSelectEl?.value || "auto").toLowerCase();
+  if (m === "auto" || m.includes("tự động")) {
+    return `${API_BASE}/api/v1/brain/process_frame?mode=auto`;
+  }
   if (m.includes("obstacle") || m.includes("vật cản") || m.includes("depth")) {
     return `${API_BASE}/api/v1/vision/obstacles`;
   }
@@ -439,6 +513,117 @@ function getVisionEndpoint(mode) {
     return `${API_BASE}/api/v1/vision/currency`;
   }
   return `${API_BASE}/api/v1/vision/medicine`;
+}
+
+function updateTelemetryHud(telemetry, brainState) {
+  if (telemetry) {
+    const fpsEl = document.getElementById("telemetryFps");
+    if (fpsEl) fpsEl.textContent = `${Number(telemetry.fps || 0).toFixed(1)} FPS`;
+
+    const b = telemetry.breakdown || {};
+    const gEl = document.getElementById("latGate");
+    if (gEl) gEl.textContent = b.gatekeeper_ms ?? "--";
+    const vEl = document.getElementById("latVis");
+    if (vEl) vEl.textContent = b.vision_ms ?? "--";
+    const dEl = document.getElementById("latDep");
+    if (dEl) dEl.textContent = b.depth_ms ?? "--";
+    const oEl = document.getElementById("latOcr");
+    if (oEl) oEl.textContent = b.ocr_ms ?? "--";
+    const tEl = document.getElementById("latTot");
+    if (tEl) tEl.textContent = b.total_ms ?? telemetry.latency_ms ?? "--";
+  }
+  const stateEl = document.getElementById("telemetryBrainState");
+  if (stateEl && brainState) {
+    stateEl.textContent = brainState;
+    if (brainState.includes("EMERGENCY") || brainState.includes("SOS")) {
+      stateEl.className = "badge badge-danger";
+    } else if (brainState.includes("MEDICINE")) {
+      stateEl.className = "badge badge-safe";
+    } else if (brainState.includes("CURRENCY")) {
+      stateEl.className = "badge badge-warn";
+    } else {
+      stateEl.className = "badge badge-safe";
+    }
+  }
+}
+
+function drawOverlayBoxes(boxes) {
+  if (!overlayCanvasEl) return;
+  const ctx = overlayCanvasEl.getContext("2d");
+  const cw = overlayCanvasEl.clientWidth || 320;
+  const ch = overlayCanvasEl.clientHeight || 240;
+  overlayCanvasEl.width = cw;
+  overlayCanvasEl.height = ch;
+  ctx.clearRect(0, 0, cw, ch);
+
+  if (!boxes || !boxes.length) return;
+
+  boxes.forEach((box) => {
+    const bx = (box.x ?? 0.2) * cw;
+    const by = (box.y ?? 0.2) * ch;
+    const bw = (box.w ?? 0.6) * cw;
+    const bh = (box.h ?? 0.6) * ch;
+    const col = box.color || "#10b981";
+
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(bx, by, bw, bh);
+
+    if (box.label) {
+      ctx.font = "bold 13px sans-serif";
+      const text = box.label;
+      const textWidth = ctx.measureText(text).width;
+      ctx.fillStyle = col;
+      ctx.fillRect(bx, Math.max(0, by - 22), textWidth + 8, 20);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(text, bx + 4, Math.max(14, by - 7));
+    }
+  });
+}
+
+function startAutoPerceptionLoop() {
+  if (autoPerceptionTimer) clearInterval(autoPerceptionTimer);
+  autoPerceptionTimer = setInterval(async () => {
+    const chk = document.getElementById("chkAutoPerception");
+    if (!chk || !chk.checked || !cameraStream || !videoEl || isAnalyzingFrame) return;
+    if (!videoEl.videoWidth || !videoEl.videoHeight) return;
+
+    isAnalyzingFrame = true;
+    try {
+      const w = Math.min(640, videoEl.videoWidth || 640);
+      const h = Math.min(480, videoEl.videoHeight || 480);
+      canvasEl.width = w;
+      canvasEl.height = h;
+      const ctx = canvasEl.getContext("2d");
+      ctx.drawImage(videoEl, 0, 0, w, h);
+
+      canvasEl.toBlob(async (blob) => {
+        if (blob) {
+          try {
+            await sendVisionImage(blob, true);
+          } finally {
+            isAnalyzingFrame = false;
+          }
+        } else {
+          isAnalyzingFrame = false;
+        }
+      }, "image/jpeg", 0.85);
+    } catch {
+      isAnalyzingFrame = false;
+    }
+  }, 1200);
+}
+
+function stopAutoPerceptionLoop() {
+  if (autoPerceptionTimer) {
+    clearInterval(autoPerceptionTimer);
+    autoPerceptionTimer = null;
+  }
+  isAnalyzingFrame = false;
+  if (overlayCanvasEl) {
+    const ctx = overlayCanvasEl.getContext("2d");
+    ctx.clearRect(0, 0, overlayCanvasEl.width, overlayCanvasEl.height);
+  }
 }
 
 async function startCamera() {
@@ -455,6 +640,7 @@ async function startCamera() {
       statusBadgeEl.textContent = "Camera đang bật";
       statusBadgeEl.className = "badge badge-safe";
     }
+    startAutoPerceptionLoop();
   } catch (err) {
     if (statusBadgeEl) {
       statusBadgeEl.textContent = "Không thể mở camera";
@@ -467,6 +653,7 @@ async function startCamera() {
 }
 
 function stopCamera() {
+  stopAutoPerceptionLoop();
   if (cameraStream) {
     cameraStream.getVideoTracks().forEach((t) => t.stop());
     cameraStream = null;
@@ -480,15 +667,15 @@ function stopCamera() {
   }
 }
 
-async function sendVisionImage(fileOrBlob) {
+async function sendVisionImage(fileOrBlob, isAuto = false) {
   if (!fileOrBlob) {
     if (resultBoxEl) resultBoxEl.textContent = "Vui lòng chọn ảnh hoặc bật camera để chụp.";
     return;
   }
-  const mode = taskSelectEl?.value || "medicine";
+  const mode = taskSelectEl?.value || "auto";
   const url = getVisionEndpoint(mode);
 
-  if (statusBadgeEl) {
+  if (!isAuto && statusBadgeEl) {
     statusBadgeEl.textContent = "Đang phân tích...";
     statusBadgeEl.className = "badge badge-neutral";
   }
@@ -514,16 +701,43 @@ async function sendVisionImage(fileOrBlob) {
     }
     const data = await res.json();
     renderVisionResult(data, mode);
-    // Đồng bộ dashboard logs nếu vừa quét thuốc
-    if (mode === "medicine") {
+
+    // Cập nhật Realtime Telemetry HUD & Bounding Boxes
+    if (data.telemetry) {
+      updateTelemetryHud(data.telemetry, data.brain_state);
+    }
+    if (data.overlay?.boxes) {
+      drawOverlayBoxes(data.overlay.boxes);
+    } else if (data.objects) {
+      const mapped = data.objects.map((o) => {
+        const bbox = o.bbox || [0.2, 0.2, 0.5, 0.5];
+        return {
+          x: bbox[1],
+          y: bbox[0],
+          w: bbox[3] - bbox[1],
+          h: bbox[2] - bbox[0],
+          label: `${o.label || 'Vật thể'}: ${Number(o.distance_m || 2).toFixed(1)}m`,
+          color: (o.distance_m && o.distance_m < 1.0) ? "#ef4444" : "#10b981",
+        };
+      });
+      drawOverlayBoxes(mapped);
+    }
+
+    // Đọc giọng nói trợ lý tự động qua SmartSpeechDispatcher
+    if (data.voice_prompt) {
+      const isDanger = (data.status === "DANGER_ALLERGY" || data.status === "EXPIRED" || (data.min_distance_m && data.min_distance_m < 0.8));
+      ttsDispatcher.speak(data.voice_prompt, isDanger ? "danger" : "info");
+    }
+
+    if (mode === "medicine" || data.brain_state === "MEDICINE_SCAN") {
       fetchDashboard().catch(() => {});
     }
   } catch (err) {
-    if (statusBadgeEl) {
+    if (!isAuto && statusBadgeEl) {
       statusBadgeEl.textContent = "Lỗi kết nối";
       statusBadgeEl.className = "badge badge-danger";
     }
-    if (resultBoxEl) {
+    if (!isAuto && resultBoxEl) {
       resultBoxEl.textContent = "Lỗi kết nối server: " + (err.message || err);
     }
   }
@@ -535,29 +749,33 @@ function renderVisionResult(data, mode) {
   resultBoxEl.textContent = pretty;
 
   if (statusBadgeEl) {
-    if (mode === "medicine") {
-      if (data.status === "SAFE") {
-        statusBadgeEl.textContent = `An toàn: ${data.medicine_name || ""}`;
+    if (data.brain_state === "MEDICINE_SCAN" || mode === "medicine") {
+      const medName = data.medicine_name || data.target_detected || data.details?.medicine_name;
+      const st = data.status || data.details?.status;
+      if (st === "SAFE") {
+        statusBadgeEl.textContent = `An toàn: ${medName || ""}`;
         statusBadgeEl.className = "badge badge-safe";
-      } else if (data.status === "DANGER_ALLERGY" || data.status === "EXPIRED") {
-        statusBadgeEl.textContent = `Nguy hiểm: ${data.status}`;
+      } else if (st === "DANGER_ALLERGY" || st === "EXPIRED") {
+        statusBadgeEl.textContent = `Nguy hiểm: ${st}`;
         statusBadgeEl.className = "badge badge-danger";
       } else {
-        statusBadgeEl.textContent = `Cần xác minh (${data.status})`;
+        statusBadgeEl.textContent = `Phát hiện thuốc: ${medName || st || "Cần quét kỹ"}`;
         statusBadgeEl.className = "badge badge-warning";
       }
-    } else if (mode === "currency") {
-      if (data.denomination_vnd) {
-        statusBadgeEl.textContent = `Tiền VNĐ: ${data.denomination_vnd.toLocaleString("vi-VN")} đ (${Math.round((data.confidence || 0) * 100)}%)`;
+    } else if (data.brain_state === "CURRENCY_SCAN" || mode === "currency") {
+      const denom = data.denomination_vnd || data.details?.denomination_vnd;
+      if (denom) {
+        statusBadgeEl.textContent = `Tiền VNĐ: ${denom.toLocaleString("vi-VN")} đ`;
         statusBadgeEl.className = "badge badge-safe";
       } else {
         statusBadgeEl.textContent = "Không nhận diện được tờ tiền";
         statusBadgeEl.className = "badge badge-warning";
       }
     } else {
-      const cnt = (data.objects || []).length;
-      statusBadgeEl.textContent = `Phát hiện ${cnt} vật thể (Gần nhất: ${data.min_distance_m || "--"}m)`;
-      statusBadgeEl.className = (data.min_distance_m && data.min_distance_m < 1.0) ? "badge badge-danger" : "badge badge-safe";
+      const objs = data.objects || data.details?.objects || [];
+      const dist = data.min_distance_m ?? data.details?.min_distance_m;
+      statusBadgeEl.textContent = `Phát hiện ${objs.length} vật thể (Gần nhất: ${dist ?? "--"}m)`;
+      statusBadgeEl.className = (dist && dist < 1.0) ? "badge badge-danger" : "badge badge-safe";
     }
   }
 }

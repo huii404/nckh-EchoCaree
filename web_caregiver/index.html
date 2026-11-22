@@ -198,17 +198,23 @@
 
           <div class="camera-mode-box" style="margin-bottom: 16px;">
             <label for="cameraTaskSelect" style="font-weight: 600; display: block; margin-bottom: 6px;">Chế độ kiểm thử:</label>
-            <select id="cameraTaskSelect" class="form-select" style="width: 100%; padding: 8px 12px; border-radius: 6px; background: #1e293b; color: #f8fafc; border: 1px solid #334155; margin-bottom: 12px;">
+            <select id="cameraTaskSelect" class="form-select" style="width: 100%; padding: 8px 12px; border-radius: 6px; background: #1e293b; color: #f8fafc; border: 1px solid #334155; margin-bottom: 10px;">
+              <option value="auto">Bộ não tự động (Context Brain Auto - Active Perception)</option>
               <option value="medicine">Thuốc &amp; Đơn thuốc (Medicine)</option>
               <option value="obstacles">Vật cản &amp; Khoảng cách mét (Obstacles / Depth)</option>
               <option value="currency">Tiền Polymer VNĐ (Currency)</option>
             </select>
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: #cbd5e1;">
+              <input type="checkbox" id="chkAutoPerception" style="width: 18px; height: 18px; accent-color: #3b82f6; cursor: pointer;" checked />
+              <label for="chkAutoPerception" style="cursor: pointer; font-weight: 600;">Nhận diện chủ động liên tục (Active Continuous Loop - Tự quét không cần bấm nút)</label>
+            </div>
           </div>
 
           <div class="camera-source-box">
             <h3 style="font-size: 0.95rem; margin-top: 0;">1. Nguồn Webcam trực tiếp</h3>
             <div style="background: #020617; border-radius: 8px; overflow: hidden; margin-bottom: 12px; min-height: 200px; display: flex; align-items: center; justify-content: center; position: relative;">
               <video id="cameraVideo" autoplay playsinline muted style="width: 100%; max-height: 280px; object-fit: contain; background: #000;"></video>
+              <canvas id="cameraOverlayCanvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5;"></canvas>
               <canvas id="cameraCanvas" style="display: none;"></canvas>
             </div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px;">
@@ -232,8 +238,24 @@
               <p class="card-desc">Phản hồi chi tiết từ ML Core &amp; Trợ lý ảo</p>
             </div>
           </div>
-          <div id="cameraResultStatus" style="margin-bottom: 12px;">
+          <div id="cameraResultStatus" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
             <span id="cameraStatusBadge" class="badge badge-neutral">Chưa có kết quả</span>
+            <span id="telemetryFps" class="badge badge-safe">0.0 FPS</span>
+          </div>
+
+          <!-- Realtime Telemetry HUD Panel -->
+          <div id="telemetryHud" style="background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px 14px; margin-bottom: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+              <span style="font-size: 0.8rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Realtime Telemetry HUD</span>
+              <span id="telemetryBrainState" class="badge badge-safe">IDLE</span>
+            </div>
+            <div style="font-family: monospace; font-size: 0.8rem; color: #cbd5e1; display: flex; flex-wrap: wrap; gap: 12px;">
+              <span>Gate: <strong id="latGate" style="color: #60a5fa;">--</strong> ms</span>
+              <span>Vision: <strong id="latVis" style="color: #34d399;">--</strong> ms</span>
+              <span>Depth: <strong id="latDep" style="color: #fbbf24;">--</strong> ms</span>
+              <span>OCR: <strong id="latOcr" style="color: #f87171;">--</strong> ms</span>
+              <span>Total: <strong id="latTot" style="color: #a78bfa;">--</strong> ms</span>
+            </div>
           </div>
           <div id="cameraResultBox" class="list-stack scroll-box" style="background: #020617; padding: 14px; border-radius: 8px; font-family: monospace; font-size: 0.88rem; color: #93c5fd; min-height: 220px; white-space: pre-wrap;">Chưa thực hiện kiểm thử. Chọn chế độ rồi bấm [Bật camera] -&gt; [Chụp &amp; Phân tích] hoặc [Tải ảnh &amp; Phân tích].</div>
         </article>

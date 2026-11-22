@@ -156,14 +156,21 @@ def get_profile_for_slug(slug: str) -> Optional[Dict[str, Any]]:
 
 def find_vaipe_match(text: str) -> Optional[Tuple[str, Dict[str, Any]]]:
     """Khớp tên thuốc hoặc hoạt chất người dùng cầm vào lớp thuốc VAIPE gần nhất."""
-    cleaned = re.sub(r"[^\w\s]", " ", text.lower())
+    if not text or not str(text).strip():
+        return None
+    cleaned = re.sub(r"[^\w\s]", " ", str(text).lower()).strip()
+    if len(cleaned) < 3:
+        return None
     for slug, info in VAIPE_PROFILE_MAPPING.items():
         candidates = [info["display_name"].lower(), info["active_ingredient"].lower()] + [
             b.lower() for b in info["brand_names"]
         ]
         for cand in candidates:
-            if cand in cleaned or cleaned in cand:
+            cand_clean = re.sub(r"[^\w\s]", " ", cand).strip()
+            if not cand_clean or len(cand_clean) < 3:
+                continue
+            if cand_clean in cleaned or cleaned in cand_clean:
                 return slug, info
-            if difflib.SequenceMatcher(None, cand, cleaned).ratio() > 0.75:
+            if difflib.SequenceMatcher(None, cand_clean, cleaned).ratio() > 0.75:
                 return slug, info
     return None

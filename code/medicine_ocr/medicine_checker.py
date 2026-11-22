@@ -68,7 +68,7 @@ def _redact_secret(text: str, secret: Optional[str]) -> str:
 
 def _image_to_jpeg_base64(image: Any) -> Optional[str]:
     bgr = prepare_image_bgr(image, max_side=800)
-    if bgr is None or float(np.std(bgr)) < 2.0:
+    if bgr is None:
         return None
     ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     if not ok:
@@ -409,6 +409,8 @@ class MedicineSafetyChecker:
         aliases = [med_norm]
         if vaipe_match:
             _, v_info = vaipe_match
+            if v_info.get("display_name"):
+                med_name = v_info.get("display_name")
             disp = normalize_vi_ascii(v_info.get("display_name", ""))
             act = normalize_vi_ascii(v_info.get("active_ingredient", ""))
             if disp and disp not in aliases:

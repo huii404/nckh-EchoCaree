@@ -7,11 +7,14 @@ Chạy độc lập:
     python code/lifestyle_tracker/train_lifestyle_pyod.py
 """
 
+import argparse
 from datetime import date, datetime, timedelta
 import json
+import math
 from pathlib import Path
 import pickle
 import random
+import re
 import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -44,6 +47,103 @@ FEATURE_NAMES = list(LifestyleMonitor.FEATURE_NAMES)
 DEFAULT_CSV_PATH = ROOT_DIR / "train_data" / "processed" / "lifestyle_features" / "lifestyle_30d.csv"
 DEFAULT_MODEL_PATH = ROOT_DIR / "models" / "lifestyle_pyod.pkl"
 DEFAULT_PROFILE_PATH = ROOT_DIR / "configs" / "medical_profile_sample.json"
+_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+
+def validate_lifestyle_dataframe(df: pd.DataFrame, source_name: str = "csv") -> pd.DataFrame:
+    """Kiểm tra schema 8 cột, tối thiểu 7 dòng, định dạng ngày/giờ và miền giá trị hợp lệ."""
+    if not isinstance(df, pd.DataFrame):
+        raise ValueError(f"{source_name}: dữ liệu phải là pandas.DataFrame.")
+
+    missing_cols = [col for col in CSV_COLUMNS if col not in df.columns]
+    if missing_cols:
+        raise ValueError(f"{source_name}: thiếu cột bắt buộc {missing_cols}. Cần có {CSV_COLUMNS}.")
+
+    if len(df) < 7:
+        raise ValueError(f"{source_name}: cần tối thiểu 7 dòng dữ liệu (hiện có {len(df)}).")
+
+    errors: List[str] = []
+    cleaned = df.copy()
+    anom_values: List[int] = []
+
+    for idx, row in cleaned.iterrows():
+        line_no = int(idx) + 2 if isinstance(idx, (int, np.integer)) else str(idx)
+
+        raw_date = row["date"]
+        if pd.isna(raw_date) or not str(raw_date).strip():
+            errors.append(f"{source_name}:{line_no}:date bị rỗng")
+        else:
+            try:
+                date.fromisoformat(str(raw_date).strip())
+            except Exception:
+                errors.append(f"{source_name}:{line_no}:date không hợp lệ '{raw_date}' (cần YYYY-MM-DD)")
+
+        for time_col in ("wakeup_time", "sleep_time"):
+            t_raw = row[time_col]
+            t_str = "" if pd.isna(t_raw) else str(t_raw).strip()
+            if not _HHMM_RE.match(t_str):
+                errors.append(f"{source_name}:{line_no}:{time_col} không hợp lệ '{t_raw}' (cần HH:MM 00:00-23:59)")
+
+        try:
+            dist = float(row["distance_km"])
+            if not math.isfinite(dist) or dist < 0.0:
+                errors.append(f"{source_name}:{line_no}:distance_km phải >= 0 ({row['distance_km']})")
+        except Exception:
+            errors.append(f"{source_name}:{line_no}:distance_km không phải số ({row['distance_km']})")
+
+        try:
+            steps_f = float(row["steps"])
+            if not math.isfinite(steps_f) or not steps_f.is_integer() or steps_f < 0:
+                errors.append(f"{source_name}:{line_no}:steps phải là số nguyên >= 0 ({row['steps']})")
+        except Exception:
+            errors.append(f"{source_name}:{line_no}:steps không phải số nguyên ({row['steps']})")
+
+        try:
+            inact = float(row["max_inactive_min"])
+            if not math.isfinite(inact) or inact < 0.0 or inact > 1440.0:
+                errors.append(f"{source_name}:{line_no}:max_inactive_min phải trong [0, 1440] ({row['max_inactive_min']})")
+        except Exception:
+            errors.append(f"{source_name}:{line_no}:max_inactive_min không phải số ({row['max_inactive_min']})")
+
+        try:
+            med = float(row["med_adherence_rate"])
+            if not math.isfinite(med) or med < 0.0 or med > 1.0:
+                errors.append(f"{source_name}:{line_no}:med_adherence_rate phải trong [0.0, 1.0] ({row['med_adherence_rate']})")
+        except Exception:
+            errors.append(f"{source_name}:{line_no}:med_adherence_rate không phải số ({row['med_adherence_rate']})")
+
+        try:
+            anom_f = float(row["is_anomaly"])
+            if not math.isfinite(anom_f) or not anom_f.is_integer() or int(anom_f) not in (0, 1):
+                errors.append(f"{source_name}:{line_no}:is_anomaly phải là 0 hoặc 1 ({row['is_anomaly']})")
+                anom_values.append(0)
+            else:
+                anom_values.append(int(anom_f))
+        except Exception:
+            errors.append(f"{source_name}:{line_no}:is_anomaly không hợp lệ ({row['is_anomaly']})")
+            anom_values.append(0)
+
+    if errors:
+        preview = "; ".join(errors[:8])
+        more = f" (và {len(errors) - 8} lỗi khác)" if len(errors) > 8 else ""
+        raise ValueError(f"Dữ liệu lối sống không hợp lệ: {preview}{more}")
+
+    cleaned["is_anomaly"] = anom_values
+    cleaned["wakeup_time"] = cleaned["wakeup_time"].astype(str).str.strip()
+    cleaned["sleep_time"] = cleaned["sleep_time"].astype(str).str.strip()
+    cleaned["date"] = cleaned["date"].astype(str).str.strip()
+    return cleaned
+
+
+def load_and_validate_lifestyle_csv(csv_path: Union[str, Path]) -> pd.DataFrame:
+    """Đọc và xác thực file CSV lối sống mà không bao giờ ghi đè file gốc."""
+    path = Path(csv_path)
+    if not path.exists() or not path.is_file():
+        raise FileNotFoundError(f"Không tìm thấy file CSV lối sống: {path}")
+    if path.stat().st_size <= 0:
+        raise ValueError(f"File CSV lối sống bị rỗng: {path}")
+    df = pd.read_csv(path, dtype={"date": str, "wakeup_time": str, "sleep_time": str})
+    return validate_lifestyle_dataframe(df, source_name=str(path))
 
 
 def load_baseline_config(profile_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
@@ -398,6 +498,8 @@ def _measure_single_sample_latency_ms(
 
 
 def _calibrate_threshold(train_normal_scores: np.ndarray, q: float, margin_std: float) -> float:
+    if len(train_normal_scores) == 0:
+        return 0.0
     base = float(np.quantile(train_normal_scores, q))
     spread = float(np.std(train_normal_scores))
     return base + margin_std * spread
@@ -410,7 +512,12 @@ def _tune_model_cv(
     seed: int = 42,
 ) -> Tuple[Dict[str, Any], float, float, Dict[str, Any]]:
     n_pos = int(np.sum(y_train == 1))
-    n_splits = min(3, max(2, n_pos))
+    n_neg = int(np.sum(y_train == 0))
+    if n_pos < 2 or n_neg < 2:
+        raise ValueError(
+            f"StratifiedKFold requires >=2 normal and >=2 anomaly rows (got normal={n_neg}, anomaly={n_pos})"
+        )
+    n_splits = min(3, n_pos, n_neg)
     skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
     splits = list(skf.split(x_train, y_train))
 
@@ -463,7 +570,7 @@ def _tune_model_cv(
                     random_state=seed,
                 )
             else:
-                k_eff = min(params["n_neighbors"], max(2, len(x_tr_s) - 1))
+                k_eff = max(1, min(params["n_neighbors"], len(x_tr_s) - 1))
                 clf = LOF(
                     n_neighbors=k_eff,
                     metric=params["metric"],
@@ -511,14 +618,17 @@ def train_and_tune_models(
     csv_output_path: Optional[Union[str, Path]] = DEFAULT_CSV_PATH,
     seed: int = 42,
     baseline_config: Optional[Dict[str, Any]] = None,
+    use_synthetic_heldout: Optional[bool] = None,
+    allow_csv_overwrite: bool = False,
 ) -> Dict[str, Any]:
     """
-    Huấn luyện và tinh chỉnh PyOD (`IForest` vs `LOF`) trên chuỗi 30 ngày,
-    so sánh với baseline `IForest(contamination=0.1)` chưa scale trên tập held-out,
-    và lưu bundle mô hình tốt nhất ra `models/lifestyle_pyod.pkl`.
+    Huấn luyện và tinh chỉnh PyOD (`IForest` vs `LOF`) trên chuỗi lối sống,
+    hỗ trợ cả chế độ có supervised CV + held-out lẫn unsupervised khi ít/không có nhãn bất thường,
+    và lưu bundle mô hình tối ưu ra `models/lifestyle_pyod.pkl`.
     """
     cfg = baseline_config or load_baseline_config()
     typical_wakeup = cfg.get("typical_wakeup_time", "06:30")
+    df_train_was_none = df_train is None
 
     if df_train is None:
         df_train = generate_30d_lifestyle_dataset(
@@ -526,39 +636,72 @@ def train_and_tune_models(
             seed=seed,
             baseline_config=cfg,
         )
-    elif csv_output_path is not None:
-        out_csv = Path(csv_output_path)
-        out_csv.parent.mkdir(parents=True, exist_ok=True)
-        df_train.to_csv(out_csv, index=False)
+    else:
+        df_train = validate_lifestyle_dataframe(df_train, source_name="df_train")
+        if csv_output_path is not None and allow_csv_overwrite:
+            out_csv = Path(csv_output_path)
+            out_csv.parent.mkdir(parents=True, exist_ok=True)
+            df_train.to_csv(out_csv, index=False)
 
-    if df_heldout is None:
+    if df_heldout is not None:
+        df_heldout = validate_lifestyle_dataframe(df_heldout, source_name="df_heldout")
+        has_heldout = True
+    elif use_synthetic_heldout is True or (use_synthetic_heldout is None and df_train_was_none):
         df_heldout = generate_heldout_lifestyle_dataset(
             seed=seed + 59,
             num_days=24,
             baseline_config=cfg,
         )
+        has_heldout = True
+    else:
+        has_heldout = False
 
     x_train = extract_feature_matrix(df_train, typical_wakeup=typical_wakeup)
     y_train = df_train["is_anomaly"].to_numpy(dtype=int)
-    x_test = extract_feature_matrix(df_heldout, typical_wakeup=typical_wakeup)
-    y_test = df_heldout["is_anomaly"].to_numpy(dtype=int)
+    n_pos = int(np.sum(y_train == 1))
+    n_neg = int(np.sum(y_train == 0))
+    has_supervised_cv = (n_pos >= 2 and n_neg >= 2)
+
+    if has_heldout and df_heldout is not None:
+        x_eval = extract_feature_matrix(df_heldout, typical_wakeup=typical_wakeup)
+        y_eval = df_heldout["is_anomaly"].to_numpy(dtype=int)
+        heldout_rows = int(len(df_heldout))
+    else:
+        x_eval = x_train
+        y_eval = y_train
+        heldout_rows = 0
 
     # 1. Baseline chưa scale & chưa tinh chỉnh (untuned IForest contamination=0.1)
     untuned_clf = IForest(contamination=0.1, random_state=seed)
     untuned_clf.fit(x_train)
-    untuned_pred = np.asarray(untuned_clf.predict(x_test), dtype=int).tolist()
-    untuned_metrics = _compute_binary_metrics(y_test.tolist(), untuned_pred)
-    untuned_metrics["latency_ms_per_sample"] = _measure_single_sample_latency_ms(untuned_clf, x_test)
+    untuned_pred = np.asarray(untuned_clf.predict(x_eval), dtype=int).tolist()
+    untuned_metrics = _compute_binary_metrics(y_eval.tolist(), untuned_pred)
+    untuned_metrics["latency_ms_per_sample"] = _measure_single_sample_latency_ms(untuned_clf, x_eval)
     untuned_metrics["threshold"] = round(float(untuned_clf.threshold_), 6)
+    untuned_metrics["flagged_count"] = int(sum(untuned_pred))
+    untuned_metrics["flagged_rate"] = round(float(sum(untuned_pred)) / max(1, len(untuned_pred)), 4)
 
-    # 2. Tinh chỉnh CV trên 30 ngày (không chạm vào df_heldout)
-    if_params, if_q, if_m, if_cv = _tune_model_cv("iforest", x_train, y_train, seed=seed)
-    lof_params, lof_q, lof_m, lof_cv = _tune_model_cv("lof", x_train, y_train, seed=seed)
+    # 2. Tinh chỉnh CV hoặc fallback unsupervised nếu < 2 mẫu cho mỗi lớp
+    cv_skipped_reason: Optional[str] = None
+    if has_supervised_cv:
+        if_params, if_q, if_m, if_cv = _tune_model_cv("iforest", x_train, y_train, seed=seed)
+        lof_params, lof_q, lof_m, lof_cv = _tune_model_cv("lof", x_train, y_train, seed=seed)
+    else:
+        cv_skipped_reason = (
+            f"Skipped StratifiedKFold CV (requires >=2 normal and >=2 anomaly rows; "
+            f"got normal={n_neg}, anomaly={n_pos})"
+        )
+        if_params = {"n_estimators": 150, "max_samples": "auto", "contamination": 0.05}
+        if_q, if_m = 0.98, 0.0
+        if_cv = {}
+        lof_params = {"n_neighbors": max(1, min(10, len(x_train) - 1)), "metric": "euclidean", "contamination": 0.05}
+        lof_q, lof_m = 0.98, 0.0
+        lof_cv = {}
 
-    # 3. Huấn luyện final models với StandardScaler trên toàn bộ 30 ngày train
+    # 3. Huấn luyện final models với StandardScaler trên toàn bộ dữ liệu train
     scaler = StandardScaler()
     x_train_s = scaler.fit_transform(x_train)
-    x_test_s = scaler.transform(x_test)
+    x_eval_s = scaler.transform(x_eval)
 
     tuned_if = IForest(
         n_estimators=if_params["n_estimators"],
@@ -568,45 +711,71 @@ def train_and_tune_models(
     )
     tuned_if.fit(x_train_s)
     if_train_scores = np.asarray(tuned_if.decision_function(x_train_s), dtype=float)
-    if_threshold = _calibrate_threshold(if_train_scores[y_train == 0], if_q, if_m)
+    if n_neg >= 2:
+        if_threshold = _calibrate_threshold(if_train_scores[y_train == 0], if_q, if_m)
+    else:
+        if_threshold = float(tuned_if.threshold_)
     tuned_if.threshold_ = float(if_threshold)
 
     tuned_lof = LOF(
-        n_neighbors=min(lof_params["n_neighbors"], max(2, len(x_train_s) - 1)),
+        n_neighbors=max(1, min(lof_params["n_neighbors"], len(x_train_s) - 1)),
         metric=lof_params["metric"],
         contamination=lof_params["contamination"],
         novelty=True,
     )
     tuned_lof.fit(x_train_s)
     lof_train_scores = np.asarray(tuned_lof.decision_function(x_train_s), dtype=float)
-    lof_threshold = _calibrate_threshold(lof_train_scores[y_train == 0], lof_q, lof_m)
+    if n_neg >= 2:
+        lof_threshold = _calibrate_threshold(lof_train_scores[y_train == 0], lof_q, lof_m)
+    else:
+        lof_threshold = float(tuned_lof.threshold_)
     tuned_lof.threshold_ = float(lof_threshold)
 
-    # 4. Đánh giá trên tập held-out
-    if_test_scores = np.asarray(tuned_if.decision_function(x_test_s), dtype=float)
-    if_test_pred = (if_test_scores > if_threshold).astype(int).tolist()
-    if_metrics = _compute_binary_metrics(y_test.tolist(), if_test_pred)
+    # 4. Đánh giá (held-out nếu có; nếu không, dùng CV hoặc unsupervised stats trên train)
+    if_eval_scores = np.asarray(tuned_if.decision_function(x_eval_s), dtype=float)
+    if_eval_pred = (if_eval_scores > if_threshold).astype(int).tolist()
+    if_metrics = _compute_binary_metrics(y_eval.tolist(), if_eval_pred)
     if_metrics["latency_ms_per_sample"] = _measure_single_sample_latency_ms(
-        tuned_if, x_test, threshold=if_threshold, scaler=scaler
+        tuned_if, x_eval, threshold=if_threshold, scaler=scaler
     )
     if_metrics["best_params"] = {**if_params, "quantile": if_q, "margin_std": if_m}
     if_metrics["threshold"] = round(float(if_threshold), 6)
-    if_metrics["cv_metrics"] = if_cv
+    if_metrics["cv_metrics"] = if_cv if has_supervised_cv else None
+    if_metrics["train_flagged_count"] = int(np.sum(if_train_scores > if_threshold))
+    if_metrics["train_flagged_rate"] = round(float(if_metrics["train_flagged_count"]) / max(1, len(x_train)), 4)
 
-    lof_test_scores = np.asarray(tuned_lof.decision_function(x_test_s), dtype=float)
-    lof_test_pred = (lof_test_scores > lof_threshold).astype(int).tolist()
-    lof_metrics = _compute_binary_metrics(y_test.tolist(), lof_test_pred)
+    lof_eval_scores = np.asarray(tuned_lof.decision_function(x_eval_s), dtype=float)
+    lof_eval_pred = (lof_eval_scores > lof_threshold).astype(int).tolist()
+    lof_metrics = _compute_binary_metrics(y_eval.tolist(), lof_eval_pred)
     lof_metrics["latency_ms_per_sample"] = _measure_single_sample_latency_ms(
-        tuned_lof, x_test, threshold=lof_threshold, scaler=scaler
+        tuned_lof, x_eval, threshold=lof_threshold, scaler=scaler
     )
     lof_metrics["best_params"] = {**lof_params, "quantile": lof_q, "margin_std": lof_m}
     lof_metrics["threshold"] = round(float(lof_threshold), 6)
-    lof_metrics["cv_metrics"] = lof_cv
+    lof_metrics["cv_metrics"] = lof_cv if has_supervised_cv else None
+    lof_metrics["train_flagged_count"] = int(np.sum(lof_train_scores > lof_threshold))
+    lof_metrics["train_flagged_rate"] = round(float(lof_metrics["train_flagged_count"]) / max(1, len(x_train)), 4)
 
-    # 5. Chọn mô hình tốt nhất (ưu tiên FPR thấp nhất -> Recall/F1 cao nhất -> CV F0.5 -> độ trễ)
-    if_rank = (-if_metrics["fpr"], if_metrics["f1_score"], if_metrics["recall"], -if_metrics["latency_ms_per_sample"])
-    lof_rank = (-lof_metrics["fpr"], lof_metrics["f1_score"], lof_metrics["recall"], -lof_metrics["latency_ms_per_sample"])
-    if lof_rank > if_rank:
+    # 5. Chọn mô hình tốt nhất
+    if has_heldout:
+        evaluation_mode = "heldout" if has_supervised_cv else "unsupervised_heldout"
+        if_rank = (-if_metrics["fpr"], if_metrics["f1_score"], if_metrics["recall"], -if_metrics["latency_ms_per_sample"])
+        lof_rank = (-lof_metrics["fpr"], lof_metrics["f1_score"], lof_metrics["recall"], -lof_metrics["latency_ms_per_sample"])
+        select_lof = lof_rank > if_rank
+    elif has_supervised_cv:
+        evaluation_mode = "cv_only"
+        # Ghi đè các chỉ số báo cáo bằng CV metrics để phản ánh đúng tổng quát hóa khi chưa có held-out
+        for m_dict, cv_dict in ((if_metrics, if_cv), (lof_metrics, lof_cv)):
+            for k in ("tp", "fp", "tn", "fn", "precision", "recall", "f1_score", "f05_score", "fpr", "accuracy"):
+                m_dict[k] = cv_dict[k]
+        if_rank = (-if_cv["fpr"], if_cv["f05_score"], if_cv["f1_score"], -if_metrics["latency_ms_per_sample"])
+        lof_rank = (-lof_cv["fpr"], lof_cv["f05_score"], lof_cv["f1_score"], -lof_metrics["latency_ms_per_sample"])
+        select_lof = lof_rank > if_rank
+    else:
+        evaluation_mode = "unsupervised_no_heldout"
+        select_lof = False
+
+    if select_lof:
         best_type = "lof"
         best_model = tuned_lof
         best_threshold = float(lof_threshold)
@@ -624,16 +793,21 @@ def train_and_tune_models(
         else 0.0
     )
 
-    metrics_summary = {
+    metrics_summary: Dict[str, Any] = {
         "untuned_iforest": untuned_metrics,
         "tuned_iforest": if_metrics,
         "tuned_lof": lof_metrics,
         "selected_model": best_type,
+        "evaluation_mode": evaluation_mode,
         "fpr_reduction_abs": fpr_reduction_abs,
         "fpr_reduction_rel_pct": fpr_reduction_rel_pct,
         "train_rows": int(len(df_train)),
-        "heldout_rows": int(len(df_heldout)),
+        "train_normal_rows": n_neg,
+        "train_anomaly_rows": n_pos,
+        "heldout_rows": heldout_rows,
     }
+    if cv_skipped_reason is not None:
+        metrics_summary["cv_skipped_reason"] = cv_skipped_reason
 
     saved_path: Optional[str] = None
     if model_output_path is not None:
@@ -663,17 +837,112 @@ def train_and_tune_models(
     }
 
 
-def main() -> None:
-    result = train_and_tune_models(
-        model_output_path=DEFAULT_MODEL_PATH,
-        csv_output_path=DEFAULT_CSV_PATH,
-        seed=42,
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Kiểm tra dữ liệu CSV lối sống và huấn luyện/tinh chỉnh mô hình PyOD (IForest/LOF)."
     )
+    parser.add_argument("--csv-path", type=Path, default=DEFAULT_CSV_PATH, help="File CSV lối sống đầu vào.")
+    parser.add_argument("--heldout-csv", type=Path, default=None, help="File CSV held-out tùy chọn để đánh giá.")
+    parser.add_argument(
+        "--output-model",
+        "--model-path",
+        dest="output_model",
+        type=Path,
+        default=DEFAULT_MODEL_PATH,
+        help="Đường dẫn lưu bundle .pkl",
+    )
+    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE_PATH, help="File cấu hình hồ sơ y tế.")
+    parser.add_argument("--validate-only", action="store_true", help="Chỉ kiểm tra schema & đặc trưng CSV rồi thoát.")
+    parser.add_argument(
+        "--regenerate-synthetic",
+        "--regenerate",
+        dest="regenerate_synthetic",
+        action="store_true",
+        help="Sinh lại CSV lối sống 30 ngày giả lập vào --csv-path.",
+    )
+    parser.add_argument("--seed", type=int, default=42, help="Seed ngẫu nhiên.")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    profile_path = Path(args.profile)
+    if profile_path != DEFAULT_PROFILE_PATH and not profile_path.exists():
+        print(f"[ERR] Không tìm thấy file profile: {profile_path}", file=sys.stderr)
+        return 1
+    cfg = load_baseline_config(profile_path)
+    typical_wakeup = cfg.get("typical_wakeup_time", "06:30")
+
+    if args.validate_only:
+        try:
+            df_train = load_and_validate_lifestyle_csv(args.csv_path)
+            _ = extract_feature_matrix(df_train, typical_wakeup=typical_wakeup)
+            n_anom = int((df_train["is_anomaly"] == 1).sum())
+            n_norm = int((df_train["is_anomaly"] == 0).sum())
+            print(
+                f"[VALIDATE LIFESTYLE] csv={args.csv_path} valid=True rows={len(df_train)} "
+                f"normal={n_norm} anomaly={n_anom}"
+            )
+            if args.heldout_csv is not None:
+                df_h = load_and_validate_lifestyle_csv(args.heldout_csv)
+                _ = extract_feature_matrix(df_h, typical_wakeup=typical_wakeup)
+                print(
+                    f"[VALIDATE HELDOUT] csv={args.heldout_csv} valid=True rows={len(df_h)} "
+                    f"anomaly={int((df_h['is_anomaly'] == 1).sum())}"
+                )
+            return 0
+        except Exception as exc:
+            print(f"[ERR] Kiểm tra CSV lối sống thất bại: {exc}", file=sys.stderr)
+            return 1
+
+    try:
+        df_heldout: Optional[pd.DataFrame] = None
+        if args.heldout_csv is not None:
+            df_heldout = load_and_validate_lifestyle_csv(args.heldout_csv)
+
+        csv_path = Path(args.csv_path)
+        if args.regenerate_synthetic:
+            df_train = generate_30d_lifestyle_dataset(
+                output_csv_path=csv_path,
+                seed=args.seed,
+                baseline_config=cfg,
+            )
+            use_synth_heldout = df_heldout is None
+        elif csv_path.exists():
+            df_train = load_and_validate_lifestyle_csv(csv_path)
+            use_synth_heldout = False
+        elif csv_path.resolve() == DEFAULT_CSV_PATH.resolve():
+            df_train = generate_30d_lifestyle_dataset(
+                output_csv_path=csv_path,
+                seed=args.seed,
+                baseline_config=cfg,
+            )
+            use_synth_heldout = df_heldout is None
+        else:
+            raise FileNotFoundError(
+                f"Không tìm thấy CSV lối sống '{csv_path}'. "
+                "Hãy đặt file CSV đúng chuẩn hoặc truyền --regenerate-synthetic."
+            )
+
+        result = train_and_tune_models(
+            df_train=df_train,
+            df_heldout=df_heldout,
+            model_output_path=args.output_model,
+            csv_output_path=None,
+            seed=args.seed,
+            baseline_config=cfg,
+            use_synthetic_heldout=use_synth_heldout,
+            allow_csv_overwrite=False,
+        )
+        result["csv_path"] = str(csv_path)
+    except Exception as exc:
+        print(f"[ERR] Huấn luyện PyOD lối sống thất bại: {exc}", file=sys.stderr)
+        return 1
+
     m = result["metrics"]
-    print("=== HUẤN LUYỆN & TINH CHỈNH PYOD LỐI SỐNG (30 NGÀY) ===")
-    print(f"- CSV 30 ngày: {result['csv_path']} ({m['train_rows']} dòng)")
+    print("=== HUẤN LUYỆN & TINH CHỈNH PYOD LỐI SỐNG ===")
+    print(f"- CSV đầu vào: {result['csv_path']} ({m['train_rows']} dòng, mode={m['evaluation_mode']})")
     print(f"- Tập kiểm thử độc lập (held-out): {m['heldout_rows']} ngày")
     print(f"- Model bundle đã lưu: {result['model_path']} (selected={result['selected_model']})")
+    if "cv_skipped_reason" in m:
+        print(f"- Lưu ý CV: {m['cv_skipped_reason']}")
     for key in ("untuned_iforest", "tuned_iforest", "tuned_lof"):
         row = m[key]
         print(
@@ -684,7 +953,8 @@ def main() -> None:
         f"- Giảm False Positive Rate (FPR) so với baseline: "
         f"{m['fpr_reduction_abs']:+.4f} ({m['fpr_reduction_rel_pct']:.1f}%)"
     )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

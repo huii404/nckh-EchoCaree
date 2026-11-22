@@ -1,5 +1,5 @@
 """
-Gói đánh giá thực nghiệm (Evaluation Benchmarks) cho toàn bộ 4 nhóm nhiệm vụ ML & Core NCKH Wayfinder.
+Gói đánh giá thực nghiệm (Evaluation Benchmarks) cho toàn bộ 4 nhóm nhiệm vụ ML & Core nckh-EchoCaree.
 """
 
 from .run_benchmarks import (

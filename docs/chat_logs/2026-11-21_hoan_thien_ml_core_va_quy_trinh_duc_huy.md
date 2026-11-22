@@ -1,11 +1,11 @@
 # Biên bản Phiên làm việc User & AI — Ngày 2026-11-21
 
 ## Chủ đề
-Hoàn thiện toàn bộ 4 nhóm nhiệm vụ Machine Learning & Core System của Đức Huy (`plan.md` Mục 2A) và tích hợp quy trình làm việc chuẩn mực (`quy_tac_lam_viec.md`) cho nguyên mẫu nghiên cứu NCKH Wayfinder.
+Hoàn thiện toàn bộ 4 nhóm nhiệm vụ Machine Learning & Core System của Đức Huy (`plan.md` Mục 2A) và tích hợp quy trình làm việc chuẩn mực (`quy_tac_lam_viec.md`) cho nguyên mẫu nghiên cứu nckh-EchoCaree.
 
 ## Thành viên tham gia
 - Người thực hiện: Đức Huy (AI Lead & ML Core) phối hợp cùng AI Assistant
-- Phê duyệt: Nhóm NCKH Wayfinder
+- Phê duyệt: Nhóm nckh-EchoCaree
 
 ---
 

@@ -14,9 +14,39 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PHOWHISPER_DIR = REPO_ROOT / "models" / "phowhisper-small-ct2"
+DEFAULT_FALLBACK_MODEL_SIZE = "small"
+_DISABLED_PHOWHISPER_VALUES = {"disabled", "none", "off", "false", "0"}
+
+
+def _is_valid_ct2_dir(path: Path) -> bool:
+    return path.is_dir() and (path / "model.bin").is_file()
+
+
+def _is_local_path_spec(spec: str) -> bool:
+    s = str(spec).strip()
+    if not s:
+        return False
+    if os.path.isabs(s) or "\\" in s or s.startswith((".", "/", "models/", "models\\")):
+        return True
+    return Path(s).exists() or (REPO_ROOT / s).exists()
+
+
+def _resolve_model_target(spec: str) -> str:
+    s = str(spec).strip()
+    if Path(s).exists():
+        return str(Path(s))
+    repo_cand = REPO_ROOT / s
+    if repo_cand.exists():
+        return str(repo_cand)
+    if _is_local_path_spec(s) and not os.path.isabs(s):
+        return str(repo_cand)
+    return s
+
 
 class VoiceSTTEngine:
-    """Adapter faster-whisper (int8 CPU) và bộ phân loại ý định tiếng Việt có khử nhập nhằng SOS."""
+    """Adapter PhoWhisper (CTranslate2) / faster-whisper (int8 CPU) và bộ phân loại ý định tiếng Việt có khử nhập nhằng SOS."""
 
     SOS_KEYWORDS: List[str] = [
         "cứu tôi",
@@ -53,6 +83,12 @@ class VoiceSTTEngine:
         "không phải sos",
         "báo nhầm",
         "nhầm thôi",
+        "i am ok",
+        "i am okay",
+        "i m ok",
+        "i m okay",
+        "im ok",
+        "im okay",
     ]
 
     _SAFE_UNACCENTED: List[str] = [
@@ -74,6 +110,12 @@ class VoiceSTTEngine:
         "khong phai sos",
         "bao nham",
         "nham thoi",
+        "i am ok",
+        "i am okay",
+        "i m ok",
+        "i m okay",
+        "im ok",
+        "im okay",
     ]
     _SAFE_REQUIRES_NO_NEGATION = {
         "tôi ổn",
@@ -111,8 +153,8 @@ class VoiceSTTEngine:
         "dau qua cuu",
     ]
     _SOS_NEGATION_PATTERNS = (
-        re.compile(r"(?<!\w)(?:không|chưa|chẳng|đừng|khỏi)\s+(?:có\s+|phải\s+|cần\s+)?(?:nguy hiểm|khẩn cấp|cấp cứu|sos|bị ngã|bị té)(?!\w)"),
-        re.compile(r"(?<!\w)(?:khong|chua|chang|dung|khoi)\s+(?:co\s+|phai\s+|can\s+)?(?:nguy hiem|khan cap|cap cuu|sos|bi nga|bi te)(?!\w)"),
+        re.compile(r"(?<!\w)(?:không|chưa|chẳng|đừng|khỏi)\s+(?:có\s+|phải\s+|cần\s+)?(?:nguy hiểm|khẩn cấp|cấp cứu|sos|bị ngã|bị té|cứu\s+tôi|cứu\s+với|cứu\s+mạng)(?!\w)"),
+        re.compile(r"(?<!\w)(?:khong|chua|chang|dung|khoi)\s+(?:co\s+|phai\s+|can\s+)?(?:nguy hiem|khan cap|cap cuu|sos|bi nga|bi te|cuu\s+toi|cuu\s+voi|cuu\s+mang)(?!\w)"),
     )
 
     _POLITE_HELP_SOS_PHRASES: List[str] = [
@@ -261,15 +303,33 @@ class VoiceSTTEngine:
         local_files_only: Optional[bool] = None,
         vad_filter: bool = True,
         language: str = "vi",
-        beam_size: int = 1,
+        beam_size: int = 2,
         best_of: int = 1,
         temperature: float = 0.0,
         condition_on_previous_text: bool = False,
         sample_rate: int = 16000,
         lazy_load: bool = True,
         cpu_threads: int = 0,
+        fallback_model_size: Optional[str] = DEFAULT_FALLBACK_MODEL_SIZE,
     ):
-        self.model_size = model_size or os.getenv("WHISPER_MODEL_SIZE", "small")
+        if model_size is not None and str(model_size).strip():
+            self.model_size = str(model_size).strip()
+        else:
+            env_pho = os.getenv("PHOWHISPER_MODEL_ID", "").strip()
+            env_whisper = os.getenv("WHISPER_MODEL_SIZE", "").strip()
+            if env_pho and env_pho.lower() not in _DISABLED_PHOWHISPER_VALUES:
+                self.model_size = env_pho
+            elif env_pho.lower() in _DISABLED_PHOWHISPER_VALUES:
+                self.model_size = env_whisper or DEFAULT_FALLBACK_MODEL_SIZE
+            else:
+                self.model_size = str(DEFAULT_PHOWHISPER_DIR)
+
+        if fallback_model_size is None:
+            self.fallback_model_size: Optional[str] = None
+        else:
+            fb_clean = str(fallback_model_size).strip()
+            self.fallback_model_size = fb_clean or None
+
         self.device = device
         self.compute_type = compute_type or os.getenv("WHISPER_COMPUTE_TYPE", "int8")
         self.local_files_only = local_files_only
@@ -288,12 +348,80 @@ class VoiceSTTEngine:
         self.last_transcription_info: Optional[Dict[str, Any]] = None
         self.last_load_latency_ms: Optional[float] = None
         self.last_error: Optional[str] = None
+        self.active_model: Optional[str] = None
+        self.backend_used: Optional[str] = None
+        self.used_fallback: bool = False
+        self.fallback_reason: Optional[str] = None
 
         if not self.lazy_load:
             self.load_model()
 
+    def _load_single_whisper_model(self, model_spec: str) -> Tuple[Any, str]:
+        from faster_whisper import WhisperModel
+
+        is_local = _is_local_path_spec(model_spec)
+        target = _resolve_model_target(model_spec)
+        if is_local and not _is_valid_ct2_dir(Path(target)):
+            raise FileNotFoundError(
+                f"Không tìm thấy thư mục mô hình CTranslate2 hoặc thiếu model.bin: {target}"
+            )
+
+        if self.local_files_only is not None:
+            model = WhisperModel(
+                target,
+                device=self.device,
+                compute_type=self.compute_type,
+                cpu_threads=self.cpu_threads,
+                local_files_only=bool(self.local_files_only),
+            )
+        else:
+            try:
+                model = WhisperModel(
+                    target,
+                    device=self.device,
+                    compute_type=self.compute_type,
+                    cpu_threads=self.cpu_threads,
+                    local_files_only=True,
+                )
+            except Exception:
+                if is_local or os.getenv("HF_HUB_OFFLINE") == "1":
+                    raise
+                model = WhisperModel(
+                    target,
+                    device=self.device,
+                    compute_type=self.compute_type,
+                    cpu_threads=self.cpu_threads,
+                    local_files_only=False,
+                )
+        return model, target
+
+    @staticmethod
+    def _is_phowhisper_target(loaded_target: str) -> bool:
+        if "phowhisper" in loaded_target.lower():
+            return True
+        try:
+            resolved_loaded = Path(loaded_target).resolve()
+        except Exception:
+            resolved_loaded = None
+        try:
+            if resolved_loaded is not None and resolved_loaded == DEFAULT_PHOWHISPER_DIR.resolve():
+                return True
+        except Exception:
+            pass
+        env_pho = os.getenv("PHOWHISPER_MODEL_ID", "").strip()
+        if env_pho and env_pho.lower() not in _DISABLED_PHOWHISPER_VALUES:
+            env_target = _resolve_model_target(env_pho)
+            if loaded_target == env_target:
+                return True
+            try:
+                if resolved_loaded is not None and resolved_loaded == Path(env_target).resolve():
+                    return True
+            except Exception:
+                pass
+        return False
+
     def load_model(self) -> Any:
-        """Tải faster_whisper.WhisperModel an toàn đa luồng (ưu tiên cache local offline)."""
+        """Tải PhoWhisper CTranslate2 / faster_whisper.WhisperModel an toàn đa luồng (có fallback)."""
         if self.model is not None:
             return self.model
 
@@ -302,35 +430,31 @@ class VoiceSTTEngine:
                 return self.model
 
             t0 = time.perf_counter()
-            from faster_whisper import WhisperModel
-
-            if self.local_files_only is not None:
-                model = WhisperModel(
-                    self.model_size,
-                    device=self.device,
-                    compute_type=self.compute_type,
-                    cpu_threads=self.cpu_threads,
-                    local_files_only=bool(self.local_files_only),
+            try:
+                model, loaded_target = self._load_single_whisper_model(self.model_size)
+                self.active_model = loaded_target
+                self.used_fallback = False
+                self.fallback_reason = None
+                self.last_error = None
+                self.backend_used = (
+                    "phowhisper-ct2"
+                    if self._is_phowhisper_target(loaded_target)
+                    else "faster-whisper"
                 )
-            else:
-                try:
-                    model = WhisperModel(
-                        self.model_size,
-                        device=self.device,
-                        compute_type=self.compute_type,
-                        cpu_threads=self.cpu_threads,
-                        local_files_only=True,
-                    )
-                except Exception:
-                    if os.getenv("HF_HUB_OFFLINE") == "1":
-                        raise
-                    model = WhisperModel(
-                        self.model_size,
-                        device=self.device,
-                        compute_type=self.compute_type,
-                        cpu_threads=self.cpu_threads,
-                        local_files_only=False,
-                    )
+            except Exception as primary_exc:
+                err_msg = f"{type(primary_exc).__name__}: {primary_exc}"
+                self.last_error = err_msg
+                if self.fallback_model_size and self.fallback_model_size != self.model_size:
+                    try:
+                        model, fb_target = self._load_single_whisper_model(self.fallback_model_size)
+                        self.active_model = fb_target
+                        self.used_fallback = True
+                        self.fallback_reason = err_msg
+                        self.backend_used = "faster-whisper-fallback"
+                    except Exception as fb_exc:
+                        raise fb_exc from primary_exc
+                else:
+                    raise
 
             self.last_load_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             self.model = model
@@ -458,6 +582,9 @@ class VoiceSTTEngine:
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 "segments_count": 0,
                 "vad_filtered": True,
+                "active_model": self.active_model,
+                "backend_used": self.backend_used,
+                "used_fallback": self.used_fallback,
             }
             self.last_transcription_info = info_dict
             return {"text": "", **info_dict}
@@ -482,6 +609,9 @@ class VoiceSTTEngine:
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
             "segments_count": len(segment_texts),
             "vad_filtered": bool(use_vad and len(segment_texts) == 0),
+            "active_model": self.active_model,
+            "backend_used": self.backend_used,
+            "used_fallback": self.used_fallback,
         }
         self.last_transcription_info = info_dict
         return {"text": transcript, **info_dict}

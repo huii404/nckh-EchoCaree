@@ -1,4 +1,4 @@
-"""Shared opaque-box E2E test harness for NCKH Wayfinder.
+"""Shared opaque-box E2E test harness for nckh-EchoCaree.
 
 Provides:
 - `backup_and_restore_logs`: byte-exact snapshot/restore of `train_data/raw/lifestyle_logs/`.
@@ -10,9 +10,12 @@ Provides:
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
+import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -20,7 +23,7 @@ import tempfile
 import threading
 import time
 import wave
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -136,7 +139,7 @@ class LiveServerContext:
 
     def __enter__(self) -> "LiveServerContext":
         py_exe = str(VENV_PYTHON if VENV_PYTHON.exists() else Path(os.sys.executable))
-        self._temp_dir = tempfile.TemporaryDirectory(prefix="wayfinder_e2e_srv_")
+        self._temp_dir = tempfile.TemporaryDirectory(prefix="echocaree_e2e_srv_")
         self._log_path = Path(self._temp_dir.name) / "uvicorn.log"
         self._log_file = self._log_path.open("wb")
 
@@ -593,3 +596,451 @@ def make_fall_stream(
         ts += 0.2
         _add(0.05, 9.80, 0.05, ts)
     return samples
+
+
+class EdgeCDPBrowser:
+    """Zero-dependency headless Microsoft Edge driver over Chrome DevTools Protocol (CDP).
+
+    Provides fake `navigator.mediaDevices.getUserMedia` (`canvas.captureStream`),
+    `DOM.setFileInputFiles`, JS evaluation, dialog handling, and console/exception/5xx telemetry
+    with guaranteed Windows process-tree and temp-directory cleanup.
+    """
+
+    _FAKE_GUM_INIT_JS = r"""
+(() => {
+  if (window.__echocareeFakeGumInstalled) return;
+  window.__echocareeFakeGumInstalled = true;
+  if (!window.__echocareeFakeCamDataUrl) {
+    window.__echocareeFakeCamDataUrl = null;
+  }
+  const createFakeStream = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    const ctx = canvas.getContext('2d');
+    let cachedUrl = null;
+    let cachedImg = null;
+    let imgReady = false;
+    const drawFrame = () => {
+      const url = window.__echocareeFakeCamDataUrl;
+      if (url && url !== cachedUrl) {
+        cachedUrl = url;
+        imgReady = false;
+        const img = new Image();
+        img.onload = () => { cachedImg = img; imgReady = true; };
+        img.src = url;
+      }
+      if (imgReady && cachedImg) {
+        ctx.drawImage(cachedImg, 0, 0, canvas.width, canvas.height);
+      } else {
+        ctx.fillStyle = '#e8eef5';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#1b4965';
+        ctx.fillRect(180, 90, 280, 300);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 28px sans-serif';
+        ctx.fillText('EchoCaree FakeCam', 190, 240);
+      }
+    };
+    drawFrame();
+    const timer = setInterval(drawFrame, 80);
+    const stream = canvas.captureStream(15);
+    const origStop = stream.getTracks.bind(stream);
+    stream.getTracks().forEach((t) => {
+      const stop = t.stop.bind(t);
+      t.stop = () => { clearInterval(timer); return stop(); };
+    });
+    return stream;
+  };
+  const fakeEnumerate = async () => [
+    { deviceId: 'echocaree-fake-cam-0', kind: 'videoinput', label: 'EchoCaree Synthetic Camera', groupId: 'fake' }
+  ];
+  const fakeGum = async (constraints) => {
+    if (constraints && constraints.video) {
+      return createFakeStream();
+    }
+    throw new DOMException('Only fake video constraints are supported in E2E harness', 'NotFoundError');
+  };
+  try {
+    if (!navigator.mediaDevices) {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        value: { getUserMedia: fakeGum, enumerateDevices: fakeEnumerate },
+        configurable: true,
+      });
+    } else {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: fakeGum,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
+        value: fakeEnumerate,
+        configurable: true,
+        writable: true,
+      });
+    }
+  } catch (e) {
+    // Best-effort override
+  }
+})();
+"""
+
+    def __init__(
+        self,
+        edge_exe: Optional[Path | str] = None,
+        headless: bool = True,
+        startup_timeout: float = 15.0,
+        viewport: Tuple[int, int] = (1280, 900),
+    ) -> None:
+        self.edge_exe = Path(edge_exe) if edge_exe is not None else self._find_edge_executable()
+        self.headless = headless
+        self.startup_timeout = startup_timeout
+        self.viewport = viewport
+
+        self._temp_dir: Optional[tempfile.TemporaryDirectory[str]] = None
+        self._stderr_file: Optional[Any] = None
+        self._stderr_path: Optional[Path] = None
+        self._proc: Optional[subprocess.Popen[bytes]] = None
+        self._browser_ws: Optional[Any] = None
+        self._page_ws: Optional[Any] = None
+        self._ws_stack: Optional[ExitStack] = None
+        self._msg_id = 0
+        self._fire_id = 1_000_000
+
+        self.console_messages: List[Dict[str, Any]] = []
+        self.console_errors: List[Dict[str, Any]] = []
+        self.exceptions: List[Dict[str, Any]] = []
+        self.network_responses: List[Dict[str, Any]] = []
+        self.http_5xx_responses: List[Dict[str, Any]] = []
+        self.dialogs: List[Dict[str, Any]] = []
+
+    @staticmethod
+    def _find_edge_executable() -> Path:
+        candidates: List[Path] = [
+            Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+            Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+        ]
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            candidates.append(Path(local_app_data) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
+        which_edge = shutil.which("msedge") or shutil.which("msedge.exe")
+        if which_edge:
+            candidates.append(Path(which_edge))
+        for cand in candidates:
+            if cand.exists():
+                return cand
+        raise FileNotFoundError("Microsoft Edge executable (msedge.exe) was not found on this system.")
+
+    def __enter__(self) -> "EdgeCDPBrowser":
+        self._temp_dir = tempfile.TemporaryDirectory(prefix="echocaree_edge_cdp_")
+        user_data_dir = Path(self._temp_dir.name) / "profile"
+        user_data_dir.mkdir(parents=True, exist_ok=True)
+        self._stderr_path = Path(self._temp_dir.name) / "edge_stderr.log"
+        self._stderr_file = self._stderr_path.open("wb")
+
+        args = [
+            str(self.edge_exe),
+            "--remote-debugging-port=0",
+            f"--user-data-dir={user_data_dir}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--autoplay-policy=no-user-gesture-required",
+            f"--window-size={self.viewport[0]},{self.viewport[1]}",
+        ]
+        if self.headless:
+            args.append("--headless=new")
+        args.append("about:blank")
+
+        self._proc = subprocess.Popen(
+            args,
+            stdout=subprocess.DEVNULL,
+            stderr=self._stderr_file,
+        )
+
+        browser_ws_url = self._wait_for_devtools_ws(user_data_dir)
+        m = re.search(r"127\.0\.0\.1:(\d+)", browser_ws_url)
+        if not m:
+            raise RuntimeError(f"Unexpected DevTools WS URL: {browser_ws_url}")
+        cdp_port = int(m.group(1))
+
+        self._ws_stack = ExitStack()
+        self._browser_ws = self._ws_stack.enter_context(ws_sync_connect(browser_ws_url, max_size=None, open_timeout=10.0))
+        page_ws_url = self._discover_page_ws(cdp_port)
+        self._page_ws = self._ws_stack.enter_context(ws_sync_connect(page_ws_url, max_size=None, open_timeout=10.0))
+
+        self._send_cdp("Page.enable")
+        self._send_cdp("Runtime.enable")
+        self._send_cdp("Network.enable")
+        self._send_cdp("DOM.enable")
+        self._send_cdp(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": int(self.viewport[0]),
+                "height": int(self.viewport[1]),
+                "deviceScaleFactor": 1,
+                "mobile": False,
+            },
+        )
+        self._send_cdp("Page.addScriptToEvaluateOnNewDocument", {"source": self._FAKE_GUM_INIT_JS})
+        return self
+
+    def _wait_for_devtools_ws(self, user_data_dir: Path) -> str:
+        deadline = time.monotonic() + self.startup_timeout
+        active_port_file = user_data_dir / "DevToolsActivePort"
+        while time.monotonic() < deadline:
+            if self._proc is not None and self._proc.poll() is not None:
+                tail = self._stderr_path.read_text(encoding="utf-8", errors="replace")[-2000:] if self._stderr_path and self._stderr_path.exists() else ""
+                raise RuntimeError(f"Edge exited early ({self._proc.returncode}).\n{tail}")
+            if self._stderr_path and self._stderr_path.exists():
+                txt = self._stderr_path.read_text(encoding="utf-8", errors="replace")
+                m = re.search(r"DevTools listening on (ws://[^\s]+)", txt)
+                if m:
+                    return m.group(1).strip()
+            if active_port_file.exists():
+                lines = active_port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                if len(lines) >= 2 and lines[0].strip().isdigit():
+                    return f"ws://127.0.0.1:{lines[0].strip()}{lines[1].strip()}"
+            time.sleep(0.1)
+        raise TimeoutError(f"Timed out waiting {self.startup_timeout}s for Edge DevTools endpoint.")
+
+    def _discover_page_ws(self, cdp_port: int) -> str:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            try:
+                resp = httpx.get(f"http://127.0.0.1:{cdp_port}/json/list", timeout=2.0)
+                if resp.status_code == 200:
+                    targets = resp.json()
+                    for t in targets:
+                        if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                            return str(t["webSocketDebuggerUrl"])
+            except Exception:
+                pass
+            time.sleep(0.1)
+        raise RuntimeError(f"No CDP page target found on port {cdp_port}")
+
+    def _handle_event(self, evt: Dict[str, Any]) -> None:
+        method = evt.get("method")
+        params = evt.get("params") or {}
+        if method == "Page.javascriptDialogOpening":
+            self.dialogs.append(
+                {
+                    "type": params.get("type"),
+                    "message": params.get("message"),
+                    "url": params.get("url"),
+                }
+            )
+            if self._page_ws is not None:
+                self._fire_id += 1
+                try:
+                    self._page_ws.send(
+                        json.dumps(
+                            {
+                                "id": self._fire_id,
+                                "method": "Page.handleJavaScriptDialog",
+                                "params": {"accept": False},
+                            }
+                        )
+                    )
+                except Exception:
+                    pass
+        elif method == "Runtime.consoleAPICalled":
+            msg_type = str(params.get("type", "log"))
+            args = [
+                a.get("value") if "value" in a else a.get("description", "")
+                for a in (params.get("args") or [])
+            ]
+            entry = {"type": msg_type, "args": args}
+            self.console_messages.append(entry)
+            if msg_type in ("error", "assert"):
+                self.console_errors.append(entry)
+        elif method == "Runtime.exceptionThrown":
+            self.exceptions.append(params.get("exceptionDetails") or params)
+        elif method == "Network.responseReceived":
+            resp = params.get("response") or {}
+            status = int(resp.get("status", 0))
+            entry = {
+                "url": str(resp.get("url", "")),
+                "status": status,
+                "statusText": str(resp.get("statusText", "")),
+                "resourceType": str(params.get("type", "")),
+            }
+            self.network_responses.append(entry)
+            if status >= 500:
+                self.http_5xx_responses.append(entry)
+
+    def _send_cdp(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: float = 10.0) -> Dict[str, Any]:
+        if self._page_ws is None:
+            raise RuntimeError("EdgeCDPBrowser is not connected.")
+        self._msg_id += 1
+        req_id = self._msg_id
+        self._page_ws.send(json.dumps({"id": req_id, "method": method, "params": params or {}}))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            remaining = max(0.05, deadline - time.monotonic())
+            raw = self._page_ws.recv(timeout=remaining)
+            msg = json.loads(raw)
+            if msg.get("id") == req_id:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP error for {method}: {msg['error']}")
+                return msg.get("result") or {}
+            if "method" in msg:
+                self._handle_event(msg)
+        raise TimeoutError(f"Timed out waiting for CDP response to {method}")
+
+    def pump_events(self, duration_sec: float = 0.3) -> None:
+        if self._page_ws is None:
+            return
+        deadline = time.monotonic() + duration_sec
+        while time.monotonic() < deadline:
+            remaining = max(0.02, min(0.08, deadline - time.monotonic()))
+            try:
+                raw = self._page_ws.recv(timeout=remaining)
+            except TimeoutError:
+                continue
+            except Exception:
+                break
+            msg = json.loads(raw)
+            if "method" in msg:
+                self._handle_event(msg)
+
+    def clear_telemetry(self) -> None:
+        self.console_messages.clear()
+        self.console_errors.clear()
+        self.exceptions.clear()
+        self.network_responses.clear()
+        self.http_5xx_responses.clear()
+        self.dialogs.clear()
+
+    def goto(self, url: str, wait_ready: bool = True, timeout: float = 15.0) -> None:
+        self._send_cdp("Page.navigate", {"url": url}, timeout=timeout)
+        if wait_ready:
+            self.wait_for("document.readyState === 'complete'", timeout=timeout)
+            self.pump_events(0.35)
+
+    def evaluate(self, expression: str, await_promise: bool = False, timeout: float = 10.0) -> Any:
+        res = self._send_cdp(
+            "Runtime.evaluate",
+            {
+                "expression": expression,
+                "returnByValue": True,
+                "awaitPromise": bool(await_promise),
+            },
+            timeout=timeout,
+        )
+        if "exceptionDetails" in res:
+            raise RuntimeError(f"JS exception during evaluate: {res['exceptionDetails']}")
+        return (res.get("result") or {}).get("value")
+
+    def wait_for(self, js_predicate: str, timeout: float = 10.0, poll_sec: float = 0.15) -> Any:
+        deadline = time.monotonic() + timeout
+        last_val: Any = None
+        while time.monotonic() < deadline:
+            self.pump_events(0.05)
+            last_val = self.evaluate(f"Boolean({js_predicate})", timeout=min(5.0, timeout))
+            if last_val:
+                return last_val
+            time.sleep(poll_sec)
+        raise TimeoutError(f"Timed out after {timeout}s waiting for JS predicate: {js_predicate} (last={last_val!r})")
+
+    def click(self, selector: str, timeout: float = 10.0) -> None:
+        sel_json = json.dumps(selector)
+        self.wait_for(f"document.querySelector({sel_json}) !== null", timeout=timeout)
+        clicked = self.evaluate(
+            f"""(() => {{
+                const el = document.querySelector({sel_json});
+                if (!el) return false;
+                el.scrollIntoView({{block: 'center'}});
+                el.click();
+                return true;
+            }})()"""
+        )
+        if not clicked:
+            raise AssertionError(f"Element not found for click: {selector}")
+        self.pump_events(0.2)
+
+    def upload_file(self, selector: str, file_path: Path | str) -> None:
+        target_path = str(Path(file_path).resolve())
+        doc = self._send_cdp("DOM.getDocument", {"depth": -1})
+        root_node_id = (doc.get("root") or {}).get("nodeId")
+        if not root_node_id:
+            raise RuntimeError("Could not obtain DOM root nodeId")
+        q = self._send_cdp("DOM.querySelector", {"nodeId": root_node_id, "selector": selector})
+        node_id = q.get("nodeId", 0)
+        if not node_id:
+            raise AssertionError(f"File input selector not found: {selector}")
+        self._send_cdp("DOM.setFileInputFiles", {"nodeId": node_id, "files": [target_path]})
+        self.pump_events(0.25)
+
+    def set_fake_webcam_jpeg(self, jpeg_bytes: bytes) -> None:
+        b64 = base64.b64encode(jpeg_bytes).decode("ascii")
+        data_url = f"data:image/jpeg;base64,{b64}"
+        assign_js = f"window.__echocareeFakeCamDataUrl = {json.dumps(data_url)};"
+        self.evaluate(assign_js)
+        self._send_cdp("Page.addScriptToEvaluateOnNewDocument", {"source": assign_js})
+
+    def assert_no_errors(self, allow_favicon_404: bool = True) -> None:
+        assert self.console_errors == [], f"Unexpected browser console errors: {self.console_errors}"
+        assert self.exceptions == [], f"Unexpected uncaught JS exceptions: {self.exceptions}"
+        assert self.http_5xx_responses == [], f"Unexpected HTTP 5xx responses: {self.http_5xx_responses}"
+        if not allow_favicon_404:
+            bad_4xx = [r for r in self.network_responses if r.get("status", 0) >= 400]
+            assert bad_4xx == [], f"Unexpected HTTP >=400 responses: {bad_4xx}"
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        try:
+            if self._browser_ws is not None:
+                try:
+                    self._browser_ws.send(json.dumps({"id": 999999, "method": "Browser.close"}))
+                except Exception:
+                    pass
+                try:
+                    self._browser_ws.close()
+                except Exception:
+                    pass
+                self._browser_ws = None
+            if self._ws_stack is not None:
+                try:
+                    self._ws_stack.close()
+                except Exception:
+                    pass
+                self._ws_stack = None
+            self._page_ws = None
+            self._browser_ws = None
+        finally:
+            if self._proc is not None:
+                if self._proc.poll() is None:
+                    try:
+                        self._proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        if os.name == "nt":
+                            subprocess.run(
+                                ["taskkill", "/F", "/T", "/PID", str(self._proc.pid)],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                check=False,
+                            )
+                        else:
+                            self._proc.kill()
+                        try:
+                            self._proc.wait(timeout=5.0)
+                        except Exception:
+                            pass
+                self._proc = None
+            if self._stderr_file is not None:
+                try:
+                    self._stderr_file.close()
+                except Exception:
+                    pass
+                self._stderr_file = None
+            if self._temp_dir is not None:
+                for _ in range(10):
+                    try:
+                        self._temp_dir.cleanup()
+                        break
+                    except Exception:
+                        time.sleep(0.1)
+                self._temp_dir = None
+

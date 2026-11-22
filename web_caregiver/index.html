@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Wayfinder Caregiver — Dashboard Người Giám Hộ</title>
+  <title>nckh-EchoCaree Caregiver — Dashboard Người Giám Hộ</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-icon" aria-hidden="true">WF</div>
+      <div class="brand-icon" aria-hidden="true">EC</div>
       <div>
-        <h1>Wayfinder Caregiver</h1>
+        <h1>nckh-EchoCaree Caregiver</h1>
         <p class="subtitle">Theo dõi Lối sống, Thuốc &amp; Smart SOS (Dữ liệu động từ JSON/WebSocket)</p>
       </div>
     </div>
@@ -27,6 +27,7 @@
     <button class="tab-btn active" data-tab="overview" type="button">Tổng quan</button>
     <button class="tab-btn" data-tab="lifestyle" type="button">Lối sống</button>
     <button class="tab-btn" data-tab="medicine" type="button">Thuốc &amp; Y tế</button>
+    <button class="tab-btn" data-tab="camera" type="button">Camera AI</button>
     <button class="tab-btn" data-tab="logs" type="button">Nhật ký &amp; Test</button>
   </nav>
 
@@ -180,6 +181,61 @@
           </div>
           <h3 class="section-mini-title">Nhật ký Cảnh báo hệ thống</h3>
           <div id="alertsList" class="list-stack scroll-box"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 4: CAMERA AI & KIỂM THỬ THỊ GIÁC -->
+    <section id="tab-camera" class="tab-panel">
+      <div class="two-col">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Kiểm thử Camera &amp; Thị giác AI</h2>
+              <p class="card-desc">Kiểm tra nhận diện thuốc, vật cản / đo độ sâu khoảng cách, và tiền polymer VNĐ</p>
+            </div>
+          </div>
+
+          <div class="camera-mode-box" style="margin-bottom: 16px;">
+            <label for="cameraTaskSelect" style="font-weight: 600; display: block; margin-bottom: 6px;">Chế độ kiểm thử:</label>
+            <select id="cameraTaskSelect" class="form-select" style="width: 100%; padding: 8px 12px; border-radius: 6px; background: #1e293b; color: #f8fafc; border: 1px solid #334155; margin-bottom: 12px;">
+              <option value="medicine">Thuốc &amp; Đơn thuốc (Medicine)</option>
+              <option value="obstacles">Vật cản &amp; Khoảng cách mét (Obstacles / Depth)</option>
+              <option value="currency">Tiền Polymer VNĐ (Currency)</option>
+            </select>
+          </div>
+
+          <div class="camera-source-box">
+            <h3 style="font-size: 0.95rem; margin-top: 0;">1. Nguồn Webcam trực tiếp</h3>
+            <div style="background: #020617; border-radius: 8px; overflow: hidden; margin-bottom: 12px; min-height: 200px; display: flex; align-items: center; justify-content: center; position: relative;">
+              <video id="cameraVideo" autoplay playsinline muted style="width: 100%; max-height: 280px; object-fit: contain; background: #000;"></video>
+              <canvas id="cameraCanvas" style="display: none;"></canvas>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px;">
+              <button id="btnStartCamera" class="btn btn-primary" type="button">Bật camera</button>
+              <button id="btnStopCamera" class="btn btn-secondary" type="button">Tắt camera</button>
+              <button id="btnCaptureAnalyze" class="btn btn-safe" type="button">Chụp &amp; Phân tích</button>
+            </div>
+
+            <h3 style="font-size: 0.95rem;">2. Hoặc Tải ảnh lên từ máy</h3>
+            <div style="margin-bottom: 12px;">
+              <input type="file" id="cameraFileInput" accept="image/*" style="display: block; margin-bottom: 8px; font-size: 0.9rem;" />
+              <button id="btnUploadAnalyze" class="btn btn-secondary" type="button">Tải ảnh &amp; Phân tích</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Kết quả Phân tích Thị giác</h2>
+              <p class="card-desc">Phản hồi chi tiết từ ML Core &amp; Trợ lý ảo</p>
+            </div>
+          </div>
+          <div id="cameraResultStatus" style="margin-bottom: 12px;">
+            <span id="cameraStatusBadge" class="badge badge-neutral">Chưa có kết quả</span>
+          </div>
+          <div id="cameraResultBox" class="list-stack scroll-box" style="background: #020617; padding: 14px; border-radius: 8px; font-family: monospace; font-size: 0.88rem; color: #93c5fd; min-height: 220px; white-space: pre-wrap;">Chưa thực hiện kiểm thử. Chọn chế độ rồi bấm [Bật camera] -&gt; [Chụp &amp; Phân tích] hoặc [Tải ảnh &amp; Phân tích].</div>
         </article>
       </div>
     </section>

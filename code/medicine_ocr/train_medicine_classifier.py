@@ -16,9 +16,10 @@ import argparse
 import csv
 import math
 import random
+import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -35,6 +36,7 @@ DEFAULT_MODEL_PATH = BASE_DIR / "models" / "medicine_box_classifier.pth"
 
 NORM_MEAN = [0.485, 0.456, 0.406]
 NORM_STD = [0.229, 0.224, 0.225]
+VALID_IMAGE_EXTS: Set[str] = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
 # 6 nhóm dược phẩm đồng bộ với configs/medical_profile_sample.json & chuẩn VAIPE
 MEDICINE_CLASSES: List[Dict[str, Any]] = [
@@ -141,6 +143,28 @@ MEDICINE_CLASSES: List[Dict[str, Any]] = [
         "pill_color": (252, 164, 38),
     },
 ]
+
+SLUG_TO_DISPLAY_NAME: Dict[str, str] = {
+    spec["slug"]: spec["display_name"] for spec in MEDICINE_CLASSES
+}
+
+
+def slug_to_display_name(slug: str) -> str:
+    """Chuyển tên thư mục slug sang tên hiển thị; giữ nguyên 6 lớp chuẩn và format động lớp mới."""
+    if slug in SLUG_TO_DISPLAY_NAME:
+        return SLUG_TO_DISPLAY_NAME[slug]
+    tokens = [tok for tok in slug.replace("-", "_").split("_") if tok]
+    if not tokens:
+        return slug
+    formatted: List[str] = []
+    for tok in tokens:
+        if any(ch.isdigit() for ch in tok):
+            formatted.append(tok)
+        elif len(tok) == 1:
+            formatted.append(tok.upper())
+        else:
+            formatted.append(tok.capitalize())
+    return " ".join(formatted)
 
 
 class DepthwiseSeparableBlock(nn.Module):
@@ -528,42 +552,66 @@ def _render_medicine_sample(spec: Dict[str, Any], rng: random.Random, np_rng: np
     return composed
 
 
+def _stratified_split_labels(n: int, rng: random.Random) -> List[str]:
+    if n <= 0:
+        return []
+    if n == 1:
+        return ["train"]
+    if n == 2:
+        labels = ["train", "val"]
+        rng.shuffle(labels)
+        return labels
+    n_val = max(1, int(round(n * 0.15)))
+    n_test = max(1, int(round(n * 0.15)))
+    n_train = n - n_val - n_test
+    while n_train < 1 and (n_test > 1 or n_val > 1):
+        if n_test > 1:
+            n_test -= 1
+        elif n_val > 1:
+            n_val -= 1
+        n_train = n - n_val - n_test
+    labels = ["train"] * n_train + ["val"] * n_val + ["test"] * n_test
+    rng.shuffle(labels)
+    return labels
+
+
+def _format_split_filepath(img_path: Path, dataset_dir: Path) -> str:
+    try:
+        return img_path.relative_to(BASE_DIR).as_posix()
+    except ValueError:
+        pass
+    try:
+        return img_path.relative_to(dataset_dir).as_posix()
+    except ValueError:
+        return str(img_path)
+
+
 def generate_medicine_dataset(
     output_dir: Path = DEFAULT_DATASET_DIR,
     samples_per_class: int = 80,
     seed: int = 42,
 ) -> Path:
     """Sinh bộ ảnh vỉ/hộp thuốc Việt Nam thực tế + file splits.csv (70/15/15) trong train_data/raw/medicine_boxes/."""
-    if samples_per_class < 70:
-        raise ValueError("samples_per_class must be >= 70")
+    if samples_per_class < 3:
+        raise ValueError("samples_per_class must be >= 3")
     rng = random.Random(seed)
     np_rng = np.random.default_rng(seed)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    n_train = int(round(samples_per_class * 0.70))
-    n_val = int(round(samples_per_class * 0.15))
-    n_test = samples_per_class - n_train - n_val
-    split_labels = ["train"] * n_train + ["val"] * n_val + ["test"] * n_test
-
     rows: List[Dict[str, str]] = []
     for spec in MEDICINE_CLASSES:
         cls_dir = output_dir / spec["slug"]
         cls_dir.mkdir(parents=True, exist_ok=True)
-        cls_splits = list(split_labels)
-        rng.shuffle(cls_splits)
+        cls_splits = _stratified_split_labels(samples_per_class, rng)
 
         for idx in range(samples_per_class):
             rgb = _render_medicine_sample(spec, rng, np_rng)
             img_path = cls_dir / f"{spec['slug']}_{idx:03d}.png"
             Image.fromarray(rgb, mode="RGB").save(img_path, format="PNG")
-            try:
-                rel_path = img_path.relative_to(BASE_DIR).as_posix()
-            except ValueError:
-                rel_path = str(img_path)
             rows.append(
                 {
-                    "filepath": rel_path,
+                    "filepath": _format_split_filepath(img_path, output_dir),
                     "class_slug": spec["slug"],
                     "display_name": spec["display_name"],
                     "split": cls_splits[idx],
@@ -577,6 +625,177 @@ def generate_medicine_dataset(
         writer.writerows(rows)
 
     return splits_csv
+
+
+def discover_and_validate_medicine_dataset(dataset_dir: Path) -> Dict[str, Any]:
+    """Quét động các thư mục <class_slug>/ và kiểm tra khả năng đọc ảnh bằng Pillow."""
+    dataset_dir = Path(dataset_dir)
+    errors: List[str] = []
+    corrupt_files: List[Tuple[str, str]] = []
+    images_by_slug: Dict[str, List[Path]] = {}
+    class_counts: Dict[str, int] = {}
+
+    if not dataset_dir.exists() or not dataset_dir.is_dir():
+        errors.append(
+            f"Thư mục dataset không tồn tại: {dataset_dir}. "
+            "Hãy đặt các thư mục <class_slug>/*.jpg|png vào đây hoặc chạy với --regenerate-synthetic."
+        )
+        return {
+            "valid": False,
+            "dataset_dir": str(dataset_dir),
+            "classes": [],
+            "class_counts": {},
+            "images_by_slug": {},
+            "total_images": 0,
+            "corrupt_files": [],
+            "errors": errors,
+        }
+
+    subdirs = sorted(
+        [p for p in dataset_dir.iterdir() if p.is_dir() and not p.name.startswith((".", "__"))],
+        key=lambda p: p.name,
+    )
+    for cls_dir in subdirs:
+        slug = cls_dir.name
+        valid_imgs: List[Path] = []
+        for item in sorted(cls_dir.rglob("*")):
+            if not item.is_file() or item.name.startswith((".", "__")):
+                continue
+            if item.suffix.lower() not in VALID_IMAGE_EXTS:
+                continue
+            try:
+                if item.stat().st_size <= 0:
+                    raise ValueError("0-byte image file")
+                with Image.open(item) as img:
+                    img.load()
+                    w, h = img.size
+                if w < 2 or h < 2:
+                    raise ValueError(f"Image too small ({w}x{h})")
+                valid_imgs.append(item.resolve())
+            except Exception as exc:
+                corrupt_files.append((str(item), str(exc)))
+                errors.append(f"Ảnh lỗi '{item}': {exc}")
+
+        if valid_imgs:
+            images_by_slug[slug] = valid_imgs
+            class_counts[slug] = len(valid_imgs)
+        else:
+            class_counts[slug] = 0
+            errors.append(
+                f"Thư mục lớp thuốc '{slug}' không có ảnh hợp lệ nào trong {cls_dir} "
+                "(hãy thêm ảnh hoặc xóa thư mục rỗng)."
+            )
+
+    if len(images_by_slug) < 2:
+        errors.append(
+            f"Cần ít nhất 2 thư mục lớp thuốc có ảnh hợp lệ trong {dataset_dir} "
+            f"(hiện có {len(images_by_slug)}). Hãy đặt thêm thư mục <class_slug>/ hoặc truyền --regenerate-synthetic."
+        )
+
+    return {
+        "valid": len(errors) == 0,
+        "dataset_dir": str(dataset_dir),
+        "classes": list(images_by_slug.keys()),
+        "class_counts": class_counts,
+        "images_by_slug": images_by_slug,
+        "total_images": sum(class_counts.values()),
+        "corrupt_files": corrupt_files,
+        "errors": errors,
+    }
+
+
+def _resolve_sample_path(raw_path: str, dataset_dir: Optional[Path] = None) -> Path:
+    p = Path(raw_path.strip())
+    if p.is_absolute():
+        return p
+    if dataset_dir is not None:
+        cand_ds = Path(dataset_dir) / p
+        if cand_ds.exists():
+            return cand_ds
+    return BASE_DIR / p
+
+
+def _is_splits_csv_in_sync(
+    splits_csv: Path,
+    dataset_dir: Path,
+    images_by_slug: Dict[str, List[Path]],
+) -> bool:
+    if not splits_csv.exists():
+        return False
+    expected_paths: Dict[Path, str] = {}
+    for slug, paths in images_by_slug.items():
+        for p in paths:
+            expected_paths[p.resolve()] = slug
+
+    try:
+        with splits_csv.open("r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            fields = set(reader.fieldnames or [])
+            if "filepath" not in fields or "split" not in fields:
+                return False
+            if "class_slug" not in fields and "display_name" not in fields:
+                return False
+            seen: Set[Path] = set()
+            for row in reader:
+                sp = (row.get("split") or "").strip()
+                if sp not in ("train", "val", "test"):
+                    return False
+                resolved = _resolve_sample_path(row["filepath"], dataset_dir=dataset_dir)
+                if not resolved.exists():
+                    return False
+                resolved_abs = resolved.resolve()
+                if resolved_abs not in expected_paths or resolved_abs in seen:
+                    return False
+                if "class_slug" in fields:
+                    slug = (row.get("class_slug") or "").strip()
+                    if slug and slug != expected_paths[resolved_abs]:
+                        return False
+                seen.add(resolved_abs)
+            return seen == set(expected_paths.keys())
+    except Exception:
+        return False
+
+
+def _generate_splits_csv_from_folders(
+    dataset_dir: Path,
+    images_by_slug: Dict[str, List[Path]],
+    seed: int = 42,
+) -> Path:
+    rng = random.Random(seed)
+    rows: List[Dict[str, str]] = []
+    for slug in sorted(images_by_slug.keys()):
+        paths = list(images_by_slug[slug])
+        rng.shuffle(paths)
+        split_labels = _stratified_split_labels(len(paths), rng)
+        display_name = slug_to_display_name(slug)
+        for img_path, split_name in zip(paths, split_labels):
+            rows.append(
+                {
+                    "filepath": _format_split_filepath(img_path, dataset_dir),
+                    "class_slug": slug,
+                    "display_name": display_name,
+                    "split": split_name,
+                }
+            )
+    splits_csv = dataset_dir / "splits.csv"
+    with splits_csv.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=["filepath", "class_slug", "display_name", "split"])
+        writer.writeheader()
+        writer.writerows(rows)
+    return splits_csv
+
+
+def _derive_medicine_classes_from_splits(splits_csv: Path) -> List[str]:
+    seen: List[str] = []
+    with splits_csv.open("r", encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            disp = (row.get("display_name") or "").strip()
+            if not disp:
+                slug = (row.get("class_slug") or "").strip()
+                disp = slug_to_display_name(slug) if slug else ""
+            if disp and disp not in seen:
+                seen.append(disp)
+    return seen
 
 
 class _CSVImageDataset(Dataset):
@@ -594,24 +813,36 @@ class _CSVImageDataset(Dataset):
         return tensor, label
 
 
-def _resolve_sample_path(raw_path: str) -> Path:
-    p = Path(raw_path)
-    return p if p.is_absolute() else (BASE_DIR / p)
-
-
 def _load_split_rows(
     splits_csv: Path,
     class_to_idx: Dict[str, int],
     label_key: str = "display_name",
+    dataset_dir: Optional[Path] = None,
 ) -> Dict[str, List[Tuple[Path, int]]]:
     splits: Dict[str, List[Tuple[Path, int]]] = {"train": [], "val": [], "test": []}
-    with splits_csv.open("r", encoding="utf-8") as f:
+    ds_dir = dataset_dir if dataset_dir is not None else splits_csv.parent
+    with splits_csv.open("r", encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
-            split_name = row["split"].strip()
-            label_name = row[label_key].strip()
-            if split_name in splits and label_name in class_to_idx:
-                splits[split_name].append((_resolve_sample_path(row["filepath"]), class_to_idx[label_name]))
+            split_name = (row.get("split") or "").strip()
+            raw_label = (row.get(label_key) or "").strip()
+            slug_label = (row.get("class_slug") or "").strip()
+            idx = class_to_idx.get(raw_label)
+            if idx is None and slug_label:
+                idx = class_to_idx.get(slug_label)
+                if idx is None:
+                    idx = class_to_idx.get(slug_to_display_name(slug_label))
+            if split_name in splits and idx is not None:
+                splits[split_name].append((_resolve_sample_path(row["filepath"], dataset_dir=ds_dir), idx))
     return splits
+
+
+def _set_batchnorm_eval(module: nn.Module, eval_mode: bool) -> None:
+    for m in module.modules():
+        if isinstance(m, (nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d)):
+            if eval_mode:
+                m.eval()
+            else:
+                m.train()
 
 
 def train_medicine_classifier(
@@ -623,19 +854,31 @@ def train_medicine_classifier(
     samples_per_class: int = 80,
     seed: int = 42,
     regenerate_data: bool = False,
+    lr: Optional[float] = None,
+    resplit: bool = False,
 ) -> Dict[str, Any]:
     """Huấn luyện mô hình phân loại bao bì thuốc Lớp 2 và lưu trực tiếp vào models/medicine_box_classifier.pth."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
 
-    splits_csv = dataset_dir / "splits.csv"
-    if regenerate_data or not splits_csv.exists():
-        splits_csv = generate_medicine_dataset(output_dir=dataset_dir, samples_per_class=samples_per_class, seed=seed)
+    dataset_dir = Path(dataset_dir)
+    if regenerate_data:
+        generate_medicine_dataset(output_dir=dataset_dir, samples_per_class=samples_per_class, seed=seed)
 
-    class_names = [spec["display_name"] for spec in MEDICINE_CLASSES]
+    info = discover_and_validate_medicine_dataset(dataset_dir)
+    if not info["valid"]:
+        raise ValueError("; ".join(info["errors"]))
+
+    splits_csv = dataset_dir / "splits.csv"
+    if regenerate_data or resplit or not _is_splits_csv_in_sync(splits_csv, dataset_dir, info["images_by_slug"]):
+        splits_csv = _generate_splits_csv_from_folders(dataset_dir, info["images_by_slug"], seed=seed)
+
+    class_names = _derive_medicine_classes_from_splits(splits_csv)
     class_to_idx = {name: i for i, name in enumerate(class_names)}
-    split_rows = _load_split_rows(splits_csv, class_to_idx, label_key="display_name")
+    split_rows = _load_split_rows(splits_csv, class_to_idx, label_key="display_name", dataset_dir=dataset_dir)
+    if not split_rows["train"]:
+        raise ValueError(f"Không có mẫu train hợp lệ trong {splits_csv}")
 
     input_size = (128, 128)
     train_tf = transforms.Compose(
@@ -655,12 +898,20 @@ def train_medicine_classifier(
         ]
     )
 
-    train_loader = DataLoader(_CSVImageDataset(split_rows["train"], train_tf), batch_size=batch_size, shuffle=True)
-    val_loader = DataLoader(_CSVImageDataset(split_rows["val"], eval_tf), batch_size=batch_size, shuffle=False)
+    train_count = len(split_rows["train"])
+    drop_last = train_count > batch_size and (train_count % batch_size == 1)
+    train_loader = DataLoader(
+        _CSVImageDataset(split_rows["train"], train_tf),
+        batch_size=batch_size,
+        shuffle=True,
+        drop_last=drop_last,
+    )
+    val_rows = split_rows["val"] if split_rows["val"] else split_rows["train"]
+    val_loader = DataLoader(_CSVImageDataset(val_rows, eval_tf), batch_size=batch_size, shuffle=False)
 
     model = build_medicine_model(arch=arch, num_classes=len(class_names))
-    lr = 3.0e-3 if arch == "mobile_lite_dw" else 1.5e-3
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    effective_lr = float(lr) if lr is not None else (3.0e-3 if arch == "mobile_lite_dw" else 1.5e-3)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=effective_lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
     criterion = nn.CrossEntropyLoss()
 
@@ -668,14 +919,18 @@ def train_medicine_classifier(
     best_state = None
 
     t0 = time.perf_counter()
-    for epoch in range(epochs):
+    for _epoch in range(epochs):
         model.train()
         for xb, yb in train_loader:
+            if xb.shape[0] < 2:
+                _set_batchnorm_eval(model, True)
             optimizer.zero_grad()
             logits = model(xb)
             loss = criterion(logits, yb)
             loss.backward()
             optimizer.step()
+            if xb.shape[0] < 2:
+                _set_batchnorm_eval(model, False)
         scheduler.step()
 
         model.eval()
@@ -711,6 +966,7 @@ def train_medicine_classifier(
         "model_path": str(model_path),
         "splits_csv": str(splits_csv),
         "arch": arch,
+        "class_names": class_names,
         "best_val_acc": round(best_val_acc, 4),
         "train_seconds": train_sec,
         "test_metrics": test_metrics,
@@ -831,12 +1087,13 @@ def evaluate_medicine_benchmark(
     y_pred: List[str] = []
     latencies_ms: List[float] = []
 
-    with csv_path.open("r", encoding="utf-8") as f:
-        rows = [row for row in csv.DictReader(f) if row["split"].strip() == split]
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        rows = [row for row in csv.DictReader(f) if (row.get("split") or "").strip() == split]
 
+    class_set = set(class_names)
     with torch.no_grad():
         for row in rows:
-            img_path = _resolve_sample_path(row["filepath"])
+            img_path = _resolve_sample_path(row["filepath"], dataset_dir=csv_path.parent)
             with Image.open(img_path) as img:
                 rgb = img.convert("RGB")
                 t0 = time.perf_counter()
@@ -844,7 +1101,12 @@ def evaluate_medicine_benchmark(
                 logits = model(tensor)
                 pred_idx = int(logits.argmax(dim=1).item())
                 latencies_ms.append((time.perf_counter() - t0) * 1000.0)
-            y_true.append(row["display_name"].strip())
+            disp = (row.get("display_name") or "").strip()
+            if disp not in class_set:
+                slug = (row.get("class_slug") or "").strip()
+                if slug:
+                    disp = slug if slug in class_set else slug_to_display_name(slug)
+            y_true.append(disp)
             y_pred.append(class_names[pred_idx])
 
     metrics = compute_classification_metrics(
@@ -859,25 +1121,72 @@ def evaluate_medicine_benchmark(
     return metrics
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Tạo bộ ảnh vỉ/hộp thuốc Việt Nam thực tế và huấn luyện mô hình phân loại Lớp 2.")
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Kiểm tra dữ liệu ảnh vỉ/hộp thuốc và huấn luyện mô hình phân loại Lớp 2."
+    )
+    parser.add_argument("--dataset-dir", type=Path, default=DEFAULT_DATASET_DIR, help="Thư mục chứa các folder <class_slug>/")
+    parser.add_argument(
+        "--output-model",
+        "--model-path",
+        dest="output_model",
+        type=Path,
+        default=DEFAULT_MODEL_PATH,
+        help="Đường dẫn lưu checkpoint .pth",
+    )
     parser.add_argument("--arch", choices=["mobile_lite_dw", "mobilenet_v3_small_gn"], default="mobile_lite_dw")
     parser.add_argument("--epochs", type=int, default=24)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--lr", type=float, default=None)
     parser.add_argument("--samples-per-class", type=int, default=80)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--regenerate", action="store_true")
-    args = parser.parse_args()
-
-    res = train_medicine_classifier(
-        arch=args.arch,
-        epochs=args.epochs,
-        samples_per_class=args.samples_per_class,
-        seed=args.seed,
-        regenerate_data=args.regenerate,
+    parser.add_argument("--validate-only", action="store_true", help="Chỉ kiểm tra dữ liệu đầu vào rồi thoát.")
+    parser.add_argument("--resplit", action="store_true", help="Tạo lại splits.csv 70/15/15 từ các thư mục ảnh.")
+    parser.add_argument(
+        "--regenerate-synthetic",
+        "--regenerate",
+        dest="regenerate_synthetic",
+        action="store_true",
+        help="Sinh lại bộ ảnh giả lập vào --dataset-dir (ghi đè ảnh giả lập).",
     )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.validate_only:
+        info = discover_and_validate_medicine_dataset(args.dataset_dir)
+        splits_csv = args.dataset_dir / "splits.csv"
+        in_sync = _is_splits_csv_in_sync(splits_csv, args.dataset_dir, info["images_by_slug"]) if info["valid"] else False
+        print(
+            f"[VALIDATE MEDICINE] dir={info['dataset_dir']} valid={info['valid']} "
+            f"classes={len(info['classes'])} images={info['total_images']} splits_in_sync={in_sync}"
+        )
+        for cls_slug, cnt in info["class_counts"].items():
+            print(f"  - {cls_slug} ({slug_to_display_name(cls_slug)}): {cnt} images")
+        for err in info["errors"]:
+            print(f"  [ERR] {err}", file=sys.stderr)
+        return 0 if info["valid"] else 1
+
+    try:
+        res = train_medicine_classifier(
+            dataset_dir=args.dataset_dir,
+            model_path=args.output_model,
+            arch=args.arch,
+            epochs=args.epochs,
+            batch_size=args.batch_size,
+            samples_per_class=args.samples_per_class,
+            seed=args.seed,
+            regenerate_data=args.regenerate_synthetic,
+            lr=args.lr,
+            resplit=args.resplit,
+        )
+    except Exception as exc:
+        print(f"[ERR] Huấn luyện mô hình thuốc thất bại: {exc}", file=sys.stderr)
+        return 1
+
     print(f"Saved medicine classifier: {res['model_path']} ({res['arch']}, {res['train_seconds']}s)")
+    print(f"Classes ({len(res['class_names'])}): {res['class_names']}")
     print(f"Val acc: {res['best_val_acc']} | Test metrics: {res['test_metrics']}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

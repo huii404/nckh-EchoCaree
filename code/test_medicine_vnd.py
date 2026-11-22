@@ -1,7 +1,7 @@
 """
 Unit & Integration Tests cho Milestone 3 (code/medicine_ocr/ & code/vnd_currency/).
 Chạy bằng:
-    g:\Code\nckh-wayfinder\.venv\Scripts\python.exe -m unittest discover -s code -p "test_*.py" -v
+    g:\Code\nckh-EchoCaree\.venv\Scripts\python.exe -m unittest discover -s code -p "test_*.py" -v
 """
 
 from __future__ import annotations

@@ -417,5 +417,175 @@ document.getElementById("simFallSos").addEventListener("click", () => {
   });
 });
 
+// --- Camera AI & Vision Test Handler ---
+let cameraStream = null;
+
+const videoEl = document.getElementById("cameraVideo");
+const canvasEl = document.getElementById("cameraCanvas");
+const fileInputEl = document.getElementById("cameraFileInput");
+const taskSelectEl = document.getElementById("cameraTaskSelect");
+const statusBadgeEl = document.getElementById("cameraStatusBadge");
+const resultBoxEl = document.getElementById("cameraResultBox");
+
+function getVisionEndpoint(mode) {
+  const m = (mode || taskSelectEl?.value || "medicine").toLowerCase();
+  if (m.includes("obstacle") || m.includes("vật cản") || m.includes("depth")) {
+    return `${API_BASE}/api/v1/vision/obstacles`;
+  }
+  if (m.includes("currency") || m.includes("tiền") || m.includes("vnd")) {
+    return `${API_BASE}/api/v1/vision/currency`;
+  }
+  return `${API_BASE}/api/v1/vision/medicine`;
+}
+
+async function startCamera() {
+  try {
+    if (cameraStream) {
+      cameraStream.getVideoTracks().forEach((t) => t.stop());
+    }
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
+    if (videoEl) {
+      videoEl.srcObject = cameraStream;
+      await videoEl.play().catch(() => {});
+    }
+    if (statusBadgeEl) {
+      statusBadgeEl.textContent = "Camera đang bật";
+      statusBadgeEl.className = "badge badge-safe";
+    }
+  } catch (err) {
+    if (statusBadgeEl) {
+      statusBadgeEl.textContent = "Không thể mở camera";
+      statusBadgeEl.className = "badge badge-danger";
+    }
+    if (resultBoxEl) {
+      resultBoxEl.textContent = "Lỗi truy cập camera: " + (err.message || err);
+    }
+  }
+}
+
+function stopCamera() {
+  if (cameraStream) {
+    cameraStream.getVideoTracks().forEach((t) => t.stop());
+    cameraStream = null;
+  }
+  if (videoEl) {
+    videoEl.srcObject = null;
+  }
+  if (statusBadgeEl) {
+    statusBadgeEl.textContent = "Camera đã tắt";
+    statusBadgeEl.className = "badge badge-neutral";
+  }
+}
+
+async function sendVisionImage(fileOrBlob) {
+  if (!fileOrBlob) {
+    if (resultBoxEl) resultBoxEl.textContent = "Vui lòng chọn ảnh hoặc bật camera để chụp.";
+    return;
+  }
+  const mode = taskSelectEl?.value || "medicine";
+  const url = getVisionEndpoint(mode);
+
+  if (statusBadgeEl) {
+    statusBadgeEl.textContent = "Đang phân tích...";
+    statusBadgeEl.className = "badge badge-neutral";
+  }
+
+  const formData = new FormData();
+  formData.append("file", fileOrBlob, fileOrBlob.name || "capture.jpg");
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      if (statusBadgeEl) {
+        statusBadgeEl.textContent = `Lỗi HTTP ${res.status}`;
+        statusBadgeEl.className = "badge badge-danger";
+      }
+      if (resultBoxEl) {
+        resultBoxEl.textContent = `Không thể xử lý ảnh (Mã lỗi ${res.status}): ${errText}`;
+      }
+      return;
+    }
+    const data = await res.json();
+    renderVisionResult(data, mode);
+    // Đồng bộ dashboard logs nếu vừa quét thuốc
+    if (mode === "medicine") {
+      fetchDashboard().catch(() => {});
+    }
+  } catch (err) {
+    if (statusBadgeEl) {
+      statusBadgeEl.textContent = "Lỗi kết nối";
+      statusBadgeEl.className = "badge badge-danger";
+    }
+    if (resultBoxEl) {
+      resultBoxEl.textContent = "Lỗi kết nối server: " + (err.message || err);
+    }
+  }
+}
+
+function renderVisionResult(data, mode) {
+  if (!resultBoxEl) return;
+  const pretty = JSON.stringify(data, null, 2);
+  resultBoxEl.textContent = pretty;
+
+  if (statusBadgeEl) {
+    if (mode === "medicine") {
+      if (data.status === "SAFE") {
+        statusBadgeEl.textContent = `An toàn: ${data.medicine_name || ""}`;
+        statusBadgeEl.className = "badge badge-safe";
+      } else if (data.status === "DANGER_ALLERGY" || data.status === "EXPIRED") {
+        statusBadgeEl.textContent = `Nguy hiểm: ${data.status}`;
+        statusBadgeEl.className = "badge badge-danger";
+      } else {
+        statusBadgeEl.textContent = `Cần xác minh (${data.status})`;
+        statusBadgeEl.className = "badge badge-warning";
+      }
+    } else if (mode === "currency") {
+      if (data.denomination_vnd) {
+        statusBadgeEl.textContent = `Tiền VNĐ: ${data.denomination_vnd.toLocaleString("vi-VN")} đ (${Math.round((data.confidence || 0) * 100)}%)`;
+        statusBadgeEl.className = "badge badge-safe";
+      } else {
+        statusBadgeEl.textContent = "Không nhận diện được tờ tiền";
+        statusBadgeEl.className = "badge badge-warning";
+      }
+    } else {
+      const cnt = (data.objects || []).length;
+      statusBadgeEl.textContent = `Phát hiện ${cnt} vật thể (Gần nhất: ${data.min_distance_m || "--"}m)`;
+      statusBadgeEl.className = (data.min_distance_m && data.min_distance_m < 1.0) ? "badge badge-danger" : "badge badge-safe";
+    }
+  }
+}
+
+document.getElementById("btnStartCamera")?.addEventListener("click", startCamera);
+document.getElementById("btnStopCamera")?.addEventListener("click", stopCamera);
+
+document.getElementById("btnCaptureAnalyze")?.addEventListener("click", () => {
+  if (!videoEl || !videoEl.videoWidth || !cameraStream) {
+    if (resultBoxEl) resultBoxEl.textContent = "Chưa bật camera hoặc camera chưa sẵn sàng.";
+    return;
+  }
+  const w = videoEl.videoWidth || 640;
+  const h = videoEl.videoHeight || 480;
+  canvasEl.width = w;
+  canvasEl.height = h;
+  const ctx = canvasEl.getContext("2d");
+  ctx.drawImage(videoEl, 0, 0, w, h);
+  canvasEl.toBlob((blob) => {
+    if (blob) sendVisionImage(blob);
+  }, "image/jpeg", 0.90);
+});
+
+document.getElementById("btnUploadAnalyze")?.addEventListener("click", () => {
+  const file = fileInputEl?.files?.[0];
+  if (!file) {
+    if (resultBoxEl) resultBoxEl.textContent = "Vui lòng chọn 1 tệp ảnh để tải lên.";
+    return;
+  }
+  sendVisionImage(file);
+});
+
 fetchDashboard();
 connectCaregiverWebSocket();

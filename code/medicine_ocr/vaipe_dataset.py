@@ -1,6 +1,6 @@
 """
 Mô-đun tích hợp bộ dữ liệu dược phẩm VAIPE (VinUni-Illinois Smart Health Center & VinIF)
-vào phân hệ nhận diện an toàn thuốc Wayfinder.
+vào phân hệ nhận diện an toàn thuốc nckh-EchoCaree.
 
 Cung cấp:
 - Bảng ánh xạ 108 lớp dược phẩm chuẩn của VAIPE sang hồ sơ bệnh nhân.

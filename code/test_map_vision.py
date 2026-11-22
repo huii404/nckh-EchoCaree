@@ -6,12 +6,15 @@ Chạy tự động qua:
 
 import json
 import math
+import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -112,9 +115,9 @@ def ensure_indoor_benchmark_dataset(dataset_dir: Optional[str] = None) -> Path:
     manifest_path = root / "manifest.json"
 
     scene_specs = [
-        ("scene_left_clock.png", "clock", 110, 120, "Trái", 0.35, 3.8),
-        ("scene_center_clock.png", "clock", 320, 120, "Giữa", 0.35, 3.8),
-        ("scene_right_clock.png", "clock", 530, 120, "Phải", 0.35, 3.8),
+        ("scene_left_clock.png", "clock", 110, 120, "Trái", 0.25, 3.8),
+        ("scene_center_clock.png", "clock", 320, 120, "Giữa", 0.25, 3.8),
+        ("scene_right_clock.png", "clock", 530, 120, "Phải", 0.25, 3.8),
         ("scene_right_chair.png", "chair", 500, 250, "Phải", 0.22, 2.2),
     ]
 
@@ -246,7 +249,7 @@ def run_map_vision_benchmark(dataset_dir: Optional[str] = None) -> Dict[str, Any
     root = ensure_indoor_benchmark_dataset(dataset_dir)
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 
-    # 1. Object Detection (MediaPipe ObjectDetector)
+    # 1. Object Detection (YOLOv8-OIV7 / MediaPipe fallback)
     det_tp = det_fp = det_fn = 0
     dir_correct = 0
     det_latencies: List[float] = []
@@ -653,8 +656,13 @@ class TestIndoorLandmarkLocalizer(unittest.TestCase):
 
 class TestMapDriftDetector(unittest.TestCase):
     def test_mediapipe_real_detection_and_image_sanitization(self):
-        detector = MapDriftDetector(reference_map_path=str(DEFAULT_MAP_PATH), score_threshold=0.35)
+        detector = MapDriftDetector(
+            reference_map_path=str(DEFAULT_MAP_PATH),
+            score_threshold=0.35,
+            backend="mediapipe",
+        )
         self.assertIsNotNone(detector.detector, "MediaPipe efficientdet_lite0.tflite phải được nạp")
+        self.assertEqual(detector.active_backend, "mediapipe")
 
         # Tạo cảnh đồng hồ treo tường ở Trái và Phải
         img_left = _draw_room_backdrop(640, 480)
@@ -681,12 +689,18 @@ class TestMapDriftDetector(unittest.TestCase):
         self.assertTrue(len(dets_nc) >= 1 and dets_nc[0]["label"] == "clock")
 
         # Kiểm tra chair detection ở score_threshold=0.22
-        chair_det = MapDriftDetector(reference_map_path=str(DEFAULT_MAP_PATH), score_threshold=0.22)
+        chair_det = MapDriftDetector(
+            reference_map_path=str(DEFAULT_MAP_PATH),
+            score_threshold=0.22,
+            backend="mediapipe",
+        )
         img_chair = _draw_room_backdrop(640, 480)
         _draw_slatted_chair(img_chair, 500, 250)
         img_chair = cv2.GaussianBlur(img_chair, (3, 3), 0.6)
         chair_res = chair_det.detect_objects(img_chair)
         self.assertTrue(any(d["label"] == "chair" and d["direction"] == "Phải" for d in chair_res))
+        detector.close()
+        chair_det.close()
 
     def test_missing_model_degrades_safely(self):
         detector = MapDriftDetector(
@@ -845,6 +859,333 @@ class TestMapVisionIntegrationAndBenchmark(unittest.TestCase):
         self.assertEqual(report["drift"]["f1_score"], 1.0)
         self.assertEqual(report["haptic"]["f1_score"], 1.0)
         self.assertEqual(len(report["summary_rows"]), 5)
+
+
+class TestVNIndoorLabelsAndDepthRefs(unittest.TestCase):
+    def test_oiv7_and_vietnamese_indoor_label_aliases(self):
+        expected = {
+            "Door": "door",
+            "Stairs": "stairs",
+            "Ceiling fan": "ceiling_fan",
+            "Mechanical fan": "fan",
+            "Cabinetry": "cabinet",
+            "Wardrobe": "wardrobe",
+            "Sandal": "slippers",
+            "Footwear": "slippers",
+            "Coffee table": "dining_table",
+            "Sofa bed": "sofa",
+            "Wall clock": "clock",
+            "Man": "person",
+            "cầu thang": "stairs",
+            "tủ quần áo": "wardrobe",
+            "dép": "slippers",
+            "quạt trần": "ceiling_fan",
+        }
+        for raw, canon in expected.items():
+            self.assertEqual(_canonical_label(raw), canon, f"Failed alias for {raw!r}")
+
+    def test_haptic_vietnamese_indoor_prompts(self):
+        engine = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
+        cases = [
+            ("stairs", "cầu thang"),
+            ("wardrobe", "tủ quần áo"),
+            ("cabinet", "tủ"),
+            ("slippers", "dép"),
+            ("ceiling_fan", "quạt trần"),
+            ("Wall clock", "đồng hồ"),
+        ]
+        for label, expected_vi in cases:
+            res = engine.evaluate(0.7, label=label, direction="Giữa")
+            self.assertEqual(res["level"], "CRITICAL")
+            self.assertIn(expected_vi, res["voice_prompt"])
+
+    def test_depth_pinhole_reference_dimensions_for_vn_objects(self):
+        est = MetricDepthEstimator(use_mock=True, focal_length_px=750.0)
+        for label in ("stairs", "ceiling_fan", "wardrobe", "cabinet", "slippers", "clock", "refrigerator"):
+            dist = est._compute_pinhole_distance(bbox=(100, 100, 300, 300), label=label)
+            self.assertIsNotNone(dist, f"Missing pinhole ref dimension for {label}")
+            self.assertGreater(dist, 0.0)
+
+
+class TestYOLOv8OIV7AndFallback(unittest.TestCase):
+    def test_yolov8_oiv7_auto_backend_schema_and_sanitization(self):
+        detector = MapDriftDetector(
+            reference_map_path=str(DEFAULT_MAP_PATH),
+            score_threshold=0.25,
+            max_results=5,
+            backend="auto",
+        )
+        self.assertIsNotNone(detector.detector)
+        self.assertEqual(detector.active_backend, "yolo_oiv7")
+
+        ensure_indoor_benchmark_dataset()
+        img_left = cv2.imread(str(DEFAULT_INDOOR_DATASET_DIR / "scene_left_clock.png"))
+        dets = detector.detect_objects(img_left)
+        self.assertGreaterEqual(len(dets), 1)
+        self.assertEqual(dets[0]["label"], "clock")
+        self.assertEqual(dets[0]["direction"], "Trái")
+        self.assertIn("raw_label", dets[0])
+        self.assertIn("angle_deg", dets[0])
+        self.assertEqual(len(dets[0]["bbox"]), 4)
+        self.assertGreaterEqual(dets[0]["score"], 0.25)
+
+        # Kiểm tra thứ tự giảm dần theo score và BGR vs RGB parity
+        scores = [d["score"] for d in dets]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        rgb_left = np.ascontiguousarray(img_left[:, :, ::-1])
+        dets_rgb = detector.detect_objects(rgb_left, color_space="RGB")
+        self.assertGreaterEqual(len(dets_rgb), 1)
+        self.assertEqual(dets_rgb[0]["label"], "clock")
+        self.assertAlmostEqual(dets_rgb[0]["score"], dets[0]["score"], places=3)
+
+        # Kiểm tra chair detection với YOLOv8-OIV7
+        img_chair = cv2.imread(str(DEFAULT_INDOOR_DATASET_DIR / "scene_right_chair.png"))
+        chair_dets = detector.detect_objects(img_chair)
+        self.assertTrue(any(d["label"] == "chair" and d["direction"] == "Phải" for d in chair_dets))
+
+        # Edge cases an toàn
+        self.assertEqual(detector.detect_objects(None), [])
+        self.assertEqual(detector.detect_objects(np.zeros((1, 1, 3), dtype=np.uint8)), [])
+        self.assertEqual(detector.detect_objects(np.zeros((64, 64), dtype=np.uint8)), [])
+        self.assertEqual(detector.detect_objects(np.zeros((64, 64, 4), dtype=np.uint8)), [])
+        self.assertEqual(detector.detect_objects(np.full((64, 64, 3), 0.5, dtype=np.float32)), [])
+
+    def test_backend_routing_and_automatic_mediapipe_fallback(self):
+        # 1. Explicit .tflite path routes strictly to MediaPipe
+        mp_explicit = MapDriftDetector(
+            reference_map_path=str(DEFAULT_MAP_PATH),
+            model_path=str(BASE_DIR / "models" / "efficientdet_lite0.tflite"),
+        )
+        self.assertEqual(mp_explicit.active_backend, "mediapipe")
+        mp_explicit.close()
+
+        # 2. DETECTOR_BACKEND=mediapipe env var routes to MediaPipe
+        with patch.dict(os.environ, {"DETECTOR_BACKEND": "mediapipe"}, clear=False):
+            mp_env = MapDriftDetector(reference_map_path=str(DEFAULT_MAP_PATH), backend="auto")
+            self.assertEqual(mp_env.active_backend, "mediapipe")
+            mp_env.close()
+
+        # 3. YOLO failure under backend="auto" falls back cleanly to MediaPipe
+        with patch("map_vision.drift_detector.YOLO", side_effect=RuntimeError("offline")):
+            fb_detector = MapDriftDetector(
+                reference_map_path=str(DEFAULT_MAP_PATH),
+                score_threshold=0.35,
+                backend="auto",
+            )
+            self.assertIsNotNone(fb_detector.detector)
+            self.assertEqual(fb_detector.active_backend, "mediapipe")
+            ensure_indoor_benchmark_dataset()
+            img_left = cv2.imread(str(DEFAULT_INDOOR_DATASET_DIR / "scene_left_clock.png"))
+            fb_dets = fb_detector.detect_objects(img_left)
+            self.assertTrue(any(d["label"] == "clock" and d["direction"] == "Trái" for d in fb_dets))
+            fb_detector.close()
+
+            # 4. Explicit backend="yolo_oiv7" does NOT silently fall back
+            strict_yolo = MapDriftDetector(
+                reference_map_path=str(DEFAULT_MAP_PATH),
+                backend="yolo_oiv7",
+            )
+            self.assertIsNone(strict_yolo.detector)
+            self.assertIsNone(strict_yolo.active_backend)
+            self.assertEqual(strict_yolo.detect_objects(img_left), [])
+
+
+class TestIteration2GuardsAndHardening(unittest.TestCase):
+    def test_score_threshold_and_max_results_sanitization(self):
+        ensure_indoor_benchmark_dataset()
+        img_chair = cv2.imread(str(DEFAULT_INDOOR_DATASET_DIR / "scene_right_chair.png"))
+
+        # score_threshold clamping & non-finite/None fallback across YOLO and MediaPipe
+        for bad_thresh, expected in (
+            (-0.5, 0.0),
+            (1.5, 1.0),
+            (float("nan"), 0.35),
+            (float("inf"), 0.35),
+            (float("-inf"), 0.35),
+            (None, 0.35),
+            ("not_a_number", 0.35),
+            (True, 0.35),
+        ):
+            det_auto = MapDriftDetector(
+                reference_map_path=str(DEFAULT_MAP_PATH),
+                score_threshold=bad_thresh,
+                max_results=5,
+                backend="auto",
+            )
+            self.assertAlmostEqual(det_auto.score_threshold, expected, places=6)
+            dets = det_auto.detect_objects(img_chair)
+            self.assertIsInstance(dets, list)
+            det_auto.close()
+
+        # max_results <= 0 -> stored as 0, returns [] cleanly on both YOLO and MediaPipe
+        for bad_max in (0, -1, -5):
+            det_yolo = MapDriftDetector(
+                reference_map_path=str(DEFAULT_MAP_PATH),
+                max_results=bad_max,
+                backend="auto",
+            )
+            self.assertEqual(det_yolo.max_results, 0)
+            self.assertIsNotNone(det_yolo.detector)
+            self.assertEqual(det_yolo.detect_objects(img_chair), [])
+            det_yolo.close()
+
+            det_mp = MapDriftDetector(
+                reference_map_path=str(DEFAULT_MAP_PATH),
+                max_results=bad_max,
+                backend="mediapipe",
+            )
+            try:
+                self.assertEqual(det_mp.max_results, 0)
+                self.assertIsNotNone(det_mp.detector)
+                self.assertEqual(det_mp.detect_objects(img_chair), [])
+            finally:
+                det_mp.close()
+
+        # Non-numeric / None / NaN max_results falls back to 10
+        for fallback_max in (None, "invalid", float("nan"), float("inf"), True):
+            det_fb = MapDriftDetector(
+                reference_map_path=str(DEFAULT_MAP_PATH),
+                max_results=fallback_max,
+                backend="auto",
+            )
+            self.assertEqual(det_fb.max_results, 10)
+            det_fb.close()
+
+    def test_color_space_none_and_check_drift_none_args(self):
+        ensure_indoor_benchmark_dataset()
+        img_clock = cv2.imread(str(DEFAULT_INDOOR_DATASET_DIR / "scene_right_clock.png"))
+
+        det = MapDriftDetector(
+            reference_map_path=str(DEFAULT_MAP_PATH),
+            score_threshold=0.25,
+            color_space=None,
+            backend="auto",
+        )
+        self.assertEqual(det.color_space, "BGR")
+        dets_empty_cs = det.detect_objects(img_clock, color_space="")
+        self.assertTrue(len(dets_empty_cs) >= 1)
+        dets_none_cs = det.detect_objects(img_clock, color_space=None)
+        self.assertTrue(len(dets_none_cs) >= 1)
+
+        # check_drift with None/non-finite user_heading_deg & drift_threshold_m must not raise TypeError
+        res_heading_none = det.check_drift(
+            detected_objects=[{"label": "chair", "distance_m": 1.0}],
+            user_position=(2.5, 3.0),
+            user_heading_deg=None,
+        )
+        self.assertIsInstance(res_heading_none, dict)
+        self.assertIn("has_drift", res_heading_none)
+
+        res_thresh_none = det.check_drift(
+            detected_objects=[{"label": "chair", "offset_m": 1.0}],
+            drift_threshold_m=None,
+        )
+        self.assertTrue(res_thresh_none["has_drift"])
+
+        res_thresh_zero = det.check_drift(
+            detected_objects=[{"label": "chair", "offset_m": 0.5}],
+            drift_threshold_m=0.0,
+        )
+        self.assertFalse(res_thresh_zero["has_drift"])  # fallback threshold 0.75 > 0.5
+        det.close()
+
+    def test_depth_1d_guard_post_calibration_scale_and_thread_safe_load(self):
+        est = MetricDepthEstimator(use_mock=True, focal_length_px=750.0)
+
+        # 1D / None / empty depth_map must return 0.0 without ValueError
+        self.assertEqual(est.estimate_object_distance_raw_m(np.array([1.0, 2.0, 3.0]), (0, 0, 2, 2)), 0.0)
+        self.assertEqual(est.estimate_object_distance_raw_m(None, (0, 0, 2, 2)), 0.0)
+        self.assertEqual(est.estimate_object_distance_raw_m(np.empty((0, 0), dtype=np.float32), (0, 0, 2, 2)), 0.0)
+        self.assertEqual(est.estimate_min_distance_m(np.array([1.0, 2.0])), 0.0)
+
+        # Post-calibration pinhole_scale must take effect by default in estimate_object_distance_m()
+        cal_scale = est.calibrate_pinhole_scale(
+            measured_distance_m=2.0,
+            bbox=(100, 100, 300, 300),
+            label="door",
+        )
+        self.assertGreater(cal_scale, 1.0)
+        dmap = np.full((480, 640), 2.0, dtype=np.float32)
+        raw_d = est.estimate_object_distance_raw_m(dmap, (100, 100, 300, 300))
+        rounded_d = est.estimate_object_distance_m(dmap, (100, 100, 300, 300))
+        exact_d = est.estimate_object_distance_m(dmap, (100, 100, 300, 300), round_to_half_m=False)
+        self.assertAlmostEqual(exact_d, raw_d, places=5)
+        self.assertAlmostEqual(rounded_d, round(raw_d * 2.0) / 2.0, places=5)
+        self.assertNotAlmostEqual(rounded_d, 2.0, places=2)
+
+        # Concurrent ensure_loaded() must synchronize via _model_lock
+        conc_est = MetricDepthEstimator(local_files_only=True)
+        results: List[bool] = []
+        lock = threading.Lock()
+
+        def _worker() -> None:
+            ok = conc_est.ensure_loaded(strict=False)
+            with lock:
+                results.append(ok)
+
+        threads = [threading.Thread(target=_worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(results, [True, True, True, True])
+
+    def test_nfd_canonical_haptic_labels_yolo_world_routing_and_relative_tflite(self):
+        # NFD Vietnamese string -> NFC -> canonical label
+        self.assertEqual(_canonical_label("ghe\u0302\u0301"), "chair")
+        self.assertEqual(_canonical_label("cu\u031b\u0309a"), "door")
+
+        # Aligned _LABEL_VI entries in haptic_alert
+        haptic = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
+        for lbl, expected_vi in (
+            ("bench", "ghế"),
+            ("stool", "ghế"),
+            ("shoe", "giày"),
+            ("shoes", "giày"),
+            ("boot", "giày"),
+            ("man", "người"),
+            ("woman", "người"),
+            ("boy", "người"),
+            ("girl", "người"),
+            ("filing_cabinet", "tủ"),
+            ("plant", "cây"),
+            ("flowerpot", "chậu cây"),
+            ("coffee_cup", "cốc"),
+            ("mug", "cốc"),
+            ("luggage_and_bags", "ba lô"),
+        ):
+            res = haptic.evaluate(0.6, label=lbl, direction="Giữa")
+            self.assertIn(expected_vi, res["voice_prompt"], f"Missing VI translation for {lbl}")
+
+        # YOLO_OIV7_MODEL_PATH must NOT shadow backend="yolo_world"
+        with patch.dict(
+            os.environ,
+            {"YOLO_OIV7_MODEL_PATH": "models/yolov8s-oiv7.pt", "YOLO_WORLD_MODEL_PATH": ""},
+            clear=False,
+        ):
+            det_world = MapDriftDetector(
+                reference_map_path=str(DEFAULT_MAP_PATH),
+                backend="yolo_world",
+            )
+            if not (BASE_DIR / "models" / "yolov8s-worldv2.pt").exists():
+                self.assertIsNone(det_world.detector)
+                self.assertIsNone(det_world.active_backend)
+
+        # Explicit relative .tflite path resolves against BASE_DIR when CWD != BASE_DIR
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(str(CODE_DIR))
+            det_rel = MapDriftDetector(
+                reference_map_path=str(DEFAULT_MAP_PATH),
+                model_path="models/efficientdet_lite0.tflite",
+            )
+            try:
+                self.assertEqual(det_rel.active_backend, "mediapipe")
+                self.assertIsNotNone(det_rel.detector)
+            finally:
+                det_rel.close()
+        finally:
+            os.chdir(old_cwd)
 
 
 if __name__ == "__main__":

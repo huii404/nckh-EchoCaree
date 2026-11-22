@@ -22,12 +22,14 @@ import cv2
 import numpy as np
 
 try:
-    from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+    from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, UploadFile, File
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.staticfiles import StaticFiles
     from pydantic import BaseModel
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Cần cài đặt `fastapi` và `uvicorn` từ code/requirements.txt để chạy server.") from exc
+
+import base64
 
 from main_pipeline import BlindAssistPipeline
 from lifestyle_tracker.step_counter import validate_sensor_payload
@@ -48,7 +50,7 @@ haptic_alert_engine = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
 event_logger = DemoEventLogger(log_dir=LOG_DIR)
 
 app = FastAPI(
-    title="NCKH Wayfinder API (Demo Prototype)",
+    title="nckh-EchoCaree API (Demo Prototype)",
     description="Backend khung sườn hỗ trợ người khiếm thị & Dashboard Người giám hộ (chỉ dùng demo local)",
     version="0.3.3-realtime-ws",
 )
@@ -287,6 +289,156 @@ async def remind_medicine(req: MedicineRemindRequest) -> Dict[str, Any]:
     return {"status": "sent", "message": msg}
 
 
+async def _extract_frame_from_request(
+    request: Request,
+    file: Optional[UploadFile] = None,
+) -> Optional[np.ndarray]:
+    """Trích xuất mảng numpy BGR từ file multipart hoặc payload JSON {image_base64}."""
+    raw_bytes: Optional[bytes] = None
+    if file is not None:
+        try:
+            raw_bytes = await file.read()
+        except Exception:
+            pass
+    if not raw_bytes:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                b64_str = body.get("image_base64") or body.get("image") or ""
+                if b64_str:
+                    if "," in b64_str:
+                        b64_str = b64_str.split(",", 1)[1]
+                    raw_bytes = base64.b64decode(b64_str)
+        except Exception:
+            pass
+    if not raw_bytes:
+        return None
+    try:
+        arr = np.frombuffer(raw_bytes, dtype=np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is not None and img.size > 0:
+            return img
+    except Exception:
+        pass
+    return None
+
+
+@app.post("/api/v1/vision/medicine")
+@app.post("/api/v1/medicine/scan-image")
+async def vision_medicine(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+) -> Dict[str, Any]:
+    frame = await _extract_frame_from_request(request, file)
+    if frame is None or float(np.std(frame)) < 1.0:
+        return {
+            "status": "NEEDS_VERIFICATION",
+            "medicine_name": "Không nhận diện được hình ảnh",
+            "voice_prompt": "Hình ảnh không hợp lệ hoặc bị trống.",
+            "source": "invalid_image",
+            "prescribed": False,
+            "details": {},
+        }
+    result = pipeline.medicine_checker.evaluate_medicine(image=frame)
+    caregiver_state["medicine_logs"].append(result)
+    if result.get("status") in ("DANGER_ALLERGY", "EXPIRED"):
+        caregiver_state["alerts"].append(
+            {
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "level": "danger",
+                "message": result.get("voice_prompt", "Cảnh báo an toàn thuốc!"),
+            }
+        )
+    elif result.get("status") == "NEEDS_VERIFICATION":
+        caregiver_state["alerts"].append(
+            {
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "level": "warn",
+                "message": result.get("voice_prompt", "Cần xác minh thông tin thuốc."),
+            }
+        )
+    await broadcast_dashboard_update()
+    event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+    return result
+
+
+@app.post("/api/v1/vision/obstacles")
+async def vision_obstacles(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+) -> Dict[str, Any]:
+    frame = await _extract_frame_from_request(request, file)
+    if frame is None or float(np.std(frame)) < 1.0:
+        return {
+            "status": "ok",
+            "objects": [],
+            "min_distance_m": 2.5,
+            "voice_prompt": "Lối đi an toàn (hình ảnh trống).",
+            "haptic_alert": {"level": "SAFE", "should_alert": False, "voice_prompt": "Lối đi an toàn."},
+        }
+    try:
+        objects = pipeline.drift_detector.detect_objects(frame)
+    except Exception:
+        objects = []
+
+    try:
+        dmap = pipeline.depth_estimator.predict_depth_map(frame)
+    except Exception:
+        dmap = None
+
+    for obj in objects:
+        if dmap is not None:
+            try:
+                obj["distance_m"] = pipeline.depth_estimator.estimate_object_distance_m(
+                    dmap, obj["bbox"], use_pinhole_hybrid=True, label=obj.get("label")
+                )
+            except Exception:
+                pass
+        if "distance_m" not in obj or obj["distance_m"] is None or obj["distance_m"] <= 0:
+            obj["distance_m"] = 2.0
+
+    min_dist = None
+    if dmap is not None:
+        try:
+            min_dist = pipeline.depth_estimator.estimate_min_distance_m(dmap)
+        except Exception:
+            pass
+    if min_dist is None or not (isinstance(min_dist, (int, float)) and min_dist > 0):
+        min_dist = min([o["distance_m"] for o in objects]) if objects else 2.5
+
+    haptic = haptic_alert_engine.evaluate_obstacles(objects)
+    voice_prompt = haptic.get("voice_prompt") or "Lối đi an toàn."
+    return {
+        "status": "ok",
+        "objects": objects,
+        "min_distance_m": round(float(min_dist), 3),
+        "voice_prompt": voice_prompt,
+        "haptic_alert": haptic,
+    }
+
+
+@app.post("/api/v1/vision/currency")
+async def vision_currency(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+) -> Dict[str, Any]:
+    frame = await _extract_frame_from_request(request, file)
+    if frame is None or float(np.std(frame)) < 1.0:
+        return {
+            "denomination_vnd": None,
+            "confidence": 0.0,
+            "ocr_digits": None,
+            "agreement": False,
+            "voice_prompt": "Không nhận diện được tờ tiền. Vui lòng giữ camera ổn định và đủ sáng.",
+        }
+    rec = getattr(pipeline, "currency_recognizer", None)
+    if rec is None:
+        from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
+        rec = VNDCurrencyRecognizer(enable_ocr=True)
+    res = rec.predict(frame)
+    return res
+
+
 @app.post("/api/v1/lifestyle/log")
 async def log_lifestyle(req: LifestyleLogRequest) -> Dict[str, Any]:
     if req.steps_override is not None:
@@ -446,6 +598,17 @@ async def websocket_phone_camera(websocket: WebSocket):
                     min_dist = pipeline.depth_estimator.estimate_min_distance_m(dmap)
             except Exception:
                 dmap = None
+
+            for obj in objects:
+                if dmap is not None:
+                    try:
+                        obj["distance_m"] = pipeline.depth_estimator.estimate_object_distance_m(
+                            dmap, obj["bbox"], use_pinhole_hybrid=True, label=obj.get("label")
+                        )
+                    except Exception:
+                        pass
+                if "distance_m" not in obj or obj["distance_m"] is None or obj["distance_m"] <= 0:
+                    obj["distance_m"] = 2.0
 
             if min_dist is None or not (isinstance(min_dist, (int, float)) and min_dist > 0):
                 valid_dists = [obj["distance_m"] for obj in objects if obj.get("distance_m") and obj["distance_m"] > 0]

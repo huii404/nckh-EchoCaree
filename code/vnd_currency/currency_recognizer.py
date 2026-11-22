@@ -65,9 +65,17 @@ class VNDCurrencyRecognizer:
         enable_ocr: bool = True,
     ):
         self.model_path = Path(model_path) if model_path else DEFAULT_MODEL_PATH
-        self.ocr_engine = ocr_engine
         self.confidence_threshold = float(confidence_threshold)
         self.enable_ocr = bool(enable_ocr)
+
+        if ocr_engine is not None:
+            self._ocr_engine = ocr_engine
+        elif self.enable_ocr:
+            from medicine_ocr.ocr_engine import MedicineOCREngine
+            self._ocr_engine = MedicineOCREngine(ocr_backend="auto")
+        else:
+            self._ocr_engine = None
+        self.ocr_engine = self._ocr_engine
 
         self._model: Optional[torch.nn.Module] = None
         self._class_names: List[str] = []
@@ -140,7 +148,9 @@ class VNDCurrencyRecognizer:
         if ocr_img is None:
             return None, 0.0
 
-        engine = self._ensure_paddle_ocr()
+        engine = self._ocr_engine or self.ocr_engine
+        if engine is None:
+            engine = self._ensure_paddle_ocr()
         if engine is None:
             return None, 0.0
 

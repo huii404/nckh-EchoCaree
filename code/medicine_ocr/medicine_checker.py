@@ -195,7 +195,7 @@ class MedicineSafetyChecker:
             return {"predicted_name": None, "confidence": 0.0}
 
         bgr = prepare_image_bgr(image, max_side=512)
-        if bgr is None or float(np.std(bgr)) < 2.0:
+        if bgr is None:
             return {"predicted_name": None, "confidence": 0.0}
 
         model = self._ensure_visual_model()
@@ -209,9 +209,15 @@ class MedicineSafetyChecker:
             with torch.no_grad():
                 probs = torch.softmax(model(tensor), dim=1)[0]
                 conf, idx = torch.max(probs, dim=0)
+
+            c_val = float(conf.item())
+            min_thresh = min(0.35, 1.0 / max(1, len(self._visual_classes)) + 0.1) if len(self._visual_classes) > 2 else 0.0
+            if c_val < min_thresh:
+                return {"predicted_name": None, "confidence": 0.0}
+
             return {
                 "predicted_name": self._visual_classes[int(idx.item())],
-                "confidence": round(float(conf.item()), 4),
+                "confidence": round(c_val, 4),
             }
         except Exception:
             return {"predicted_name": None, "confidence": 0.0}

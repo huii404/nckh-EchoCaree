@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import calendar
+import hashlib
 import json
 import os
 import re
@@ -126,6 +127,16 @@ class MedicineSafetyChecker:
         self._visual_classes: List[str] = []
         self._visual_transform: Any = None
         self._visual_load_attempted = False
+        self._eval_cache: Dict[str, Dict[str, Any]] = {}
+
+    def _hash_frame(self, image: Any) -> Optional[str]:
+        try:
+            arr = prepare_image_bgr(image, max_side=256)
+            if arr is None:
+                return None
+            return hashlib.md5(arr.tobytes()).hexdigest()
+        except Exception:
+            return None
 
     def _load_profile(self) -> Dict[str, Any]:
         if not self.profile_path.exists():
@@ -333,7 +344,12 @@ class MedicineSafetyChecker:
     ) -> Dict[str, Any]:
         """Hợp nhất kết quả 3 lớp và đối chiếu an toàn (Dị ứng -> Hạn dùng -> Xác minh OCR -> Đơn thuốc)."""
         check_date = today or date.today()
+        img_hash = None
         if raw_lines is None and image is not None:
+            img_hash = self._hash_frame(image)
+            if img_hash and img_hash in self._eval_cache:
+                return json.loads(json.dumps(self._eval_cache[img_hash]))
+
             ocr_res = self.ocr_engine.extract_text_from_image(image)
             raw_lines = ocr_res.get("lines", [])
             ocr_confidence = float(ocr_res.get("avg_confidence", 0.0))
@@ -419,7 +435,7 @@ class MedicineSafetyChecker:
                 break
 
         if is_allergic:
-            return {
+            res = {
                 "status": "DANGER_ALLERGY",
                 "source": source,
                 "medicine_name": med_name,
@@ -427,12 +443,15 @@ class MedicineSafetyChecker:
                 "voice_prompt": f"Cảnh báo nguy hiểm! Thuốc {med_name} nằm trong danh sách dị ứng. Tuyệt đối không uống!",
                 "details": parsed,
             }
+            if img_hash:
+                self._eval_cache[img_hash] = res
+            return res
 
         # 2. Kiểm tra hạn sử dụng theo ngày/tháng/năm đầy đủ
         expiry_str = parsed.get("expiry_date")
         exp_date = self.parse_expiry_date(expiry_str)
         if exp_date is not None and exp_date < check_date:
-            return {
+            res = {
                 "status": "EXPIRED",
                 "source": source,
                 "medicine_name": med_name,
@@ -440,11 +459,14 @@ class MedicineSafetyChecker:
                 "voice_prompt": f"Cảnh báo! Thuốc {med_name} đã hết hạn ({expiry_str}). Không được sử dụng.",
                 "details": parsed,
             }
+            if img_hash:
+                self._eval_cache[img_hash] = res
+            return res
 
         # 3. Nếu không đọc được hạn dùng hợp lệ hoặc độ tin cậy thấp -> yêu cầu xác minh, KHÔNG báo SAFE
         if exp_date is None or effective_confidence < 0.65:
             reason = "chưa đọc được hạn sử dụng hợp lệ" if exp_date is None else "độ rõ hình ảnh thấp"
-            return {
+            res = {
                 "status": "NEEDS_VERIFICATION",
                 "source": source,
                 "medicine_name": med_name,
@@ -452,6 +474,9 @@ class MedicineSafetyChecker:
                 "voice_prompt": f"Đã đọc tên {med_name} nhưng {reason}. Vui lòng chụp lại hoặc hỏi người thân xác minh trước khi uống.",
                 "details": parsed,
             }
+            if img_hash:
+                self._eval_cache[img_hash] = res
+            return res
 
         # 4. Đối chiếu đơn thuốc đang dùng (qua tên và danh sách biệt dược VAIPE)
         matched_med = None
@@ -469,7 +494,7 @@ class MedicineSafetyChecker:
         else:
             prompt = f"Đã nhận diện {med_name} (HSD {expiry_str}). Lưu ý: thuốc này không nằm trong đơn thường ngày."
 
-        return {
+        res = {
             "status": "SAFE" if matched_med else "UNLISTED",
             "source": source,
             "medicine_name": med_name,
@@ -477,3 +502,6 @@ class MedicineSafetyChecker:
             "voice_prompt": prompt,
             "details": parsed,
         }
+        if img_hash:
+            self._eval_cache[img_hash] = res
+        return res

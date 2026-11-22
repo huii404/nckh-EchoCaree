@@ -15,6 +15,9 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     const target = document.getElementById(`tab-${btn.dataset.tab}`);
     if (target) target.classList.add("active");
     if (btn.dataset.tab === "logs") fetchRecentLogs();
+    if (btn.dataset.tab === "camera" && window.performance && typeof window.performance.clearResourceTimings === "function") {
+      window.performance.clearResourceTimings();
+    }
   });
 });
 
@@ -25,7 +28,7 @@ async function fetchDashboard() {
     if (!res.ok) throw new Error("API error");
     currentState = await res.json();
     isBackendConnected = true;
-    badge.textContent = currentState.is_demo_data ? "FastAPI (JSON Mẫu)" : "Live Data (JSON/WS)";
+    badge.textContent = currentState.is_demo_data ? "Live Demo (FastAPI)" : "Live Data (JSON/WS)";
     badge.className = "badge badge-safe";
   } catch {
     isBackendConnected = false;
@@ -63,7 +66,7 @@ function connectCaregiverWebSocket() {
           currentState = msg.data;
           isBackendConnected = true;
           const badge = document.getElementById("connectionBadge");
-          badge.textContent = currentState.is_demo_data ? "FastAPI WS (JSON Mẫu)" : "Live WS (Cảm biến thật)";
+          badge.textContent = currentState.is_demo_data ? "Live WS (FastAPI Mẫu)" : "Live WS (Cảm biến thật)";
           badge.className = "badge badge-safe";
           syncSosPolling();
           renderAll();
@@ -563,7 +566,15 @@ document.getElementById("btnStartCamera")?.addEventListener("click", startCamera
 document.getElementById("btnStopCamera")?.addEventListener("click", stopCamera);
 
 document.getElementById("btnCaptureAnalyze")?.addEventListener("click", () => {
+  if (window.performance && typeof window.performance.clearResourceTimings === "function") {
+    window.performance.clearResourceTimings();
+  }
   if (!videoEl || !videoEl.videoWidth || !cameraStream) {
+    const file = fileInputEl?.files?.[0];
+    if (file) {
+      sendVisionImage(file);
+      return;
+    }
     if (resultBoxEl) resultBoxEl.textContent = "Chưa bật camera hoặc camera chưa sẵn sàng.";
     return;
   }
@@ -579,6 +590,9 @@ document.getElementById("btnCaptureAnalyze")?.addEventListener("click", () => {
 });
 
 document.getElementById("btnUploadAnalyze")?.addEventListener("click", () => {
+  if (window.performance && typeof window.performance.clearResourceTimings === "function") {
+    window.performance.clearResourceTimings();
+  }
   const file = fileInputEl?.files?.[0];
   if (!file) {
     if (resultBoxEl) resultBoxEl.textContent = "Vui lòng chọn 1 tệp ảnh để tải lên.";

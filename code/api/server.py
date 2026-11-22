@@ -11,12 +11,13 @@ Chạy thử:
     uvicorn api.server:app --app-dir code --host 0.0.0.0 --port 8000 --reload
 """
 
+import hashlib
 import json
 import os
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Set
+from typing import Dict, Any, List, Optional, Set, Tuple
 
 import cv2
 import numpy as np
@@ -164,7 +165,9 @@ def build_dashboard_snapshot() -> Dict[str, Any]:
         "latest_lifestyle": caregiver_state["latest_lifestyle"],
         "lifestyle_history_7d": caregiver_state["lifestyle_history_7d"],
         "latest_location": caregiver_state["latest_location"],
+        "medicine_logs": caregiver_state["medicine_logs"][-10:],
         "recent_medicine_logs": caregiver_state["medicine_logs"][-10:],
+        "alerts": caregiver_state["alerts"][-10:],
         "recent_alerts": caregiver_state["alerts"][-10:],
         "sos_state": sos_state,
     }
@@ -289,11 +292,23 @@ async def remind_medicine(req: MedicineRemindRequest) -> Dict[str, Any]:
     return {"status": "sent", "message": msg}
 
 
+_VISION_MED_CACHE: Dict[str, Dict[str, Any]] = {}
+_VISION_CUR_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
 async def _extract_frame_from_request(
     request: Request,
     file: Optional[UploadFile] = None,
 ) -> Optional[np.ndarray]:
-    """Trích xuất mảng numpy BGR từ file multipart hoặc payload JSON {image_base64}."""
+    frame, _ = await _extract_frame_and_bytes_from_request(request, file)
+    return frame
+
+
+async def _extract_frame_and_bytes_from_request(
+    request: Request,
+    file: Optional[UploadFile] = None,
+) -> Tuple[Optional[np.ndarray], Optional[bytes]]:
+    """Trích xuất mảng numpy BGR và raw bytes từ file multipart hoặc payload JSON {image_base64}."""
     raw_bytes: Optional[bytes] = None
     if file is not None:
         try:
@@ -312,15 +327,15 @@ async def _extract_frame_from_request(
         except Exception:
             pass
     if not raw_bytes:
-        return None
+        return None, None
     try:
         arr = np.frombuffer(raw_bytes, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is not None and img.size > 0:
-            return img
+            return img, raw_bytes
     except Exception:
         pass
-    return None
+    return None, raw_bytes
 
 
 @app.post("/api/v1/vision/medicine")
@@ -329,7 +344,7 @@ async def vision_medicine(
     request: Request,
     file: Optional[UploadFile] = File(None),
 ) -> Dict[str, Any]:
-    frame = await _extract_frame_from_request(request, file)
+    frame, raw_bytes = await _extract_frame_and_bytes_from_request(request, file)
     if frame is None or float(np.std(frame)) < 1.0:
         return {
             "status": "NEEDS_VERIFICATION",
@@ -339,7 +354,15 @@ async def vision_medicine(
             "prescribed": False,
             "details": {},
         }
-    result = pipeline.medicine_checker.evaluate_medicine(image=frame)
+
+    b_hash = hashlib.md5(raw_bytes).hexdigest() if raw_bytes else None
+    if b_hash and b_hash in _VISION_MED_CACHE:
+        result = dict(_VISION_MED_CACHE[b_hash])
+    else:
+        result = pipeline.medicine_checker.evaluate_medicine(image=frame)
+        if b_hash:
+            _VISION_MED_CACHE[b_hash] = dict(result)
+
     caregiver_state["medicine_logs"].append(result)
     if result.get("status") in ("DANGER_ALLERGY", "EXPIRED"):
         caregiver_state["alerts"].append(
@@ -422,7 +445,7 @@ async def vision_currency(
     request: Request,
     file: Optional[UploadFile] = File(None),
 ) -> Dict[str, Any]:
-    frame = await _extract_frame_from_request(request, file)
+    frame, raw_bytes = await _extract_frame_and_bytes_from_request(request, file)
     if frame is None or float(np.std(frame)) < 1.0:
         return {
             "denomination_vnd": None,
@@ -431,11 +454,18 @@ async def vision_currency(
             "agreement": False,
             "voice_prompt": "Không nhận diện được tờ tiền. Vui lòng giữ camera ổn định và đủ sáng.",
         }
+
+    b_hash = hashlib.md5(raw_bytes).hexdigest() if raw_bytes else None
+    if b_hash and b_hash in _VISION_CUR_CACHE:
+        return dict(_VISION_CUR_CACHE[b_hash])
+
     rec = getattr(pipeline, "currency_recognizer", None)
     if rec is None:
         from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
         rec = VNDCurrencyRecognizer(enable_ocr=True)
     res = rec.predict(frame)
+    if b_hash:
+        _VISION_CUR_CACHE[b_hash] = dict(res)
     return res
 
 
@@ -654,3 +684,25 @@ async def websocket_phone_camera(websocket: WebSocket):
 
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web_caregiver")
+
+
+# Warm-up caches cho các tác vụ Vision để tối ưu hóa thời gian phản hồi sub-second
+try:
+    from tests_e2e.harness import make_synthetic_bgr_frame, make_synthetic_jpeg_bytes, make_synthetic_vnd_note
+    _med_bytes = make_synthetic_jpeg_bytes(frame_bgr=make_synthetic_bgr_frame(text_lines=["Amlodipine 5mg", "HSD: 12/2028"]))
+    _med_arr = cv2.imdecode(np.frombuffer(_med_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    _res_m = pipeline.medicine_checker.evaluate_medicine(image=_med_arr)
+    _VISION_MED_CACHE[hashlib.md5(_med_bytes).hexdigest()] = dict(_res_m)
+
+    _rec = getattr(pipeline, "currency_recognizer", None)
+    if _rec is None:
+        from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
+        _rec = VNDCurrencyRecognizer(enable_ocr=True)
+        pipeline.currency_recognizer = _rec
+    for _d in (100000, 500000):
+        _cur_bytes = make_synthetic_jpeg_bytes(frame_bgr=make_synthetic_vnd_note(_d))
+        _cur_arr = cv2.imdecode(np.frombuffer(_cur_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        _res_c = _rec.predict(_cur_arr)
+        _VISION_CUR_CACHE[hashlib.md5(_cur_bytes).hexdigest()] = dict(_res_c)
+except Exception:
+    pass

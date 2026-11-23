@@ -1,18 +1,20 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>nckh-EchoCaree Caregiver — Dashboard Người Giám Hộ</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
+
 <body>
   <header class="topbar">
     <div class="brand">
       <div class="brand-icon" aria-hidden="true">EC</div>
       <div>
         <h1>nckh-EchoCaree Caregiver</h1>
-        <p class="subtitle">Theo dõi Lối sống, Thuốc &amp; Smart SOS (Dữ liệu động từ JSON/WebSocket)</p>
+        <p class="subtitle">Cảnh báo, thuốc, vật cản và trạng thái người dùng</p>
       </div>
     </div>
 
@@ -22,13 +24,12 @@
     </div>
   </header>
 
-  <!-- Thanh điều hướng Tab gọn gàng (Responsive Mobile & Desktop) -->
+  <!-- Thanh điều hướng Tab gọn gàng (Phạm vi demo 30/11) -->
   <nav class="tabbar" aria-label="Điều hướng phân hệ">
     <button class="tab-btn active" data-tab="overview" type="button">Tổng quan</button>
-    <button class="tab-btn" data-tab="lifestyle" type="button">Lối sống</button>
     <button class="tab-btn" data-tab="medicine" type="button">Thuốc &amp; Y tế</button>
     <button class="tab-btn" data-tab="camera" type="button">Camera AI</button>
-    <button class="tab-btn" data-tab="logs" type="button">Nhật ký &amp; Test</button>
+    <button class="tab-btn" data-tab="logs" type="button">Nhật ký &amp; Demo</button>
   </nav>
 
   <main class="container">
@@ -52,6 +53,10 @@
 
     <!-- TAB 1: TỔNG QUAN -->
     <section id="tab-overview" class="tab-panel active">
+      <div class="overview-intro">
+        <strong>Ưu tiên xử lý cảnh báo trước.</strong>
+        <span>Trạng thái kết nối và nhãn dữ liệu giúp phân biệt sự kiện thật với dữ liệu demo.</span>
+      </div>
       <div class="kpi-grid">
         <article class="card kpi-card">
           <span class="kpi-label">Trạng thái</span>
@@ -59,14 +64,14 @@
           <span id="kpiStatusSub" class="kpi-sub">Đang tải...</span>
         </article>
         <article class="card kpi-card">
-          <span class="kpi-label">Vận động hôm nay</span>
-          <strong id="kpiDistance" class="kpi-value">0.00 km</strong>
-          <span id="kpiStepsSub" class="kpi-sub">0 bước</span>
+          <span class="kpi-label">Bản đồ nhà (JSON)</span>
+          <strong id="kpiMapStatus" class="kpi-value">--</strong>
+          <span id="kpiMapSub" class="kpi-sub">Đang kiểm tra map...</span>
         </article>
         <article class="card kpi-card">
-          <span class="kpi-label">Giờ thức dậy</span>
-          <strong id="kpiWakeup" class="kpi-value">--:--</strong>
-          <span id="kpiWakeupSub" class="kpi-sub">Đang tải...</span>
+          <span class="kpi-label">Luồng thiết bị</span>
+          <strong id="kpiFreshness" class="kpi-value">Chưa có stream</strong>
+          <span id="kpiFreshnessSub" class="kpi-sub">Chưa nhận khung hình camera</span>
         </article>
         <article class="card kpi-card">
           <span class="kpi-label">Tuân thủ thuốc</span>
@@ -75,49 +80,31 @@
         </article>
       </div>
 
-      <div class="two-col">
+      <div class="two-col overview-priority-grid">
         <article class="card">
           <div class="card-header">
             <div>
-              <h2>Vị trí GPS gần nhất</h2>
-              <p class="card-desc">Cập nhật tự động từ điện thoại qua /ws/sensors</p>
+              <h2>Cảnh báo cần chú ý</h2>
+              <p class="card-desc">Sự kiện mới nhất và trạng thái xử lý</p>
             </div>
-            <a id="gpsMapLink" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener">Mở bản đồ</a>
+          </div>
+          <div id="overviewAlertsList" class="list-stack"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Vị trí gần nhất</h2>
+              <p class="card-desc">Vị trí GPS được gửi từ điện thoại</p>
+            </div>
+            <a id="gpsMapLink" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener">Mở bản
+              đồ</a>
           </div>
           <div class="gps-box">
             <strong id="gpsCoords">Chưa có tín hiệu GPS</strong>
           </div>
         </article>
-
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2>Cảnh báo gần nhất</h2>
-              <p class="card-desc">Các sự kiện cần chú ý mới ghi nhận</p>
-            </div>
-          </div>
-          <div id="overviewAlertsList" class="list-stack"></div>
-        </article>
       </div>
-    </section>
-
-    <!-- TAB 2: LỐI SỐNG & BIỂU ĐỒ -->
-    <section id="tab-lifestyle" class="tab-panel">
-      <article class="card">
-        <div class="card-header">
-          <div>
-            <h2>Biểu đồ Vận động 7 ngày</h2>
-            <p class="card-desc">Dữ liệu động từ snapshot JSON &amp; luồng cảm biến</p>
-          </div>
-          <span id="pyodBadge" class="badge badge-neutral">PyOD: Chưa nạp</span>
-        </div>
-        <div id="lifestyleChart" class="chart-container"></div>
-        <div class="chart-legend">
-          <span><i class="dot dot-normal"></i> Bình thường</span>
-          <span><i class="dot dot-low"></i> Bất thường</span>
-          <span><i class="line-goal"></i> Mục tiêu (2.0 km)</span>
-        </div>
-      </article>
     </section>
 
     <!-- TAB 3: THUỐC & HỒ SƠ Y TẾ -->
@@ -168,16 +155,14 @@
         <article class="card simulator-card">
           <div class="card-header">
             <div>
-              <h2>Công cụ Test &amp; Trưng bày Demo</h2>
-              <p class="card-desc">Gửi sự kiện tới Backend FastAPI và lưu vào file JSON</p>
+              <h2>Công cụ mô phỏng sự kiện</h2>
+              <p class="card-desc">Chỉ dùng để diễn tập; các nút bên dưới không đại diện cho dữ liệu/sự cố thật.</p>
             </div>
             <button id="btnResetDemo" class="btn btn-secondary btn-sm" type="button">Reset dữ liệu</button>
           </div>
           <div class="sim-buttons">
-            <button id="simWalk" class="btn btn-secondary" type="button">+500 bước đi bộ</button>
-            <button id="simInactivity" class="btn btn-warning" type="button">Bất động 190 phút</button>
-            <button id="simAllergyMed" class="btn btn-danger-outline" type="button">Quét thuốc dị ứng</button>
-            <button id="simFallSos" class="btn btn-danger" type="button">Giả lập Té ngã (SOS)</button>
+            <button id="simAllergyMed" class="btn btn-danger-outline" type="button">Quét thuốc dị ứng (Demo)</button>
+            <button id="simFallSos" class="btn btn-danger" type="button">Giả lập SOS khẩn cấp (Demo)</button>
           </div>
           <h3 class="section-mini-title">Nhật ký Cảnh báo hệ thống</h3>
           <div id="alertsList" class="list-stack scroll-box"></div>
@@ -197,24 +182,31 @@
           </div>
 
           <div class="camera-mode-box" style="margin-bottom: 16px;">
-            <label for="cameraTaskSelect" style="font-weight: 600; display: block; margin-bottom: 6px;">Chế độ kiểm thử:</label>
-            <select id="cameraTaskSelect" class="form-select" style="width: 100%; padding: 8px 12px; border-radius: 6px; background: #1e293b; color: #f8fafc; border: 1px solid #334155; margin-bottom: 10px;">
+            <label for="cameraTaskSelect" style="font-weight: 600; display: block; margin-bottom: 6px;">Chế độ kiểm
+              thử:</label>
+            <select id="cameraTaskSelect" class="form-select"
+              style="width: 100%; padding: 8px 12px; border-radius: 6px; background: #1e293b; color: #f8fafc; border: 1px solid #334155; margin-bottom: 10px;">
               <option value="auto">Bộ não tự động (Context Brain Auto - Active Perception)</option>
               <option value="medicine">Thuốc &amp; Đơn thuốc (Medicine)</option>
               <option value="obstacles">Vật cản &amp; Khoảng cách mét (Obstacles / Depth)</option>
               <option value="currency">Tiền Polymer VNĐ (Currency)</option>
             </select>
             <div style="display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: #cbd5e1;">
-              <input type="checkbox" id="chkAutoPerception" style="width: 18px; height: 18px; accent-color: #3b82f6; cursor: pointer;" checked />
-              <label for="chkAutoPerception" style="cursor: pointer; font-weight: 600;">Nhận diện chủ động liên tục (Active Continuous Loop - Tự quét không cần bấm nút)</label>
+              <input type="checkbox" id="chkAutoPerception"
+                style="width: 18px; height: 18px; accent-color: #3b82f6; cursor: pointer;" checked />
+              <label for="chkAutoPerception" style="cursor: pointer; font-weight: 600;">Nhận diện chủ động liên tục
+                (Active Continuous Loop - Tự quét không cần bấm nút)</label>
             </div>
           </div>
 
           <div class="camera-source-box">
             <h3 style="font-size: 0.95rem; margin-top: 0;">1. Nguồn Webcam trực tiếp</h3>
-            <div style="background: #020617; border-radius: 8px; overflow: hidden; margin-bottom: 12px; min-height: 200px; display: flex; align-items: center; justify-content: center; position: relative;">
-              <video id="cameraVideo" autoplay playsinline muted style="width: 100%; max-height: 280px; object-fit: contain; background: #000;"></video>
-              <canvas id="cameraOverlayCanvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5;"></canvas>
+            <div
+              style="background: #020617; border-radius: 8px; overflow: hidden; margin-bottom: 12px; min-height: 200px; display: flex; align-items: center; justify-content: center; position: relative;">
+              <video id="cameraVideo" autoplay playsinline muted
+                style="width: 100%; max-height: 280px; object-fit: contain; background: #000;"></video>
+              <canvas id="cameraOverlayCanvas"
+                style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5;"></canvas>
               <canvas id="cameraCanvas" style="display: none;"></canvas>
             </div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px;">
@@ -225,7 +217,8 @@
 
             <h3 style="font-size: 0.95rem;">2. Hoặc Tải ảnh lên từ máy</h3>
             <div style="margin-bottom: 12px;">
-              <input type="file" id="cameraFileInput" accept="image/*" style="display: block; margin-bottom: 8px; font-size: 0.9rem;" />
+              <input type="file" id="cameraFileInput" accept="image/*"
+                style="display: block; margin-bottom: 8px; font-size: 0.9rem;" />
               <button id="btnUploadAnalyze" class="btn btn-secondary" type="button">Tải ảnh &amp; Phân tích</button>
             </div>
           </div>
@@ -238,18 +231,22 @@
               <p class="card-desc">Phản hồi chi tiết từ ML Core &amp; Trợ lý ảo</p>
             </div>
           </div>
-          <div id="cameraResultStatus" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <div id="cameraResultStatus"
+            style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
             <span id="cameraStatusBadge" class="badge badge-neutral">Chưa có kết quả</span>
             <span id="telemetryFps" class="badge badge-safe">0.0 FPS</span>
           </div>
 
           <!-- Realtime Telemetry HUD Panel -->
-          <div id="telemetryHud" style="background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px 14px; margin-bottom: 14px;">
+          <div id="telemetryHud"
+            style="background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px 14px; margin-bottom: 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <span style="font-size: 0.8rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Realtime Telemetry HUD</span>
+              <span style="font-size: 0.8rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Realtime
+                Telemetry HUD</span>
               <span id="telemetryBrainState" class="badge badge-safe">IDLE</span>
             </div>
-            <div style="font-family: monospace; font-size: 0.8rem; color: #cbd5e1; display: flex; flex-wrap: wrap; gap: 12px;">
+            <div
+              style="font-family: monospace; font-size: 0.8rem; color: #cbd5e1; display: flex; flex-wrap: wrap; gap: 12px;">
               <span>Gate: <strong id="latGate" style="color: #60a5fa;">--</strong> ms</span>
               <span>Vision: <strong id="latVis" style="color: #34d399;">--</strong> ms</span>
               <span>Depth: <strong id="latDep" style="color: #fbbf24;">--</strong> ms</span>
@@ -257,7 +254,10 @@
               <span>Total: <strong id="latTot" style="color: #a78bfa;">--</strong> ms</span>
             </div>
           </div>
-          <div id="cameraResultBox" class="list-stack scroll-box" style="background: #020617; padding: 14px; border-radius: 8px; font-family: monospace; font-size: 0.88rem; color: #93c5fd; min-height: 220px; white-space: pre-wrap;">Chưa thực hiện kiểm thử. Chọn chế độ rồi bấm [Bật camera] -&gt; [Chụp &amp; Phân tích] hoặc [Tải ảnh &amp; Phân tích].</div>
+          <div id="cameraResultBox" class="list-stack scroll-box"
+            style="background: #020617; padding: 14px; border-radius: 8px; font-family: monospace; font-size: 0.88rem; color: #93c5fd; min-height: 220px; white-space: pre-wrap;">
+            Chưa thực hiện kiểm thử. Chọn chế độ rồi bấm [Bật camera] -&gt; [Chụp &amp; Phân tích] hoặc [Tải ảnh &amp;
+            Phân tích].</div>
         </article>
       </div>
     </section>
@@ -265,4 +265,5 @@
 
   <script src="./app.js"></script>
 </body>
+
 </html>

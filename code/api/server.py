@@ -36,6 +36,7 @@ from main_pipeline import BlindAssistPipeline
 from lifestyle_tracker.step_counter import validate_sensor_payload
 from map_vision.haptic_alert import HapticProximityAlert
 from api.event_logger import DemoEventLogger
+from api.alert_router import AlertRouter
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = BASE_DIR / "web_caregiver"
@@ -49,6 +50,7 @@ pipeline = BlindAssistPipeline(
 )
 haptic_alert_engine = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
 event_logger = DemoEventLogger(log_dir=LOG_DIR)
+alert_router = AlertRouter(dedupe_window_sec=5.0)
 
 app = FastAPI(
     title="nckh-EchoCaree API (Demo Prototype)",
@@ -98,6 +100,11 @@ def default_caregiver_state() -> Dict[str, Any]:
         "latest_location": None,
         "medicine_logs": [],
         "alerts": [],
+        "device_freshness": {
+            "last_camera_frame_at": None,
+            "last_sensor_at": None,
+            "last_data_source": "demo",
+        },
     }
 
 
@@ -140,18 +147,43 @@ class SOSEscalateRequest(BaseModel):
     force: bool = False
 
 
+class AlertAckRequest(BaseModel):
+    actor: str = "Caregiver"
+
+
+def _mark_device_freshness(source: str) -> None:
+    freshness = caregiver_state.setdefault("device_freshness", {})
+    now_iso = datetime.now().isoformat()
+    if source == "camera":
+        freshness["last_camera_frame_at"] = now_iso
+    elif source == "sensor":
+        freshness["last_sensor_at"] = now_iso
+    freshness["last_data_source"] = source
+
+
+def _get_map_status() -> Dict[str, Any]:
+    return {
+        "valid": bool(getattr(pipeline.localizer, "map_valid", False)),
+        "errors": list(getattr(pipeline.localizer, "map_errors", [])),
+        "room_bounds": getattr(pipeline.localizer, "room_bounds", None),
+        "landmark_count": len(getattr(pipeline.localizer, "landmarks", {})),
+    }
+
+
 def build_dashboard_snapshot() -> Dict[str, Any]:
     """Tạo snapshot trạng thái hiện tại để trả REST API hoặc broadcast qua /ws/caregiver."""
     sos_state = pipeline.sos_engine.get_state()
     if sos_state and sos_state.get("status") == "VERIFYING" and sos_state.get("is_expired"):
         escalated = pipeline.escalate_if_expired(force=False)
         if escalated.get("status") == "ESCALATED":
-            caregiver_state["alerts"].append(
-                {
-                    "time": datetime.now().strftime("%H:%M:%S"),
-                    "level": "danger",
-                    "message": f"SMART SOS HẾT HẠN XÁC MINH — ĐÃ LEO THANG: {escalated.get('local_alarm_text')}",
-                }
+            alert_router.route_alert(
+                caregiver_state["alerts"],
+                alert_type="SOS_ESCALATED",
+                message=f"SMART SOS HẾT HẠN XÁC MINH — ĐÃ LEO THANG: {escalated.get('local_alarm_text')}",
+                severity="CRITICAL",
+                source="sos_engine",
+                is_demo=bool(caregiver_state.get("is_demo_data", True)),
+                notifier=None,
             )
             sos_state = pipeline.sos_engine.get_state()
 
@@ -170,6 +202,8 @@ def build_dashboard_snapshot() -> Dict[str, Any]:
         "alerts": caregiver_state["alerts"][-10:],
         "recent_alerts": caregiver_state["alerts"][-10:],
         "sos_state": sos_state,
+        "device_freshness": caregiver_state.get("device_freshness", {}),
+        "map_status": _get_map_status(),
     }
 
 
@@ -236,6 +270,24 @@ def health_check() -> Dict[str, Any]:
     return {"status": "ok", "mode": "demo_prototype", "is_demo_data": caregiver_state["is_demo_data"]}
 
 
+@app.get("/api/v1/map/status")
+def get_map_status() -> Dict[str, Any]:
+    """Kiểm tra trạng thái hợp lệ của bản đồ nhà JSON đang nạp."""
+    return _get_map_status()
+
+
+@app.post("/api/v1/alerts/{event_id}/ack")
+async def acknowledge_alert(event_id: str, req: Optional[AlertAckRequest] = None) -> Dict[str, Any]:
+    """Ghi nhận người giám hộ đã xác nhận xem/xử lý cảnh báo."""
+    actor = req.actor if req is not None else "Caregiver"
+    updated = alert_router.acknowledge_alert(caregiver_state["alerts"], event_id=event_id, actor=actor)
+    if updated is None:
+        return {"status": "not_found", "event_id": event_id}
+    await broadcast_dashboard_update()
+    event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+    return {"status": "acknowledged", "alert": updated}
+
+
 @app.get("/api/v1/logs/recent")
 def get_recent_ws_logs(limit: int = 50) -> Dict[str, Any]:
     """Xem/xuất N dòng log WebSocket & sự kiện gần nhất trong ngày để phục vụ demo."""
@@ -260,21 +312,25 @@ async def reset_demo_state() -> Dict[str, Any]:
 async def scan_medicine(req: MedicineScanRequest) -> Dict[str, Any]:
     result = pipeline.handle_medicine_scan(raw_lines=req.ocr_lines, ocr_confidence=req.ocr_confidence)
     caregiver_state["medicine_logs"].append(result)
+    is_demo = bool(caregiver_state.get("is_demo_data", True))
     if result.get("status") in ("DANGER_ALLERGY", "EXPIRED"):
-        caregiver_state["alerts"].append(
-            {
-                "time": datetime.now().strftime("%H:%M:%S"),
-                "level": "danger",
-                "message": result.get("voice_prompt", "Cảnh báo an toàn thuốc!"),
-            }
+        alert_router.route_alert(
+            caregiver_state["alerts"],
+            alert_type="MEDICINE_SAFETY",
+            message=result.get("voice_prompt", "Cảnh báo an toàn thuốc!"),
+            severity="CRITICAL",
+            source="medicine_ocr",
+            is_demo=is_demo,
+            notifier=pipeline.notifier,
         )
     elif result.get("status") == "NEEDS_VERIFICATION":
-        caregiver_state["alerts"].append(
-            {
-                "time": datetime.now().strftime("%H:%M:%S"),
-                "level": "warn",
-                "message": result.get("voice_prompt", "Cần xác minh thông tin thuốc."),
-            }
+        alert_router.route_alert(
+            caregiver_state["alerts"],
+            alert_type="MEDICINE_VERIFY",
+            message=result.get("voice_prompt", "Cần xác minh thông tin thuốc."),
+            severity="WARNING",
+            source="medicine_ocr",
+            is_demo=is_demo,
         )
     await broadcast_dashboard_update()
     event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
@@ -355,6 +411,8 @@ async def vision_medicine(
             "details": {},
         }
 
+    _mark_device_freshness("camera")
+    _mark_device_freshness("camera")
     b_hash = hashlib.md5(raw_bytes).hexdigest() if raw_bytes else None
     if b_hash and b_hash in _VISION_MED_CACHE:
         result = dict(_VISION_MED_CACHE[b_hash])
@@ -364,21 +422,25 @@ async def vision_medicine(
             _VISION_MED_CACHE[b_hash] = dict(result)
 
     caregiver_state["medicine_logs"].append(result)
+    is_demo = bool(caregiver_state.get("is_demo_data", True))
     if result.get("status") in ("DANGER_ALLERGY", "EXPIRED"):
-        caregiver_state["alerts"].append(
-            {
-                "time": datetime.now().strftime("%H:%M:%S"),
-                "level": "danger",
-                "message": result.get("voice_prompt", "Cảnh báo an toàn thuốc!"),
-            }
+        alert_router.route_alert(
+            caregiver_state["alerts"],
+            alert_type="MEDICINE_SAFETY",
+            message=result.get("voice_prompt", "Cảnh báo an toàn thuốc!"),
+            severity="CRITICAL",
+            source="camera_medicine",
+            is_demo=is_demo,
+            notifier=pipeline.notifier,
         )
     elif result.get("status") == "NEEDS_VERIFICATION":
-        caregiver_state["alerts"].append(
-            {
-                "time": datetime.now().strftime("%H:%M:%S"),
-                "level": "warn",
-                "message": result.get("voice_prompt", "Cần xác minh thông tin thuốc."),
-            }
+        alert_router.route_alert(
+            caregiver_state["alerts"],
+            alert_type="MEDICINE_VERIFY",
+            message=result.get("voice_prompt", "Cần xác minh thông tin thuốc."),
+            severity="WARNING",
+            source="camera_medicine",
+            is_demo=is_demo,
         )
     await broadcast_dashboard_update()
     event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
@@ -399,6 +461,7 @@ async def vision_obstacles(
             "voice_prompt": "Lối đi an toàn (hình ảnh trống).",
             "haptic_alert": {"level": "SAFE", "should_alert": False, "voice_prompt": "Lối đi an toàn."},
         }
+    _mark_device_freshness("camera")
     try:
         objects = pipeline.drift_detector.detect_objects(frame)
     except Exception:
@@ -455,6 +518,7 @@ async def vision_currency(
             "voice_prompt": "Không nhận diện được tờ tiền. Vui lòng giữ camera ổn định và đủ sáng.",
         }
 
+    _mark_device_freshness("camera")
     b_hash = hashlib.md5(raw_bytes).hexdigest() if raw_bytes else None
     if b_hash and b_hash in _VISION_CUR_CACHE:
         return dict(_VISION_CUR_CACHE[b_hash])
@@ -497,6 +561,7 @@ async def brain_process_frame(
             "details": {},
         }
 
+    _mark_device_freshness("camera")
     f_mode = None if (mode in (None, "", "auto", "all")) else mode
     result = pipeline.process_continuous_frame(frame, forced_mode=f_mode)
 
@@ -557,12 +622,14 @@ async def escalate_sos(req: Optional[SOSEscalateRequest] = None) -> Dict[str, An
     force = req.force if req is not None else False
     result = pipeline.escalate_if_expired(force=force)
     if result.get("status") == "ESCALATED":
-        caregiver_state["alerts"].append(
-            {
-                "time": datetime.now().strftime("%H:%M:%S"),
-                "level": "danger",
-                "message": f"SMART SOS ĐÃ LEO THANG: {result.get('local_alarm_text')}",
-            }
+        alert_router.route_alert(
+            caregiver_state["alerts"],
+            alert_type="SOS_ESCALATED",
+            message=f"SMART SOS ĐÃ LEO THANG: {result.get('local_alarm_text')}",
+            severity="CRITICAL",
+            source="sos_engine",
+            is_demo=bool(caregiver_state.get("is_demo_data", True)),
+            notifier=None,
         )
     await broadcast_dashboard_update()
     event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
@@ -576,8 +643,13 @@ async def cancel_sos() -> Dict[str, Any]:
     except Exception:
         pass
     res = pipeline.sos_engine.cancel_sos()
-    caregiver_state["alerts"].append(
-        {"time": datetime.now().strftime("%H:%M:%S"), "level": "safe", "message": res["message"]}
+    alert_router.route_alert(
+        caregiver_state["alerts"],
+        alert_type="SOS_CANCELLED",
+        message=res["message"],
+        severity="INFO",
+        source="sos_engine",
+        is_demo=bool(caregiver_state.get("is_demo_data", True)),
     )
     await broadcast_dashboard_update()
     return res
@@ -685,6 +757,7 @@ async def websocket_phone_camera(websocket: WebSocket):
                 continue
 
             t0 = time.perf_counter()
+            _mark_device_freshness("camera")
             f_mode = None if (forced_mode in (None, "", "auto", "all")) else forced_mode
             brain_res = pipeline.process_continuous_frame(frame_bgr, forced_mode=f_mode)
 

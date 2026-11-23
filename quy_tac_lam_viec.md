@@ -24,33 +24,25 @@ Tài liệu này quy định các nguyên tắc bắt buộc khi phát triển d
 - Ví dụ:
   - `**[Đức Huy] | 2026-11-21 04:30:** Cập nhật lọc nhiễu EMA trong code/lifestyle_tracker/step_counter.py (L90–L145) để giảm đếm bước giả.`
 
-## 4. Tự động Cập nhật Sơ đồ Thư mục (`tree.txt`)
-
-- Mỗi khi có thao tác **thêm, xóa, đổi tên file hoặc thư mục**, bắt buộc chạy lại lệnh:
-  ```cmd
-  tree /F /A > tree.txt
-  ```
-- Mục đích giúp AI và thành viên mới đọc nhanh cấu trúc toàn dự án mà không cần quét thủ công.
-
-## 5. Bảo mật API, Tài liệu & Dữ liệu Cá nhân (`.gitignore`)
+## 4. Bảo mật API, Tài liệu & Dữ liệu Cá nhân (`.gitignore`)
 
 - **Tuyệt đối không commit** API key, file `.env`, thông tin cá nhân thật của người dùng, hồ sơ y tế thật, hoặc dữ liệu ảnh/GPS thật lên GitHub.
 - Mọi file nhạy cảm phải được khai báo trong `.gitignore`. Chỉ commit file cấu hình mẫu dạng `*_sample.json` hoặc `.env.example`.
 
-## 6. Đồng bộ Tài liệu khi Thay đổi Tính năng
+## 5. Đồng bộ Tài liệu khi Thay đổi Tính năng
 
 - Bất kỳ khi nào **thêm, bớt hoặc chỉnh sửa** 1 tính năng, bắt buộc cập nhật đồng bộ:
   1. [README.md](./README.md) ở thư mục gốc.
   2. File tổng hợp kỹ thuật [y_tuong_vide_coding_chi_tiet.md](./y_tuong_vide_coding_chi_tiet.md).
   3. Các sơ đồ liên quan trong `docs/diagrams/`.
 
-## 7. Chống Làm việc Hời hợt (Self-Review & Phản biện ngầm)
+## 6. Chống Làm việc Hời hợt (Self-Review & Phản biện ngầm)
 
 - Trước khi chốt bất kỳ file tài liệu hoặc đoạn code nào:
   1. Tự đặt câu hỏi phản biện: *Có khả thi với nguồn lực/vật liệu hiện tại không? Có mâu thuẫn với định hướng Web–App–Lifestyle không? Có để sót nội dung cũ lỗi thời không?*
   2. Nếu thấy cấn hoặc bất ổn, sửa triệt để ngay trước khi hoàn tất.
 
-## 8. Quy tắc Bổ sung (Chuẩn kỹ thuật & Pháp lý)
+## 7. Quy tắc Bổ sung (Chuẩn kỹ thuật & Pháp lý)
 
 - **Đặt tên file/thư mục:** Dùng tiếng Anh hoặc tiếng Việt **không dấu**, viết thường dạng `snake_case` (tránh dấu cách và ký tự đặc biệt để không lỗi đường dẫn trên Windows/Linux/Git).
 - **Giấy phép Mã nguồn mở (Open-Source License):** Trước khi đưa repo GitHub nào làm core, bắt buộc kiểm tra `LICENSE` và tải `README.md` về `docs/repo_reviews/` để đánh giá. Chỉ ưu tiên **MIT, Apache-2.0, BSD, ISC**; tránh các thư viện **AGPL-3.0 / GPL-3.0** nếu dự án có hướng đóng gói thương mại.

@@ -29,6 +29,7 @@ configs/*.json
 # ------------------------------------------------------------------------------
 train_data/raw/*
 !train_data/raw/.gitkeep
+!train_data/raw/README.md
 train_data/processed/*
 !train_data/processed/.gitkeep
 train_data/archive/

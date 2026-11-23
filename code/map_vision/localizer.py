@@ -26,6 +26,7 @@ except ImportError:  # pragma: no cover
     scipy_least_squares = None  # type: ignore[assignment]
 
 from .drift_detector import _canonical_label, _is_valid_number
+from .map_converter import validate_indoor_map
 
 
 def _wrap_to_pi(rad: float) -> float:
@@ -39,15 +40,23 @@ class IndoorLandmarkLocalizer:
         self.map_path = Path(reference_map_path)
         self.landmarks: Dict[str, Tuple[float, float]] = {}
         self.room_bounds: Optional[Tuple[float, float]] = None
+        self.map_valid: bool = False
+        self.map_errors: List[str] = []
         self._load_reference_map()
 
     def _load_reference_map(self) -> None:
         if not self.map_path.exists():
+            self.map_valid = False
+            self.map_errors = [f"Không tìm thấy file bản đồ: {self.map_path}"]
             return
         try:
             data = json.loads(self.map_path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            self.map_valid = False
+            self.map_errors = [f"Lỗi đọc JSON bản đồ: {exc}"]
             return
+
+        self.map_valid, self.map_errors = validate_indoor_map(data)
 
         room_size = data.get("room_size_m")
         if isinstance(room_size, dict):

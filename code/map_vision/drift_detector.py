@@ -359,6 +359,8 @@ class MapDriftDetector:
         backend: str = "auto",
     ):
         self.reference_map_path = Path(reference_map_path)
+        self.map_valid: bool = False
+        self.map_errors: List[str] = []
         self.model_path = model_path
         self.score_threshold = _sanitize_score_threshold(score_threshold, default=0.35)
         self.max_results = _sanitize_max_results(max_results, default=10)
@@ -547,12 +549,20 @@ class MapDriftDetector:
 
     def _load_reference_objects(self) -> List[Dict[str, Any]]:
         if not self.reference_map_path.exists():
+            self.map_valid = False
+            self.map_errors = [f"Không tìm thấy file bản đồ: {self.reference_map_path}"]
             return []
         try:
             data = json.loads(self.reference_map_path.read_text(encoding="utf-8"))
         except Exception as exc:
+            self.map_valid = False
+            self.map_errors = [f"Lỗi đọc JSON bản đồ: {exc}"]
             logger.warning("Không đọc được file bản đồ %s: %s", self.reference_map_path, exc)
             return []
+        from .map_converter import validate_indoor_map
+        self.map_valid, self.map_errors = validate_indoor_map(data)
+        if not self.map_valid:
+            logger.warning("Bản đồ %s có lỗi cấu trúc: %s", self.reference_map_path, "; ".join(self.map_errors))
         self.static_labels = {
             _canonical_label(obj.get("label", ""))
             for obj in data.get("static_landmarks", [])

@@ -1,10 +1,33 @@
 const API_BASE = window.location.protocol.startsWith("http") ? "" : "http://127.0.0.1:8000";
 
 let currentState = null;
+let currentUser = null;
 let recentWsLogs = [];
 let isBackendConnected = false;
 let sosPollInterval = null;
 let caregiverSocket = null;
+let wsReconnectTimer = null;
+let toastTimer = null;
+let profileFormDirty = false;
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function showToast(message, type = "info") {
+  const box = document.getElementById("toastBox");
+  if (!box) return;
+  box.textContent = message;
+  box.className = `toast ${type === "error" ? "toast-error" : type === "safe" ? "toast-safe" : ""}`;
+  box.classList.remove("hidden");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.classList.add("hidden"), 3500);
+}
 
 function updateConnectionBadge(connected, isDemoData = true, source = "API") {
   const badge = document.getElementById("connectionBadge");
@@ -14,11 +37,179 @@ function updateConnectionBadge(connected, isDemoData = true, source = "API") {
     badge.className = "badge badge-danger";
     return;
   }
-  badge.textContent = isDemoData ? `Kết nối • Dữ liệu mô phỏng (${source})` : `Kết nối • Đang nhận dữ liệu (${source})`;
+  badge.textContent = isDemoData
+    ? `Kết nối • Dữ liệu mô phỏng (${source})`
+    : `Kết nối • Đang nhận dữ liệu (${source})`;
   badge.className = isDemoData ? "badge badge-warn" : "badge badge-safe";
 }
 
-// Điều hướng Tab gọn gàng
+function updateAuthUI() {
+  const overlay = document.getElementById("authOverlay");
+  const userBadge = document.getElementById("userAuthBadge");
+  const btnLogout = document.getElementById("btnLogout");
+  const btnOpenAuth = document.getElementById("btnOpenAuth");
+
+  if (currentUser) {
+    overlay?.classList.add("hidden");
+    if (userBadge) {
+      userBadge.textContent = `${currentUser.full_name} (@${currentUser.username})`;
+      userBadge.classList.remove("hidden");
+    }
+    btnLogout?.classList.remove("hidden");
+    btnOpenAuth?.classList.add("hidden");
+  } else {
+    overlay?.classList.remove("hidden");
+    userBadge?.classList.add("hidden");
+    btnLogout?.classList.add("hidden");
+    btnOpenAuth?.classList.remove("hidden");
+  }
+}
+
+function showAuthError(msg) {
+  const box = document.getElementById("authErrorBox");
+  if (!box) return;
+  if (!msg) {
+    box.classList.add("hidden");
+    box.textContent = "";
+    return;
+  }
+  box.textContent = msg;
+  box.classList.remove("hidden");
+}
+
+function switchAuthMode(mode) {
+  const isReg = mode === "register";
+  document.getElementById("tabBtnLogin")?.classList.toggle("active", !isReg);
+  document.getElementById("tabBtnRegister")?.classList.toggle("active", isReg);
+  document.getElementById("loginForm")?.classList.toggle("hidden", isReg);
+  document.getElementById("registerForm")?.classList.toggle("hidden", !isReg);
+  showAuthError("");
+}
+
+document.querySelectorAll(".auth-tab").forEach((btn) => {
+  btn.addEventListener("click", () => switchAuthMode(btn.dataset.authMode));
+});
+document.getElementById("btnOpenAuth")?.addEventListener("click", () => {
+  document.getElementById("authOverlay")?.classList.remove("hidden");
+});
+
+async function checkAuthSession() {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/auth/me`, { credentials: "include" });
+    if (res.ok) {
+      const data = await res.json();
+      currentUser = data.user || null;
+    } else {
+      currentUser = null;
+    }
+  } catch {
+    currentUser = null;
+  }
+  updateAuthUI();
+  if (currentUser) {
+    await fetchDashboard();
+    connectCaregiverWebSocket();
+  }
+}
+
+document.getElementById("loginForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showAuthError("");
+  const username = document.getElementById("loginUsername").value.trim();
+  const password = document.getElementById("loginPassword").value;
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showAuthError(data.detail || "Đăng nhập thất bại.");
+      return;
+    }
+    currentUser = data.user;
+    profileFormDirty = false;
+    updateAuthUI();
+    showToast(`Chào mừng ${currentUser.full_name}!`, "safe");
+    await fetchDashboard();
+    connectCaregiverWebSocket();
+  } catch {
+    showAuthError("Không kết nối được tới máy chủ FastAPI.");
+  }
+});
+
+document.getElementById("registerForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showAuthError("");
+  const password = document.getElementById("regPassword").value;
+  const confirm = document.getElementById("regPasswordConfirm").value;
+  if (password !== confirm) {
+    showAuthError("Mật khẩu xác nhận không khớp.");
+    return;
+  }
+  const payload = {
+    username: document.getElementById("regUsername").value.trim(),
+    full_name: document.getElementById("regFullName").value.trim(),
+    phone: document.getElementById("regPhone").value.trim(),
+    email: document.getElementById("regEmail").value.trim() || null,
+    relationship: document.getElementById("regRelationship").value,
+    patient_name: document.getElementById("regPatientName").value.trim() || null,
+    password,
+  };
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showAuthError(data.detail || "Không thể tạo tài khoản.");
+      return;
+    }
+    currentUser = data.user;
+    profileFormDirty = false;
+    updateAuthUI();
+    showToast("Tạo tài khoản thành công! Đã liên kết thông tin người thân.", "safe");
+    await fetchDashboard();
+    connectCaregiverWebSocket();
+  } catch {
+    showAuthError("Không kết nối được tới máy chủ FastAPI.");
+  }
+});
+
+document.getElementById("btnLogout")?.addEventListener("click", async () => {
+  try {
+    await fetch(`${API_BASE}/api/v1/auth/logout`, { method: "POST", credentials: "include" });
+  } catch {
+    // Ignore network error on logout
+  }
+  currentUser = null;
+  currentState = null;
+  profileFormDirty = false;
+  stopCamera();
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (caregiverSocket) {
+    caregiverSocket.onclose = null;
+    caregiverSocket.close();
+    caregiverSocket = null;
+  }
+  if (sosPollInterval) {
+    clearInterval(sosPollInterval);
+    sosPollInterval = null;
+  }
+  updateAuthUI();
+  renderAll();
+  showToast("Đã đăng xuất an toàn.", "info");
+});
+
+// Điều hướng Tab
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -27,7 +218,7 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     const target = document.getElementById(`tab-${btn.dataset.tab}`);
     if (target) target.classList.add("active");
     if (btn.dataset.tab === "logs") fetchRecentLogs();
-    if (btn.dataset.tab === "camera" && window.performance && typeof window.performance.clearResourceTimings === "function") {
+    if (btn.dataset.tab === "camera" && window.performance?.clearResourceTimings) {
       window.performance.clearResourceTimings();
     }
   });
@@ -35,9 +226,13 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 
 async function fetchDashboard() {
   try {
-    const res = await fetch(`${API_BASE}/api/v1/caregiver/dashboard`);
+    const res = await fetch(`${API_BASE}/api/v1/caregiver/dashboard`, { credentials: "include" });
     if (!res.ok) throw new Error("API error");
     currentState = await res.json();
+    if (currentState.current_user) {
+      currentUser = currentState.current_user;
+      updateAuthUI();
+    }
     isBackendConnected = true;
     updateConnectionBadge(true, currentState.is_demo_data, "API");
   } catch {
@@ -51,7 +246,7 @@ async function fetchDashboard() {
 async function fetchRecentLogs() {
   if (!isBackendConnected) return;
   try {
-    const res = await fetch(`${API_BASE}/api/v1/logs/recent?limit=30`);
+    const res = await fetch(`${API_BASE}/api/v1/logs/recent?limit=30`, { credentials: "include" });
     if (!res.ok) return;
     const data = await res.json();
     recentWsLogs = data.logs || [];
@@ -62,7 +257,8 @@ async function fetchRecentLogs() {
 }
 
 function connectCaregiverWebSocket() {
-  if (!window.location.protocol.startsWith("http")) return;
+  if (!currentUser || !window.location.protocol.startsWith("http")) return;
+  if (caregiverSocket && caregiverSocket.readyState <= WebSocket.OPEN) return;
   const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${wsProto}//${window.location.host}/ws/caregiver`;
 
@@ -77,7 +273,7 @@ function connectCaregiverWebSocket() {
           updateConnectionBadge(true, currentState.is_demo_data, "WebSocket");
           syncSosPolling();
           renderAll();
-          if (document.getElementById("tab-logs").classList.contains("active")) {
+          if (document.getElementById("tab-logs")?.classList.contains("active")) {
             fetchRecentLogs();
           }
         }
@@ -87,7 +283,12 @@ function connectCaregiverWebSocket() {
     };
     caregiverSocket.onclose = () => {
       caregiverSocket = null;
-      setTimeout(connectCaregiverWebSocket, 3000);
+      if (currentUser && !wsReconnectTimer) {
+        wsReconnectTimer = setTimeout(() => {
+          wsReconnectTimer = null;
+          connectCaregiverWebSocket();
+        }, 3000);
+      }
     };
   } catch {
     caregiverSocket = null;
@@ -106,13 +307,16 @@ function syncSosPolling() {
 
 function renderAll() {
   if (!currentState) {
-    document.getElementById("kpiStatus").textContent = "Chưa kết nối";
-    document.getElementById("kpiStatus").className = "kpi-value status-danger";
-    document.getElementById("kpiStatusSub").textContent = "Hãy bật uvicorn server để nạp dữ liệu động từ JSON.";
+    const kpiEl = document.getElementById("kpiStatus");
+    if (kpiEl) {
+      kpiEl.textContent = "Chưa kết nối";
+      kpiEl.className = "kpi-value status-danger";
+    }
+    const subEl = document.getElementById("kpiStatusSub");
+    if (subEl) subEl.textContent = "Hãy đăng nhập hoặc bật uvicorn server.";
     return;
   }
   renderKPIs();
-  renderLifestyleChart();
   renderProfileAndGPS();
   renderMedicineSection();
   renderAlerts();
@@ -121,12 +325,10 @@ function renderAll() {
 
 function renderKPIs() {
   const life = currentState.latest_lifestyle || {};
-  const steps = currentState.step_counter?.total_steps ?? 0;
-  const dist = Number(life.distance_km ?? 0).toFixed(2);
   const medRate = Math.round((life.medication_adherence_rate ?? 1.0) * 100);
 
   const kpiStatus = document.getElementById("kpiStatus");
-  const hasSos = Boolean(currentState.sos_state);
+  const hasSos = Boolean(currentState.sos_state && currentState.sos_state.status);
   if (!isBackendConnected) {
     kpiStatus.textContent = "Mất kết nối";
     kpiStatus.className = "kpi-value status-danger";
@@ -197,44 +399,18 @@ function renderKPIs() {
   document.getElementById("kpiMedSub").textContent = `${dangerMeds} cần lưu ý`;
 }
 
-function renderLifestyleChart() {
-  const container = document.getElementById("lifestyleChart");
-  if (!container) return;
-  const history = currentState.lifestyle_history_7d || [];
-  if (!history.length) {
-    container.innerHTML = "<p class='card-desc'>Chưa có dữ liệu lịch sử 7 ngày.</p>";
-    return;
-  }
-  const maxVal = Math.max(3.0, ...history.map((d) => d.distance_km));
-  const width = 560;
-  const height = 200;
-  const padBottom = 28;
-  const chartH = height - padBottom - 16;
-  const barW = 42;
-  const gap = (width - history.length * barW) / (history.length + 1);
-  const goalY = 16 + chartH - (2.0 / maxVal) * chartH;
-
-  let barsSvg = "";
-  history.forEach((item, idx) => {
-    const barH = Math.max(4, (item.distance_km / maxVal) * chartH);
-    const x = gap + idx * (barW + gap);
-    const y = 16 + chartH - barH;
-    const fill = item.anomaly ? "#d97706" : "#2563eb";
-    barsSvg += `
-      <g>
-        <rect x="${x}" y="${y}" width="${barW}" height="${barH}" rx="6" fill="${fill}" />
-        <text x="${x + barW / 2}" y="${y - 5}" text-anchor="middle" font-size="11" fill="#334155" font-weight="600">${item.distance_km.toFixed(1)}</text>
-        <text x="${x + barW / 2}" y="${height - 8}" text-anchor="middle" font-size="12" fill="#64748b">${item.day}</text>
-      </g>
-    `;
-  });
-
-  container.innerHTML = `
-    <svg viewBox="0 0 ${width} ${height}" width="100%" height="210" role="img">
-      <line x1="0" y1="${goalY}" x2="${width}" y2="${goalY}" stroke="#16a34a" stroke-width="2" stroke-dasharray="6 4" />
-      ${barsSvg}
-    </svg>
-  `;
+function populateProfileForm(user) {
+  if (profileFormDirty) return;
+  const nameEl = document.getElementById("profFullName");
+  const ageEl = document.getElementById("profAge");
+  const bloodEl = document.getElementById("profBloodType");
+  const condEl = document.getElementById("profConditions");
+  const allergyEl = document.getElementById("profAllergies");
+  if (nameEl) nameEl.value = user.full_name || "";
+  if (ageEl) ageEl.value = user.age || "";
+  if (bloodEl && user.blood_type) bloodEl.value = user.blood_type;
+  if (condEl) condEl.value = (user.chronic_conditions || []).join(", ");
+  if (allergyEl) allergyEl.value = (user.allergies || []).join(", ");
 }
 
 function renderProfileAndGPS() {
@@ -243,18 +419,19 @@ function renderProfileAndGPS() {
   const allergies = (user.allergies || []).join(", ") || "Không";
 
   document.getElementById("medicalProfileBox").innerHTML = `
-    <div><strong>Họ tên:</strong> ${user.full_name || "N/A"}</div>
-    <div><strong>Tuổi / Nhóm máu:</strong> ${user.age || "--"} / <span class="badge badge-danger">${user.blood_type || "?"}</span></div>
-    <div><strong>Bệnh nền:</strong> ${conditions}</div>
-    <div><strong>Dị ứng:</strong> <strong style="color: var(--danger)">${allergies}</strong></div>
+    <div><strong>Họ tên:</strong> ${escapeHtml(user.full_name || "N/A")}</div>
+    <div><strong>Tuổi / Nhóm máu:</strong> ${escapeHtml(user.age || "--")} / <span class="badge badge-danger">${escapeHtml(user.blood_type || "?")}</span></div>
+    <div><strong>Bệnh nền:</strong> ${escapeHtml(conditions)}</div>
+    <div><strong>Dị ứng:</strong> <strong style="color: var(--danger)">${escapeHtml(allergies)}</strong></div>
   `;
+  populateProfileForm(user);
 
   const loc = currentState.latest_location;
   const gpsCoordsEl = document.getElementById("gpsCoords");
   const gpsLinkEl = document.getElementById("gpsMapLink");
   if (loc && typeof loc.lat === "number" && typeof loc.lng === "number") {
     gpsCoordsEl.textContent = `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`;
-    gpsLinkEl.href = `https://maps.google.com/?q=${loc.lat},${loc.lng}`;
+    gpsLinkEl.href = `https://maps.google.com/?q=${encodeURIComponent(loc.lat)},${encodeURIComponent(loc.lng)}`;
     gpsLinkEl.classList.remove("hidden");
   } else {
     gpsCoordsEl.textContent = "Chưa có tín hiệu GPS từ thiết bị";
@@ -262,36 +439,44 @@ function renderProfileAndGPS() {
   }
 
   const contacts = currentState.emergency_contacts_priority || [];
-  document.getElementById("contactsList").innerHTML = contacts
-    .map(
-      (c) => `
+  document.getElementById("contactsList").innerHTML =
+    contacts
+      .map(
+        (c) => `
       <div class="list-item">
         <div class="list-item-main">
-          <strong>Ưu tiên ${c.priority}: ${c.name}</strong>
-          <span class="list-item-sub">${c.phone}</span>
+          <strong>Ưu tiên ${escapeHtml(c.priority)}: ${escapeHtml(c.name)}${c.relationship ? ` (${escapeHtml(c.relationship)})` : ""}</strong>
+          <span class="list-item-sub">SĐT: ${escapeHtml(c.phone)}${c.email ? ` • Email: ${escapeHtml(c.email)}` : ""}</span>
         </div>
-        <span class="badge badge-neutral">Sẵn sàng</span>
+        <div class="list-item-actions">
+          <span class="badge badge-neutral">Sẵn sàng</span>
+          ${c.id ? `<button class="btn btn-danger-outline btn-sm btn-del-contact" type="button" data-contact-id="${escapeHtml(c.id)}">Xóa</button>` : ""}
+        </div>
       </div>
     `
-    )
-    .join("");
+      )
+      .join("") || `<div class="list-item">Chưa có liên hệ khẩn cấp nào.</div>`;
 }
 
 function renderMedicineSection() {
   const meds = currentState.user_profile?.current_medications || [];
-  document.getElementById("medScheduleList").innerHTML = meds
-    .map(
-      (m) => `
+  document.getElementById("medScheduleList").innerHTML =
+    meds
+      .map(
+        (m, idx) => `
       <div class="list-item">
         <div class="list-item-main">
-          <strong>${m.name}</strong>
-          <span class="list-item-sub">${m.dosage} • Giờ: ${(m.schedule || []).join(", ")}</span>
+          <strong>${escapeHtml(m.name)}</strong>
+          <span class="list-item-sub">${escapeHtml(m.dosage)} • Giờ: ${escapeHtml((m.schedule || []).join(", ") || "Chưa đặt")}</span>
         </div>
-        <span class="badge badge-safe">Theo đơn</span>
+        <div class="list-item-actions">
+          <span class="badge badge-safe">Theo đơn</span>
+          <button class="btn btn-danger-outline btn-sm btn-del-med" type="button" data-med-index="${idx}">Xóa</button>
+        </div>
       </div>
     `
-    )
-    .join("");
+      )
+      .join("") || `<div class="list-item">Chưa có thuốc nào trong đơn. Hãy thêm ở form phía trên.</div>`;
 
   const logs = [...(currentState.recent_medicine_logs || [])].reverse();
   const statusMap = {
@@ -305,14 +490,14 @@ function renderMedicineSection() {
   document.getElementById("medLogsList").innerHTML =
     logs
       .map((log) => {
-        const badge = statusMap[log.status] || { label: log.status, cls: "badge-neutral" };
+        const badge = statusMap[log.status] || { label: log.status || "?", cls: "badge-neutral" };
         return `
         <div class="list-item">
           <div class="list-item-main">
-            <strong>${log.medicine_name}</strong>
-            <span class="list-item-sub">${log.voice_prompt || ""}</span>
+            <strong>${escapeHtml(log.medicine_name)}</strong>
+            <span class="list-item-sub">${escapeHtml(log.voice_prompt || "")}</span>
           </div>
-          <span class="badge ${badge.cls}">${badge.label}</span>
+          <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
         </div>
       `;
       })
@@ -321,9 +506,8 @@ function renderMedicineSection() {
 
 async function acknowledgeAlert(eventId) {
   if (!eventId) return;
-  await sendAction(`/api/v1/alerts/${encodeURIComponent(eventId)}/ack`, { actor: "Caregiver" });
+  await sendAction(`/api/v1/alerts/${encodeURIComponent(eventId)}/ack`, { actor: currentUser?.full_name || "Caregiver" });
 }
-window.acknowledgeAlert = acknowledgeAlert;
 
 function renderAlerts() {
   const alerts = [...(currentState.recent_alerts || [])].reverse();
@@ -343,22 +527,22 @@ function renderAlerts() {
             ? "badge-safe"
             : "badge-neutral";
         const demoTag = !isStr && a.is_demo ? `<span class="badge badge-neutral">DEMO</span> ` : "";
-        const sourceTag = !isStr && a.source ? ` • Nguồn: ${a.source}` : "";
+        const sourceTag = !isStr && a.source ? ` • Nguồn: ${escapeHtml(a.source)}` : "";
         const ackBlock =
           !isStr && a.event_id
             ? a.acknowledged
               ? `<span class="badge badge-safe">Đã xác nhận</span>`
-              : `<button class="btn btn-secondary btn-sm" type="button" onclick="acknowledgeAlert('${a.event_id}')">Xác nhận</button>`
+              : `<button class="btn btn-secondary btn-sm btn-ack-alert" type="button" data-event-id="${escapeHtml(a.event_id)}">Xác nhận</button>`
             : "";
         return `
         <div class="list-item">
           <div class="list-item-main">
-            <span>${demoTag}${text}</span>
-            <span class="list-item-sub">${(isStr ? "" : a.time) || "Vừa xong"}${sourceTag}</span>
+            <span>${demoTag}${escapeHtml(text)}</span>
+            <span class="list-item-sub">${escapeHtml((isStr ? "" : a.time) || "Vừa xong")}${sourceTag}</span>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
+          <div class="list-item-actions">
             ${ackBlock}
-            <span class="badge ${cls}">${severityLabel}</span>
+            <span class="badge ${cls}">${escapeHtml(severityLabel)}</span>
           </div>
         </div>
       `;
@@ -382,10 +566,10 @@ function renderWsLogs() {
         return `
         <div class="list-item">
           <div class="list-item-main">
-            <strong>${item.channel} • ${ev}</strong>
-            <span class="list-item-sub">${time} • ${JSON.stringify(item.payload)}</span>
+            <strong>${escapeHtml(item.channel)} • ${escapeHtml(ev)}</strong>
+            <span class="list-item-sub">${escapeHtml(time)} • ${escapeHtml(JSON.stringify(item.payload))}</span>
           </div>
-          <span class="badge ${cls}">${ev}</span>
+          <span class="badge ${cls}">${escapeHtml(ev)}</span>
         </div>
       `;
       })
@@ -416,38 +600,178 @@ function renderSosBanner() {
   document.getElementById("btnSosCancel").classList.toggle("hidden", sos.status === "ESCALATED");
 }
 
-async function sendAction(path, payload = {}) {
+async function sendAction(path, payload = {}, method = "POST") {
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
-      method: "POST",
+    const opts = {
+      method,
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) throw new Error("Request failed");
+    };
+    if (method !== "GET" && method !== "DELETE") {
+      opts.body = JSON.stringify(payload);
+    }
+    const res = await fetch(`${API_BASE}${path}`, opts);
+    if (res.status === 401) {
+      currentUser = null;
+      updateAuthUI();
+      showToast("Vui lòng đăng nhập để thực hiện thao tác này.", "error");
+      return null;
+    }
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      showToast(errData.detail || "Thao tác thất bại.", "error");
+      return null;
+    }
+    const data = await res.json().catch(() => ({}));
     await fetchDashboard();
-    if (document.getElementById("tab-logs").classList.contains("active")) {
+    if (document.getElementById("tab-logs")?.classList.contains("active")) {
       await fetchRecentLogs();
     }
+    return data;
   } catch {
-    alert("Không kết nối được tới Backend FastAPI! Hãy chạy uvicorn trước khi thao tác.");
+    showToast("Không kết nối được tới Backend FastAPI!", "error");
+    return null;
   }
 }
 
-// Event Listeners
-document.getElementById("refreshBtn").addEventListener("click", () => {
+// --- Interactive Medical Profile & Contacts Forms ---
+function appendPresetValue(inputId, value) {
+  if (!value) return;
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const parts = input.value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!parts.includes(value)) parts.push(value);
+  input.value = parts.join(", ");
+  profileFormDirty = true;
+}
+
+document.getElementById("profConditionPreset")?.addEventListener("change", (e) => {
+  appendPresetValue("profConditions", e.target.value);
+  e.target.value = "";
+});
+
+document.getElementById("profAllergyPreset")?.addEventListener("change", (e) => {
+  appendPresetValue("profAllergies", e.target.value);
+  e.target.value = "";
+});
+
+["profFullName", "profAge", "profBloodType", "profConditions", "profAllergies"].forEach((id) => {
+  document.getElementById(id)?.addEventListener("input", () => {
+    profileFormDirty = true;
+  });
+});
+
+async function saveMedicalProfile(medicationsOverride = null) {
+  const user = currentState?.user_profile || {};
+  const payload = {
+    full_name: document.getElementById("profFullName")?.value.trim() || user.full_name || "Người dùng",
+    age: Number(document.getElementById("profAge")?.value) || user.age || 65,
+    blood_type: document.getElementById("profBloodType")?.value || user.blood_type || "Chưa rõ",
+    chronic_conditions: (document.getElementById("profConditions")?.value || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    allergies: (document.getElementById("profAllergies")?.value || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    current_medications: medicationsOverride !== null ? medicationsOverride : (user.current_medications || []),
+  };
+  const res = await sendAction("/api/v1/profile/medical", payload);
+  if (res) {
+    profileFormDirty = false;
+    showToast("Đã lưu hồ sơ y tế vào Database.", "safe");
+  }
+}
+
+document.getElementById("medicalProfileForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await saveMedicalProfile();
+});
+
+document.getElementById("medAddForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = document.getElementById("medInputName").value.trim();
+  if (!name) return;
+  const dosage = document.getElementById("medInputDosage").value.trim() || "Theo chỉ định";
+  const schedule = document
+    .getElementById("medInputSchedule")
+    .value.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const currentMeds = [...(currentState?.user_profile?.current_medications || [])];
+  currentMeds.push({ name, dosage, schedule });
+  await saveMedicalProfile(currentMeds);
+  e.target.reset();
+});
+
+document.getElementById("medScheduleList")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest(".btn-del-med");
+  if (!btn) return;
+  const idx = Number(btn.dataset.medIndex);
+  const currentMeds = [...(currentState?.user_profile?.current_medications || [])];
+  if (Number.isNaN(idx) || idx < 0 || idx >= currentMeds.length) return;
+  currentMeds.splice(idx, 1);
+  await saveMedicalProfile(currentMeds);
+});
+
+document.getElementById("contactAddForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    name: document.getElementById("contactName").value.trim(),
+    relationship: document.getElementById("contactRelation").value,
+    phone: document.getElementById("contactPhone").value.trim(),
+    email: document.getElementById("contactEmail").value.trim(),
+    priority: Number(document.getElementById("contactPriority").value) || 1,
+  };
+  const res = await sendAction("/api/v1/profile/contacts", payload);
+  if (res) {
+    showToast("Đã thêm liên hệ người thân.", "safe");
+    e.target.reset();
+  }
+});
+
+document.getElementById("contactsList")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest(".btn-del-contact");
+  if (!btn) return;
+  const contactId = btn.dataset.contactId;
+  if (!contactId) return;
+  const res = await sendAction(`/api/v1/profile/contacts/${encodeURIComponent(contactId)}`, {}, "DELETE");
+  if (res) showToast("Đã xóa liên hệ khẩn cấp.", "info");
+});
+
+// Delegated event listener cho nút Xác nhận cảnh báo (chống XSS inline onclick)
+["alertsList", "overviewAlertsList"].forEach((id) => {
+  document.getElementById(id)?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".btn-ack-alert");
+    if (btn && btn.dataset.eventId) {
+      acknowledgeAlert(btn.dataset.eventId);
+    }
+  });
+});
+
+// General Event Listeners
+document.getElementById("refreshBtn")?.addEventListener("click", () => {
   fetchDashboard();
   fetchRecentLogs();
 });
-document.getElementById("btnReloadLogs").addEventListener("click", fetchRecentLogs);
-document.getElementById("btnResetDemo").addEventListener("click", () => sendAction("/api/v1/demo/reset"));
-document.getElementById("btnSosCancel").addEventListener("click", () => {
+document.getElementById("btnReloadLogs")?.addEventListener("click", fetchRecentLogs);
+document.getElementById("btnResetDemo")?.addEventListener("click", () => sendAction("/api/v1/demo/reset"));
+document.getElementById("btnSosCancel")?.addEventListener("click", () => {
   ttsDispatcher.cancel();
   sendAction("/api/v1/sos/cancel");
 });
-document.getElementById("btnSosEscalate").addEventListener("click", () => sendAction("/api/v1/sos/escalate", { force: true }));
-document.getElementById("btnRemindMed").addEventListener("click", () =>
-  sendAction("/api/v1/medicine/remind", { medicine_name: "Amlodipine 5mg" })
+document.getElementById("btnSosEscalate")?.addEventListener("click", () =>
+  sendAction("/api/v1/sos/escalate", { force: true })
 );
+document.getElementById("btnRemindMed")?.addEventListener("click", () => {
+  const firstMed = currentState?.user_profile?.current_medications?.[0]?.name || "Amlodipine 5mg";
+  sendAction("/api/v1/medicine/remind", { medicine_name: firstMed });
+});
 
 document.getElementById("simAllergyMed")?.addEventListener("click", () => {
   sendAction("/api/v1/medicine/scan", {
@@ -465,65 +789,93 @@ document.getElementById("simFallSos")?.addEventListener("click", () => {
   });
 });
 
-// --- Smart Speech Dispatcher (Chống xung đột, ngắt lời khẩn cấp & khử lặp TTS) ---
+// --- Smart Speech Dispatcher ---
 class SmartSpeechDispatcher {
   constructor() {
     this.lastSpokenText = "";
     this.lastSpokenTime = 0;
     this.cooldownMs = 3500;
-    this.activeUtterance = null;
+    this.activeAudio = null;
+    this.isSpeaking = false;
   }
 
-  speak(text, priority = "info") {
-    if (!text || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  async speak(text, priority = "info") {
+    if (!text || typeof window === "undefined") return;
     const clean = String(text).trim();
     if (!clean) return;
 
     const now = Date.now();
     const isCritical = priority === "critical" || priority === "danger";
 
-    if (!isCritical && clean === this.lastSpokenText && (now - this.lastSpokenTime) < this.cooldownMs) {
+    if (!isCritical && clean === this.lastSpokenText && now - this.lastSpokenTime < this.cooldownMs) {
       return;
     }
 
     if (isCritical) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
-    } else if (window.speechSynthesis.speaking) {
+      this.cancel();
+    } else if (this.isSpeaking) {
       return;
     }
 
     this.lastSpokenText = clean;
     this.lastSpokenTime = now;
+    this.isSpeaking = true;
 
     try {
+      const ttsUrl = `${API_BASE}/api/v1/tts?text=${encodeURIComponent(clean)}`;
+      const audio = new Audio(ttsUrl);
+      this.activeAudio = audio;
+      audio.onended = () => {
+        this.isSpeaking = false;
+        if (this.activeAudio === audio) this.activeAudio = null;
+      };
+      audio.onerror = () => {
+        this.isSpeaking = false;
+        if (this.activeAudio === audio) this.activeAudio = null;
+        this._fallbackBrowserSpeech(clean, isCritical);
+      };
+      await audio.play();
+    } catch {
+      this.isSpeaking = false;
+      this._fallbackBrowserSpeech(clean, isCritical);
+    }
+  }
+
+  _fallbackBrowserSpeech(clean, isCritical) {
+    if (!("speechSynthesis" in window)) return;
+    try {
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const viVoice = voices.find((v) => String(v.lang || "").toLowerCase().startsWith("vi"));
+      if (!viVoice) return;
+      if (isCritical) window.speechSynthesis.cancel();
       const utt = new SpeechSynthesisUtterance(clean);
+      utt.voice = viVoice;
       utt.lang = "vi-VN";
       utt.rate = 1.05;
-      this.activeUtterance = utt;
       window._activeSpeechUtterance = utt;
-
       utt.onend = () => {
-        this.activeUtterance = null;
         window._activeSpeechUtterance = null;
       };
-      utt.onerror = () => {
-        this.activeUtterance = null;
-        window._activeSpeechUtterance = null;
-      };
-
       window.speechSynthesis.speak(utt);
-    } catch {}
+    } catch {
+      // Ignore speechSynthesis errors
+    }
   }
 
   cancel() {
     try {
+      if (this.activeAudio) {
+        this.activeAudio.pause();
+        this.activeAudio.currentTime = 0;
+        this.activeAudio = null;
+      }
       if (window.speechSynthesis) window.speechSynthesis.cancel();
-    } catch {}
+    } catch {
+      // Ignore cleanup errors
+    }
+    this.isSpeaking = false;
     this.lastSpokenText = "";
     this.lastSpokenTime = 0;
-    this.activeUtterance = null;
   }
 }
 
@@ -547,12 +899,12 @@ function getVisionEndpoint(mode) {
     return `${API_BASE}/api/v1/brain/process_frame?mode=auto`;
   }
   if (m.includes("obstacle") || m.includes("vật cản") || m.includes("depth")) {
-    return `${API_BASE}/api/v1/vision/obstacles`;
+    return `${API_BASE}/api/v1/brain/process_frame?mode=obstacles`;
   }
   if (m.includes("currency") || m.includes("tiền") || m.includes("vnd")) {
-    return `${API_BASE}/api/v1/vision/currency`;
+    return `${API_BASE}/api/v1/brain/process_frame?mode=currency`;
   }
-  return `${API_BASE}/api/v1/vision/medicine`;
+  return `${API_BASE}/api/v1/brain/process_frame?mode=medicine`;
 }
 
 function updateTelemetryHud(telemetry, brainState) {
@@ -577,8 +929,6 @@ function updateTelemetryHud(telemetry, brainState) {
     stateEl.textContent = brainState;
     if (brainState.includes("EMERGENCY") || brainState.includes("SOS")) {
       stateEl.className = "badge badge-danger";
-    } else if (brainState.includes("MEDICINE")) {
-      stateEl.className = "badge badge-safe";
     } else if (brainState.includes("CURRENCY")) {
       stateEl.className = "badge badge-warn";
     } else {
@@ -587,22 +937,67 @@ function updateTelemetryHud(telemetry, brainState) {
   }
 }
 
+let _prevOverlayBoxes = [];
+
+function _getVideoContentRect(stageW, stageH) {
+  const vw = videoEl?.videoWidth || 0;
+  const vh = videoEl?.videoHeight || 0;
+  if (!vw || !vh || !stageW || !stageH) {
+    return { ox: 0, oy: 0, rw: stageW, rh: stageH };
+  }
+  const videoRatio = vw / vh;
+  const stageRatio = stageW / stageH;
+  if (videoRatio > stageRatio) {
+    const rw = stageW;
+    const rh = stageW / videoRatio;
+    return { ox: 0, oy: (stageH - rh) / 2, rw, rh };
+  }
+  const rh = stageH;
+  const rw = stageH * videoRatio;
+  return { ox: (stageW - rw) / 2, oy: 0, rw, rh };
+}
+
+function _smoothBoxes(boxes) {
+  if (!boxes || !boxes.length) {
+    _prevOverlayBoxes = [];
+    return [];
+  }
+  const alpha = 0.65;
+  const smoothed = boxes.map((box) => {
+    const baseLabel = String(box.label || "").split(":")[0].trim();
+    const prev = _prevOverlayBoxes.find((p) => String(p.label || "").split(":")[0].trim() === baseLabel);
+    if (!prev) return box;
+    return {
+      ...box,
+      x: prev.x * (1 - alpha) + (box.x ?? 0.2) * alpha,
+      y: prev.y * (1 - alpha) + (box.y ?? 0.2) * alpha,
+      w: prev.w * (1 - alpha) + (box.w ?? 0.6) * alpha,
+      h: prev.h * (1 - alpha) + (box.h ?? 0.6) * alpha,
+    };
+  });
+  _prevOverlayBoxes = smoothed;
+  return smoothed;
+}
+
 function drawOverlayBoxes(boxes) {
   if (!overlayCanvasEl) return;
   const ctx = overlayCanvasEl.getContext("2d");
   const cw = overlayCanvasEl.clientWidth || 320;
   const ch = overlayCanvasEl.clientHeight || 240;
-  overlayCanvasEl.width = cw;
-  overlayCanvasEl.height = ch;
+  if (overlayCanvasEl.width !== cw) overlayCanvasEl.width = cw;
+  if (overlayCanvasEl.height !== ch) overlayCanvasEl.height = ch;
   ctx.clearRect(0, 0, cw, ch);
 
-  if (!boxes || !boxes.length) return;
+  const smoothList = _smoothBoxes(boxes);
+  if (!smoothList.length) return;
 
-  boxes.forEach((box) => {
-    const bx = (box.x ?? 0.2) * cw;
-    const by = (box.y ?? 0.2) * ch;
-    const bw = (box.w ?? 0.6) * cw;
-    const bh = (box.h ?? 0.6) * ch;
+  const { ox, oy, rw, rh } = _getVideoContentRect(cw, ch);
+
+  smoothList.forEach((box) => {
+    const bx = ox + (box.x ?? 0.2) * rw;
+    const by = oy + (box.y ?? 0.2) * rh;
+    const bw = (box.w ?? 0.6) * rw;
+    const bh = (box.h ?? 0.6) * rh;
     const col = box.color || "#10b981";
 
     ctx.strokeStyle = col;
@@ -630,24 +1025,31 @@ function startAutoPerceptionLoop() {
 
     isAnalyzingFrame = true;
     try {
-      const w = Math.min(640, videoEl.videoWidth || 640);
-      const h = Math.min(480, videoEl.videoHeight || 480);
+      const vw = videoEl.videoWidth || 640;
+      const vh = videoEl.videoHeight || 480;
+      const scale = Math.min(1, 640 / vw, 640 / vh);
+      const w = Math.max(1, Math.round(vw * scale));
+      const h = Math.max(1, Math.round(vh * scale));
       canvasEl.width = w;
       canvasEl.height = h;
       const ctx = canvasEl.getContext("2d");
       ctx.drawImage(videoEl, 0, 0, w, h);
 
-      canvasEl.toBlob(async (blob) => {
-        if (blob) {
-          try {
-            await sendVisionImage(blob, true);
-          } finally {
+      canvasEl.toBlob(
+        async (blob) => {
+          if (blob) {
+            try {
+              await sendVisionImage(blob, true);
+            } finally {
+              isAnalyzingFrame = false;
+            }
+          } else {
             isAnalyzingFrame = false;
           }
-        } else {
-          isAnalyzingFrame = false;
-        }
-      }, "image/jpeg", 0.85);
+        },
+        "image/jpeg",
+        0.85
+      );
     } catch {
       isAnalyzingFrame = false;
     }
@@ -727,6 +1129,7 @@ async function sendVisionImage(fileOrBlob, isAuto = false) {
   try {
     const res = await fetch(url, {
       method: "POST",
+      credentials: "include",
       body: formData,
     });
     if (!res.ok) {
@@ -743,17 +1146,27 @@ async function sendVisionImage(fileOrBlob, isAuto = false) {
     const data = await res.json();
     renderVisionResult(data, mode);
 
-    // Cập nhật Realtime Telemetry HUD & Bounding Boxes
     if (data.telemetry) {
       updateTelemetryHud(data.telemetry, data.brain_state);
     } else {
-      const fallbackState = mode === "currency" ? "CURRENCY_SCAN" : (mode === "medicine" ? "MEDICINE_SCAN" : "NAV_OBSTACLES");
-      updateTelemetryHud({
-        fps: 0,
-        latency_ms: data.latency_ms ?? "--",
-        breakdown: { gatekeeper_ms: 0, vision_ms: data.latency_ms ?? "--", depth_ms: 0, ocr_ms: 0, total_ms: data.latency_ms ?? "--" },
-      }, data.brain_state || fallbackState);
+      const fallbackState =
+        mode === "currency" ? "CURRENCY_SCAN" : mode === "medicine" ? "MEDICINE_SCAN" : "NAV_OBSTACLES";
+      updateTelemetryHud(
+        {
+          fps: 0,
+          latency_ms: data.latency_ms ?? "--",
+          breakdown: {
+            gatekeeper_ms: 0,
+            vision_ms: data.latency_ms ?? "--",
+            depth_ms: 0,
+            ocr_ms: 0,
+            total_ms: data.latency_ms ?? "--",
+          },
+        },
+        data.brain_state || fallbackState
+      );
     }
+
     if (data.overlay?.boxes) {
       drawOverlayBoxes(data.overlay.boxes);
     } else if (data.objects) {
@@ -764,8 +1177,8 @@ async function sendVisionImage(fileOrBlob, isAuto = false) {
           y: bbox[0],
           w: bbox[3] - bbox[1],
           h: bbox[2] - bbox[0],
-          label: `${o.label_vi || o.label || 'Vật thể'}: ${Number(o.distance_m || 2).toFixed(1)}m`,
-          color: (o.distance_m && o.distance_m < 1.0) ? "#ef4444" : "#10b981",
+          label: `${o.label_vi || o.label || "Vật thể"}: ${Number(o.distance_m || 2).toFixed(1)}m`,
+          color: o.distance_m && o.distance_m < 1.0 ? "#ef4444" : "#10b981",
         };
       });
       drawOverlayBoxes(mapped);
@@ -773,9 +1186,11 @@ async function sendVisionImage(fileOrBlob, isAuto = false) {
       drawOverlayBoxes([]);
     }
 
-    // Đọc giọng nói trợ lý tự động qua SmartSpeechDispatcher
     if (data.voice_prompt) {
-      const isDanger = (data.status === "DANGER_ALLERGY" || data.status === "EXPIRED" || (data.min_distance_m && data.min_distance_m < 0.8));
+      const isDanger =
+        data.status === "DANGER_ALLERGY" ||
+        data.status === "EXPIRED" ||
+        (data.min_distance_m && data.min_distance_m < 0.8);
       ttsDispatcher.speak(data.voice_prompt, isDanger ? "danger" : "info");
     }
 
@@ -825,7 +1240,9 @@ function renderVisionResult(data, mode) {
       const confPct = Math.round(Number(d.confidence || 0) * 100);
       lines.push(`Mệnh giá tiền: ${Number(denom).toLocaleString("vi-VN")} VNĐ (Độ tin cậy: ${confPct}%)`);
       if (d.ocr_digits) {
-        lines.push(`Kiểm chứng chữ số OCR: ${d.agreement ? "Khớp" : "Không khớp"} (${Number(d.ocr_digits).toLocaleString("vi-VN")} đ)`);
+        lines.push(
+          `Kiểm chứng chữ số OCR: ${d.agreement ? "Khớp" : "Không khớp"} (${Number(d.ocr_digits).toLocaleString("vi-VN")} đ)`
+        );
       } else {
         lines.push("Kiểm chứng chữ số OCR: Chưa đọc được số mệnh giá rõ");
       }
@@ -853,7 +1270,7 @@ function renderVisionResult(data, mode) {
         const name = o.label_vi || o.label || "Vật thể";
         const dir = o.direction || "Giữa";
         const dVal = Number(o.distance_m ?? 2.0).toFixed(1);
-        const warn = Number(dVal) < 1.0 ? " [NGUY HIỂM]" : (Number(dVal) < 1.8 ? " [Chú ý]" : "");
+        const warn = Number(dVal) < 1.0 ? " [NGUY HIỂM]" : Number(dVal) < 1.8 ? " [Chú ý]" : "";
         lines.push(`${idx + 1}. ${name} — Vị trí: ${dir} | Khoảng cách: ${dVal} m${warn}`);
       });
     }
@@ -877,7 +1294,7 @@ function renderVisionResult(data, mode) {
         statusBadgeEl.className = "badge badge-danger";
       } else {
         statusBadgeEl.textContent = `Phát hiện thuốc: ${medName || st || "Cần quét kỹ"}`;
-        statusBadgeEl.className = "badge badge-warning";
+        statusBadgeEl.className = "badge badge-warn";
       }
     } else if (isCur) {
       const denom = data.denomination_vnd || data.details?.denomination_vnd;
@@ -886,13 +1303,13 @@ function renderVisionResult(data, mode) {
         statusBadgeEl.className = "badge badge-safe";
       } else {
         statusBadgeEl.textContent = "Không nhận diện được tờ tiền";
-        statusBadgeEl.className = "badge badge-warning";
+        statusBadgeEl.className = "badge badge-warn";
       }
     } else {
       const objs = data.objects || data.details?.objects || [];
       const dist = data.min_distance_m ?? data.details?.min_distance_m;
       statusBadgeEl.textContent = `Phát hiện ${objs.length} vật thể (Gần nhất: ${dist ?? "--"}m)`;
-      statusBadgeEl.className = (dist && dist < 1.0) ? "badge badge-danger" : "badge badge-safe";
+      statusBadgeEl.className = dist && dist < 1.0 ? "badge badge-danger" : "badge badge-safe";
     }
   }
 }
@@ -900,5 +1317,4 @@ function renderVisionResult(data, mode) {
 document.getElementById("btnStartCamera")?.addEventListener("click", startCamera);
 document.getElementById("btnStopCamera")?.addEventListener("click", stopCamera);
 
-fetchDashboard();
-connectCaregiverWebSocket();
+checkAuthSession();

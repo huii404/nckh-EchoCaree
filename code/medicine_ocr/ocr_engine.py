@@ -254,12 +254,21 @@ class MedicineOCREngine:
 
         try:
             results = self.ocr.predict(img)
-        except Exception:
-            return {"lines": [], "avg_confidence": 0.0, "scores": [], "raw_text": "", "backend_used": backend_name}
+        except Exception as exc:
+            self._ocr_load_error = str(exc)
+            return {
+                "lines": [],
+                "avg_confidence": 0.0,
+                "scores": [],
+                "raw_text": "",
+                "backend_used": backend_name,
+                "error": str(exc),
+            }
 
         lines, scores = parse_paddle_ocr_results(results)
         avg_conf = round(float(sum(scores) / len(scores)), 4) if scores else 0.0
-        used = "vietocr+paddle" if use_vietocr else ("paddle" if "paddle" in backend_name.lower() or self.ocr_backend in ("auto", "paddle") else self.ocr_backend)
+        # Chỉ báo đúng backend thực sự đang chạy inference (PaddleOCR)
+        used = "paddle" if "paddle" in backend_name.lower() or self.ocr_backend in ("auto", "paddle", "vietocr") else self.ocr_backend
         raw_text = "\n".join(lines) if lines else ""
         return {
             "lines": lines,

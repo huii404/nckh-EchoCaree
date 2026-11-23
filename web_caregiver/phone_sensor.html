@@ -38,15 +38,18 @@
   <script>
     let ws = null;
     let latestGps = null;
+    let sensorListenerAttached = false;
     const statusEl = document.getElementById("wsStatus");
     const logEl = document.getElementById("logBox");
 
     function connectWS() {
+      if (ws && ws.readyState <= WebSocket.OPEN) return;
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const url = `${proto}//${location.host}/ws/sensors`;
       ws = new WebSocket(url);
       ws.onopen = () => { statusEl.textContent = `Đã kết nối: ${url}`; };
-      ws.onclose = () => { statusEl.textContent = "Đã ngắt kết nối WebSocket"; };
+      ws.onerror = () => { statusEl.textContent = "Lỗi kết nối WebSocket"; };
+      ws.onclose = () => { statusEl.textContent = "Đã ngắt kết nối WebSocket"; ws = null; };
       ws.onmessage = (e) => { logEl.textContent = e.data; };
     }
 
@@ -78,16 +81,19 @@
           latestGps = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         });
       }
-      let lastSent = 0;
-      window.addEventListener("devicemotion", (ev) => {
-        const now = Date.now();
-        if (now - lastSent < 50) return; // ~20Hz
-        lastSent = now;
-        const acc = ev.accelerationIncludingGravity || ev.acceleration;
-        if (acc && acc.x !== null) {
-          sendSample(acc.x, acc.y, acc.z);
-        }
-      });
+      if (!sensorListenerAttached) {
+        sensorListenerAttached = true;
+        let lastSent = 0;
+        window.addEventListener("devicemotion", (ev) => {
+          const now = Date.now();
+          if (now - lastSent < 50) return; // ~20Hz
+          lastSent = now;
+          const acc = ev.accelerationIncludingGravity || ev.acceleration;
+          if (acc && acc.x !== null) {
+            sendSample(acc.x, acc.y, acc.z);
+          }
+        });
+      }
       statusEl.textContent = "Đang đọc cảm biến thật (20Hz)... (Cần HTTPS hoặc localhost)";
     };
 

@@ -39,69 +39,87 @@ def clear_directory(path: Path) -> None:
 
 
 def process_vnd_currency() -> int:
-    """Trích xuất ảnh tiền thật từ Vietnam Money recognize (YOLO) sang thư mục phân loại 6 mệnh giá."""
-    print("\n--- 1. BẮT ĐẦU XỬ LÝ DATASET TIỀN VNĐ ---")
+    """Trích xuất ảnh tiền thật từ cả 2 bộ YOLO (Vietnam Money recognize + Vietnamese Currency) sang 9 mệnh giá (1k–500k)."""
+    print("\n--- 1. BẮT ĐẦU XỬ LÝ DATASET TIỀN VNĐ (ĐỦ 9 MỆNH GIÁ 1K - 500K) ---")
     clear_directory(CURRENCY_DIR)
 
-    yolo_dir = DOWNLOAD_DIR / "Vietnam Money recognize.v1i.yolov11"
-    classes = ["10000", "100000", "20000", "200000", "50000", "500000"]
+    datasets = [
+        (
+            DOWNLOAD_DIR / "Vietnam Money recognize.v1i.yolov11",
+            ["10000", "100000", "20000", "200000", "50000", "500000"],
+            "vmr",
+            {"10000", "20000", "50000", "100000", "200000", "500000"},
+        ),
+        (
+            DOWNLOAD_DIR / "Vietnamese Currency.v1i.yolov11",
+            ["1000", "10000", "100000", "2000", "20000", "200000", "5000", "50000", "500000"],
+            "vcur",
+            {"1000", "2000", "5000"},
+        ),
+    ]
 
-    for denom in classes:
+    all_classes = ["1000", "2000", "5000", "10000", "20000", "50000", "100000", "200000", "500000"]
+    for denom in all_classes:
         (CURRENCY_DIR / denom).mkdir(parents=True, exist_ok=True)
 
     total_saved = 0
-    crop_counts: Dict[str, int] = {denom: 0 for denom in classes}
+    crop_counts: Dict[str, int] = {denom: 0 for denom in all_classes}
 
-    for split in ["train", "valid", "test"]:
-        img_dir = yolo_dir / split / "images"
-        lbl_dir = yolo_dir / split / "labels"
-        if not img_dir.exists() or not lbl_dir.exists():
+    for yolo_dir, classes, tag, allowed_denoms in datasets:
+        if not yolo_dir.exists():
+            print(f"[Cảnh báo] Không tìm thấy thư mục: {yolo_dir}")
             continue
-
-        for lbl_file in sorted(lbl_dir.glob("*.txt")):
-            img_file = img_dir / (lbl_file.stem + ".jpg")
-            if not img_file.exists():
-                img_file = img_dir / (lbl_file.stem + ".png")
-            if not img_file.exists():
+        for split in ["train", "valid", "test"]:
+            img_dir = yolo_dir / split / "images"
+            lbl_dir = yolo_dir / split / "labels"
+            if not img_dir.exists() or not lbl_dir.exists():
                 continue
 
-            img = cv2.imread(str(img_file))
-            if img is None:
-                continue
-            h, w = img.shape[:2]
-
-            lines = lbl_file.read_text(encoding="utf-8").splitlines()
-            for box_idx, line in enumerate(lines):
-                parts = line.strip().split()
-                if len(parts) < 5:
-                    continue
-                cls_id = int(parts[0])
-                if cls_id >= len(classes):
-                    continue
-                denom = classes[cls_id]
-
-                xc, yc, bw, bh = float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4])
-                if bw < 0.05 or bh < 0.05:
+            for lbl_file in sorted(lbl_dir.glob("*.txt")):
+                img_file = img_dir / (lbl_file.stem + ".jpg")
+                if not img_file.exists():
+                    img_file = img_dir / (lbl_file.stem + ".png")
+                if not img_file.exists():
                     continue
 
-                # Cắt theo bounding box
-                x1 = max(0, int((xc - bw / 2.0) * w))
-                y1 = max(0, int((yc - bh / 2.0) * h))
-                x2 = min(w, int((xc + bw / 2.0) * w))
-                y2 = min(h, int((yc + bh / 2.0) * h))
-
-                if (x2 - x1) < 20 or (y2 - y1) < 20:
+                img = cv2.imread(str(img_file))
+                if img is None:
                     continue
+                h, w = img.shape[:2]
 
-                crop = img[y1:y2, x1:x2]
-                out_name = f"vnd_{denom}_{crop_counts[denom]:04d}_{split}.jpg"
-                out_path = CURRENCY_DIR / denom / out_name
-                cv2.imwrite(str(out_path), crop)
-                crop_counts[denom] += 1
-                total_saved += 1
+                lines = lbl_file.read_text(encoding="utf-8").splitlines()
+                for line in lines:
+                    parts = line.strip().split()
+                    if len(parts) < 5:
+                        continue
+                    cls_id = int(parts[0])
+                    if cls_id >= len(classes):
+                        continue
+                    denom = classes[cls_id]
+                    if denom not in allowed_denoms:
+                        continue
 
-    print(f"-> Đã trích xuất thành công {total_saved} ảnh tiền thật cho 6 mệnh giá polymer:")
-    for denom in sorted(classes, key=lambda x: int(x)):
+                    xc, yc, bw, bh = float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4])
+                    if bw < 0.05 or bh < 0.05:
+                        continue
+
+                    x1 = max(0, int((xc - bw / 2.0) * w))
+                    y1 = max(0, int((yc - bh / 2.0) * h))
+                    x2 = min(w, int((xc + bw / 2.0) * w))
+                    y2 = min(h, int((yc + bh / 2.0) * h))
+
+                    if (x2 - x1) < 20 or (y2 - y1) < 20:
+                        continue
+
+                    crop = img[y1:y2, x1:x2]
+                    out_name = f"vnd_{tag}_{denom}_{crop_counts[denom]:04d}_{split}.jpg"
+                    out_path = CURRENCY_DIR / denom / out_name
+                    cv2.imwrite(str(out_path), crop)
+                    crop_counts[denom] += 1
+                    total_saved += 1
+
+    print(f"-> Đã trích xuất thành công {total_saved} ảnh tiền thật cho {len(all_classes)} mệnh giá VNĐ:")
+    for denom in all_classes:
         print(f"   Mệnh giá {denom:>6} VNĐ: {crop_counts[denom]} ảnh thật")
 
     return total_saved

@@ -7,12 +7,15 @@ Giải quyết triệt để vấn đề:
 """
 
 import enum
+import logging
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 
 class BrainState(str, enum.Enum):
@@ -66,8 +69,31 @@ _LABEL_VI = {
 def _to_vi_label(label: Optional[str]) -> str:
     if not label:
         return "Vật thể"
-    key = str(label).strip().lower()
+    key = str(label).strip().lower().replace("_", " ")
     return _LABEL_VI.get(key, str(label))
+
+
+_BODY_ONLY_LABELS = {"person", "man", "woman", "boy", "girl", "human_body", "human body", "human_head", "human head", "human_arm", "human arm"}
+_FACE_LABELS = {"human_face", "human face"}
+
+
+def _filter_face_only_objects(objects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Nếu đã nhận diện được Khuôn mặt (`human_face`), ẩn các khung toàn thân trùng lặp (`person`, `man`, `human_head`...)."""
+    if not objects:
+        return []
+    has_face = any(
+        str(o.get("label") or "").strip().lower() in _FACE_LABELS
+        or str(o.get("raw_label") or "").strip().lower() in _FACE_LABELS
+        for o in objects
+    )
+    if not has_face:
+        return objects
+    filtered = [
+        o for o in objects
+        if str(o.get("label") or "").strip().lower() not in _BODY_ONLY_LABELS
+        and str(o.get("raw_label") or "").strip().lower() not in _BODY_ONLY_LABELS
+    ]
+    return filtered or objects
 
 
 class ContextAwareCoordinator:
@@ -221,6 +247,7 @@ class ContextAwareCoordinator:
         depth_ms = 0.0
         ocr_ms = 0.0
         details: Dict[str, Any] = {}
+        errors: List[str] = []
         target_detected: Optional[str] = None
         voice_prompt = "Lối đi an toàn."
         overlay_boxes: List[Dict[str, Any]] = []
@@ -237,28 +264,39 @@ class ContextAwareCoordinator:
             if not forced_mode and drift_detector is not None:
                 t_vis_pre = time.perf_counter()
                 try:
-                    pre_objects = drift_detector.detect_objects(frame_bgr)
-                except Exception:
-                    pre_objects = []
+                    raw_objects = drift_detector.detect_objects(frame_bgr)
+                except Exception as exc:
+                    logger.warning("Lỗi drift_detector.detect_objects: %s", exc)
+                    errors.append(f"detector_error: {exc}")
+                    raw_objects = []
+                pre_objects = _filter_face_only_objects(raw_objects)
                 vision_ms = round((time.perf_counter() - t_vis_pre) * 1000.0, 2)
 
-                # Nếu phát hiện Điện thoại / Máy tính bảng (trường hợp giơ ảnh tiền/thuốc trên điện thoại trước webcam)
-                phone_objs = [
-                    o for o in pre_objects
-                    if str(o.get("raw_label") or o.get("label") or "").strip().lower()
-                    in ("mobile phone", "cell phone", "tablet computer", "telephone")
-                ]
-                if phone_objs:
-                    rec = getattr(self.pipeline, "currency_recognizer", None)
-                    if rec is not None:
-                        p_obj = phone_objs[0]
-                        px1, py1, px2, py2 = [int(v) for v in p_obj.get("bbox", [0, 0, frame_w, frame_h])]
-                        px1, py1 = max(0, px1), max(0, py1)
-                        px2, py2 = min(frame_w, px2), min(frame_h, py2)
-                        if px2 - px1 >= 40 and py2 - py1 >= 40:
-                            phone_crop = frame_bgr[py1:py2, px1:px2]
-                            try:
-                                cur_res = rec.predict(phone_crop)
+                # Chuyên gia Tiền VNĐ (chạy ngầm siêu nhẹ ~3ms trên vùng ứng viên: điện thoại, tay cầm, hoặc vùng dưới/giữa ngoài khuôn mặt)
+                rec = getattr(self.pipeline, "currency_recognizer", None)
+                if rec is not None and hasattr(rec, "predict_fast_visual"):
+                    candidate_rois: List[Tuple[int, int, int, int]] = []
+                    for o in raw_objects:
+                        rl = str(o.get("raw_label") or o.get("label") or "").strip().lower().replace("_", " ")
+                        if rl in ("mobile phone", "cell phone", "tablet computer", "telephone", "human hand"):
+                            bx1, by1, bx2, by2 = [int(v) for v in o.get("bbox", [0, 0, frame_w, frame_h])]
+                            pad_x = int((bx2 - bx1) * 0.15) if rl == "human hand" else 0
+                            pad_y = int((by2 - by1) * 0.25) if rl == "human hand" else 0
+                            candidate_rois.append((
+                                max(0, bx1 - pad_x), max(0, by1 - pad_y),
+                                min(frame_w, bx2 + pad_x), min(frame_h, by2 + pad_y),
+                            ))
+                    # Thêm vùng dưới-giữa khung hình (nơi người dùng hay giơ tờ tiền trước ngực/cằm)
+                    candidate_rois.append((int(frame_w * 0.25), int(frame_h * 0.45), int(frame_w * 0.75), int(frame_h * 0.96)))
+
+                    for rx1, ry1, rx2, ry2 in candidate_rois:
+                        if rx2 - rx1 < 40 or ry2 - ry1 < 40:
+                            continue
+                        roi_crop = frame_bgr[ry1:ry2, rx1:rx2]
+                        try:
+                            f_denom, f_conf, f_margin = rec.predict_fast_visual(roi_crop)
+                            if f_denom is not None and f_conf >= 0.78 and f_margin >= 0.28:
+                                cur_res = rec.predict(roi_crop)
                                 if cur_res.get("denomination_vnd"):
                                     target_state = BrainState.CURRENCY_SCAN
                                     self.current_state = target_state
@@ -267,22 +305,24 @@ class ContextAwareCoordinator:
                                     target_detected = f"{denom:,} VNĐ"
                                     voice_prompt = f"Phát hiện tờ tiền {denom:,} đồng."
                                     overlay_boxes.append({
-                                        "x": round(px1 / max(1, frame_w), 4),
-                                        "y": round(py1 / max(1, frame_h), 4),
-                                        "w": round((px2 - px1) / max(1, frame_w), 4),
-                                        "h": round((py2 - py1) / max(1, frame_h), 4),
+                                        "x": round(rx1 / max(1, frame_w), 4),
+                                        "y": round(ry1 / max(1, frame_h), 4),
+                                        "w": round((rx2 - rx1) / max(1, frame_w), 4),
+                                        "h": round((ry2 - ry1) / max(1, frame_h), 4),
                                         "label": f"{denom:,} đ ({int((cur_res.get('confidence') or 0)*100)}%)",
                                         "color": "#f59e0b",
                                         "status": "CONFIRMED",
                                     })
-                            except Exception:
-                                pass
+                                    break
+                        except Exception as exc:
+                            logger.warning("Lỗi nhận diện tiền trên ROI: %s", exc)
+                            errors.append(f"currency_roi_error: {exc}")
 
                 # Nếu Gatekeeper nghi ngờ thuốc nhưng khung hình có khuôn mặt người -> ưu tiên NAV_OBSTACLES
                 if target_state == BrainState.MEDICINE_SCAN:
                     has_face = any(
-                        str(o.get("raw_label") or o.get("label") or "").strip().lower() in ("human face", "human head")
-                        for o in pre_objects
+                        str(o.get("raw_label") or o.get("label") or "").strip().lower().replace("_", " ") in ("human face", "human head")
+                        for o in raw_objects
                     )
                     if has_face:
                         target_state = BrainState.NAV_OBSTACLES
@@ -295,23 +335,34 @@ class ContextAwareCoordinator:
                 if med_checker is not None:
                     try:
                         res = med_checker.evaluate_medicine(image=frame_bgr)
-                        details = dict(res)
-                        target_detected = res.get("medicine_name") or "Thuốc y tế"
-                        voice_prompt = res.get("voice_prompt") or f"Phát hiện {target_detected}."
-                        is_safe = res.get("status") == "SAFE"
-                        overlay_boxes.append({
-                            "x": 0.2, "y": 0.2, "w": 0.6, "h": 0.6,
-                            "label": target_detected,
-                            "color": "#10b981" if is_safe else "#ef4444",
-                            "status": res.get("status", "UNKNOWN"),
-                        })
+                        med_name = res.get("medicine_name")
+                        ocr_lines = res.get("ocr_lines") or res.get("raw_lines") or []
+                        # Ở chế độ Auto, nếu Gatekeeper đoán nhầm tường/kệ sách là thuốc (không đọc được chữ hay tên thuốc) -> fallback về NAV_OBSTACLES
+                        if not forced_mode and not med_name and not ocr_lines:
+                            target_state = BrainState.NAV_OBSTACLES
+                            self.current_state = target_state
+                        else:
+                            details = dict(res)
+                            target_detected = med_name or "Thuốc y tế"
+                            voice_prompt = res.get("voice_prompt") or f"Phát hiện {target_detected}."
+                            is_safe = res.get("status") == "SAFE"
+                            if med_name:
+                                overlay_boxes.append({
+                                    "x": 0.2, "y": 0.2, "w": 0.6, "h": 0.6,
+                                    "label": f"Vùng quét thuốc: {target_detected}",
+                                    "color": "#10b981" if is_safe else "#ef4444",
+                                    "status": res.get("status", "UNKNOWN"),
+                                    "is_scan_zone": True,
+                                })
                     except Exception as e:
+                        logger.warning("Lỗi evaluate_medicine: %s", e)
+                        errors.append(f"medicine_error: {e}")
                         details = {"error": str(e)}
                         voice_prompt = "Không đọc rõ nhãn thuốc. Vui lòng căn giữa camera."
                 ocr_ms = round((time.perf_counter() - t_ocr_start) * 1000.0, 2)
 
             # 2. NHẬN DIỆN TIỀN POLYMER VNĐ (Khi chọn chế độ Tiền hoặc chưa được xử lý ở bước phone_crop)
-            elif target_state == BrainState.CURRENCY_SCAN and not details.get("denomination_vnd"):
+            if target_state == BrainState.CURRENCY_SCAN and not details.get("denomination_vnd"):
                 t_cur_start = time.perf_counter()
                 rec = getattr(self.pipeline, "currency_recognizer", None)
                 if rec is not None:
@@ -327,16 +378,19 @@ class ContextAwareCoordinator:
                                 "label": f"{denom:,} đ ({int((res.get('confidence') or 0)*100)}%)",
                                 "color": "#f59e0b",
                                 "status": "CONFIRMED",
+                                "is_scan_zone": True,
                             })
                         else:
                             voice_prompt = res.get("voice_prompt") or "Không rõ mệnh giá tiền."
                     except Exception as e:
+                        logger.warning("Lỗi nhận diện tiền: %s", e)
+                        errors.append(f"currency_error: {e}")
                         details = {"error": str(e)}
                         voice_prompt = "Chưa nhận diện được tờ tiền."
                 vision_ms = round((time.perf_counter() - t_cur_start) * 1000.0, 2)
 
             # 3. QUAN SÁT VẬT CẢN & ĐO ĐỘ SÂU KHOẢNG CÁCH (MẶC ĐỊNH)
-            elif target_state == BrainState.NAV_OBSTACLES:
+            if target_state == BrainState.NAV_OBSTACLES:
                 depth_estimator = getattr(self.pipeline, "depth_estimator", None)
                 if pre_objects or (not forced_mode and drift_detector is not None):
                     objects = pre_objects
@@ -345,21 +399,29 @@ class ContextAwareCoordinator:
                     objects = []
                     if drift_detector is not None:
                         try:
-                            objects = drift_detector.detect_objects(frame_bgr)
-                        except Exception:
+                            objects = _filter_face_only_objects(drift_detector.detect_objects(frame_bgr))
+                        except Exception as exc:
+                            logger.warning("Lỗi detect_objects: %s", exc)
+                            errors.append(f"detector_error: {exc}")
                             objects = []
                     vision_ms = round((time.perf_counter() - t_vis_start) * 1000.0, 2)
 
                 t_dep_start = time.perf_counter()
                 dmap = None
                 min_dist = None
+                depth_is_fallback = False
                 if depth_estimator is not None:
                     try:
                         dmap = depth_estimator.predict_depth_map(frame_bgr)
-                        if dmap is not None:
+                        depth_is_fallback = bool(getattr(depth_estimator, "last_depth_is_fallback", False))
+                        if dmap is not None and not depth_is_fallback:
                             min_dist = depth_estimator.estimate_min_distance_m(dmap)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("Lỗi depth_estimator: %s", exc)
+                        errors.append(f"depth_error: {exc}")
+                        depth_is_fallback = True
+                else:
+                    depth_is_fallback = True
 
                 for obj in objects:
                     if dmap is not None and depth_estimator is not None:
@@ -425,6 +487,7 @@ class ContextAwareCoordinator:
                 details = {
                     "objects": objects,
                     "min_distance_m": round(float(min_dist), 3) if min_dist else None,
+                    "depth_status": "FALLBACK_UNAVAILABLE" if depth_is_fallback else "OK",
                 }
 
         t_total_end = time.perf_counter()
@@ -444,10 +507,13 @@ class ContextAwareCoordinator:
         }
 
         return {
-            "status": "OK",
+            "status": "OK" if not errors else "PARTIAL_ERROR",
+            "requested_mode": forced_mode or "auto",
+            "selected_mode": target_state.value,
             "brain_state": target_state.value,
             "target_detected": target_detected,
             "voice_prompt": voice_prompt,
+            "errors": errors,
             "telemetry": telemetry,
             "overlay": {
                 "boxes": overlay_boxes,

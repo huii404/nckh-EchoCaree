@@ -1,8 +1,28 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
+## Ngày 2026-11-23 (Rà soát chất lượng camera)
+- **[Codex] | 2026-11-23 00:00:** Tạo `docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md` để ghi nhận nguyên nhân định tuyến sai task, giới hạn ROI nhận diện tiền, mismatch tỷ lệ capture, overlay thiếu tracking, đường OCR VietOCR chưa thực thi và sai lệch mô tả/data provenance; liên kết báo cáo từ `README.md`.
+- **[Codex] | 2026-11-23 00:00:** Mở rộng báo cáo rà soát camera với các luồng độ sâu fallback, haptic, localizer, map drift, đồng bộ inference FastAPI, cache không giới hạn và xử lý lẫn brain state trong `/ws/camera` (`docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md`).
+
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
+## Ngày 2026-11-24 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-24 03:22:** Khắc phục triệt để 6 lỗi kiến trúc bổ sung từ báo cáo rà soát (`docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md`):
+  - **Depth fallback minh bạch (`code/map_vision/depth_estimator.py`, `code/context_brain/coordinator.py`):** Gắn cờ `last_depth_is_fallback` và xuất `depth_status = "FALLBACK_UNAVAILABLE"` khi model độ sâu chưa nạp được, tránh nhầm 2.0m giả là đo thật.
+  - **Không chặn Event Loop FastAPI (`code/api/server.py`):** Đưa các lời gọi inference nặng (`process_continuous_frame`, `evaluate_medicine`, `rec.predict`) sang `asyncio.to_thread(...)`.
+  - **Bounded LRU Cache (`code/api/server.py`, `code/vnd_currency/currency_recognizer.py`):** Giới hạn 64 phần tử cho `_VISION_MED_CACHE`, `_VISION_CUR_CACHE` (dùng `OrderedDict`) và `_predict_cache` chống memory leak khi stream camera dài.
+  - **Sửa `/ws/camera` tạo obstacle giả & thiếu pose cho drift (`code/api/server.py`):** Bỏ dựng obstacle giả từ overlay thuốc/tiền; chỉ chạy haptic/localizer/drift ở `NAV_OBSTACLES` và truyền `user_position` vào `check_drift` (hoặc báo `NOT_EVALUATED` khi thiếu mốc).
+
 ## Ngày 2026-11-23 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-23 23:45:** Đối chiếu và khắc phục các lỗi P0/P1 theo báo cáo rà soát camera (`docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md`):
+  - **Capture & Overlay chuẩn hình học (`web_caregiver/app.js`):** Sửa capture giữ đúng tỷ lệ gốc (không bóp méo 16:9 thành 4:3); tính chính xác content rect của `<video object-fit: contain>` để map bbox không bị lệch letterbox; chống nhấp nháy canvas và bổ sung EMA smoothing làm mượt bbox; thống nhất toàn bộ 4 mode kiểm thử qua `/api/v1/brain/process_frame`.
+  - **Minh bạch backend OCR & lỗi (`code/medicine_ocr/ocr_engine.py`, `code/context_brain/coordinator.py`):** Báo đúng `backend_used = "paddle"` (bỏ gán nhãn `"vietocr+paddle"` khi chưa gọi VietOCR); log và trả danh sách `errors`, `requested_mode`, `selected_mode` thay vì nuốt exception; tự động fallback `MEDICINE_SCAN -> NAV_OBSTACLES` nếu không đọc được tên thuốc/chữ OCR ở chế độ Auto.
+  - **Đồng bộ tài liệu (`train_data/README.md`):** Cập nhật chính xác số lượng 3.732 ảnh thật cho 9 mệnh giá tiền VNĐ (1k–500k).
+- **[Đức Huy / AI] | 2026-11-23 22:58:** Nâng cấp toàn diện nhận diện 9 mệnh giá tiền, lọc khuôn mặt, giọng đọc tiếng Việt thật và bộ não điều phối kích hoạt:
+  - **Đủ 9 mệnh giá tiền VNĐ (1.000đ–500.000đ):** Gộp thêm bộ `Vietnamese Currency.v1i.yolov11` vào `train_data/scripts/import_and_prepare_datasets.py` (tổng 7.324 ảnh thật cho 9 mệnh giá: `1000`, `2000`, `5000`, `10000`, `20000`, `50000`, `100000`, `200000`, `500000`), cập nhật regex & tập mệnh giá hợp lệ trong `code/vnd_currency/currency_recognizer.py` và huấn luyện lại `models/vnd_currency_mobilenet.pth` (F1 mệnh giá 5.000đ đạt 0.8387).
+  - **Chỉ khoanh Khuôn mặt (`Khuôn mặt`) & dịch nhãn:** Thêm `_filter_face_only_objects` và chuẩn hóa `_to_vi_label` trong `code/context_brain/coordinator.py` & `code/api/server.py` để ẩn khung toàn thân thừa (`person`, `man`, `human_head`) khi đã phát hiện `human_face`.
+  - **Bộ não điều phối kích hoạt thông minh:** Bổ sung `predict_fast_visual()` (~3ms) để chạy ngầm sàng lọc vùng ứng viên (`Mobile phone`, `Human hand`, vùng dưới/giữa ngoài khuôn mặt) trước khi kích hoạt `CURRENCY_SCAN` + PaddleOCR xác thực.
+  - **Âm thanh TTS Tiếng Việt tự nhiên:** Cài đặt `edge-tts` (`vi-VN-HoaiMyNeural`), bổ sung endpoint `GET /api/v1/tts` kèm bộ nhớ đệm trong `code/api/server.py` và cập nhật `SmartSpeechDispatcher` trong `web_caregiver/app.js` (loại bỏ fallback giọng tiếng Anh).
 - **[Đức Huy / AI] | 2026-11-23 16:02:** Tối ưu hóa UI Camera AI theo yêu cầu thực tế (`web_caregiver/index.html`, `web_caregiver/app.js`):
   - Phóng to khung camera view lên 380px và đưa lên vị trí trên cùng của Card để tiện quan sát trực tiếp.
   - Chuyển các nút điều khiển (`Bật camera`, `Tắt camera`) và bảng tùy chọn chế độ xuống dưới khung video.

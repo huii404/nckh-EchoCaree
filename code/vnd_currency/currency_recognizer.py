@@ -33,8 +33,8 @@ from medicine_ocr.ocr_engine import parse_paddle_ocr_results, prepare_image_bgr
 from medicine_ocr.train_medicine_classifier import NORM_MEAN, NORM_STD
 from .train_currency import DEFAULT_MODEL_PATH, build_currency_model
 
-VALID_VND_DENOMINATIONS = {10000, 20000, 50000, 100000, 200000, 500000}
-_DENOM_DIGIT_PATTERN = re.compile(r"(?<!\d)(500|200|100|50|20|10)[.,\s]?000(?!\d)")
+VALID_VND_DENOMINATIONS = {1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000}
+_DENOM_DIGIT_PATTERN = re.compile(r"(?<!\d)(500|200|100|50|20|10|5|2|1)[.,\s]?000(?!\d)")
 
 
 def format_vnd(amount: int) -> str:
@@ -184,6 +184,23 @@ class VNDCurrencyRecognizer:
 
         return parse_vnd_digits_from_lines(lines, scores)
 
+    def predict_fast_visual(self, bgr: np.ndarray) -> Tuple[Optional[int], float, float]:
+        """Chạy nhanh CNN (~3ms) không gọi OCR để sàng lọc sơ bộ xem vùng ảnh có giống tờ tiền không."""
+        if bgr is None or bgr.size == 0 or float(np.std(bgr)) < 2.0:
+            return None, 0.0, 0.0
+        model = self._ensure_model()
+        if model is None or self._transform is None or not self._class_names:
+            return None, 0.0, 0.0
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        tensor = self._transform(Image.fromarray(rgb, mode="RGB")).unsqueeze(0)
+        with torch.no_grad():
+            probs = torch.softmax(model(tensor), dim=1)[0]
+            top2_vals, top2_idxs = torch.topk(probs, k=min(2, len(self._class_names)))
+            conf = float(top2_vals[0].item())
+            margin = conf - (float(top2_vals[1].item()) if len(top2_vals) > 1 else 0.0)
+            denom = int(self._class_names[int(top2_idxs[0].item())])
+        return denom, conf, margin
+
     def predict(self, image: Any) -> Dict[str, Any]:
         """Nhận diện một tờ tiền VNĐ, kiểm tra chéo chữ số OCR và trả về giọng đọc."""
         t0 = time.perf_counter()
@@ -306,6 +323,8 @@ class VNDCurrencyRecognizer:
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
         }
         if img_hash:
+            if len(self._predict_cache) >= 64:
+                self._predict_cache.pop(next(iter(self._predict_cache)))
             self._predict_cache[img_hash] = result
         return result
 

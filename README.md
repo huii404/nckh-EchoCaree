@@ -5,6 +5,8 @@
 > **Trạng thái hiện tại: Prototype tích hợp các core mã nguồn mở; mức độ kiểm chứng khác nhau giữa các phân hệ.**
 > Có trọng số model và bộ kiểm thử phần mềm, nhưng dữ liệu huấn luyện/đánh giá hiện vẫn có dữ liệu tổng hợp, nhiễu hoặc lỗi; kết quả test tự động không chứng minh độ chính xác ngoài thực tế. Xem [phạm vi demo 30/11](./docs/diagrams/06_pham_vi_demo_30_11.md) và [báo cáo sơ bộ](./docs/bao_cao_so_bo_danh_gia_tinh_trung_lap_va_huong_doi_moi.md).
 
+> Rà soát camera/nhận diện ngày 23/11: [báo cáo lỗi logic, overlay và dữ liệu](./docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md). Báo cáo là phân tích tĩnh; chưa xác nhận benchmark trên camera thật.
+
 ---
 
 ## Phạm vi demo dự kiến 30/11/2026

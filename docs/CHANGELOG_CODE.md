@@ -3,6 +3,10 @@
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
 ## Ngày 2026-11-23 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-23 12:25:** Tái cấu trúc lại toàn bộ kế hoạch dự án `plan.md`:
+  - Ghi nhận Đức Huy đã hoàn thành 75–80% khối lượng kiến trúc Core & Machine Learning.
+  - Phân bổ lại toàn bộ nhiệm vụ giai đoạn nước rút (23/11 – 30/11) cho Huy Phan (Test code, bắt bug UI/UX, stress test WebSocket, kiểm thử ca lỗi) và Tuấn Anh (Chuẩn bị mẫu vật thật tiền/thuốc, cập nhật map JSON phòng demo thực tế, rà soát 100% tài liệu Word `.docx` và kịch bản thuyết trình demo 7 phút).
+  - Bổ sung bảng lệnh kiểm thử tiêu chuẩn và ma trận phân công đếm ngược theo ngày cho từng người.
 - **[Đức Huy / AI] | 2026-11-23 12:00:** Hoàn thành tinh gọn kiến trúc demo theo phạm vi ngày 30/11/2026, tích hợp dataset thật và huấn luyện lại 100% hai mô hình:
   - **Dọn dẹp & Tinh gọn Giao diện Caregiver:**
     - Cập nhật `web_caregiver/index.html` và `web_caregiver/app.js`: Ẩn tab Lối sống khỏi giao diện chính, bổ sung KPI Trạng thái Bản đồ nhà JSON (`configs/indoor_map_sample.json`) và Độ mới Thiết bị / Luồng Camera (<30s = Live / >30s = Stale); bổ sung nút Xác nhận Cảnh báo (`acknowledgeAlert`).

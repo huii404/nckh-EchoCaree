@@ -1,104 +1,137 @@
-# KẾ HOẠCH PHÂN CÔNG CÔNG VIỆC NHÓM (3 THÀNH VIÊN)
+# KẾ HOẠCH PHÂN CÔNG & KIỂM THỬ TOÀN DIỆN (ĐẾM NGƯỢC DEMO 30/11)
 
-Tài liệu này phân chia chi tiết vai trò, danh sách nhiệm vụ dạng **checkbox (`- [ ]`)** để từng thành viên tự tích hoàn thành, và lộ trình phối hợp giữa **Đức Huy (Lead ML & Core)**, **Huyphan (Code phần dễ & UI)** và **Tuấn Anh (Research & Tài liệu `.docx`, No Code)** theo đúng nội quy tại [quy_tac_lam_viec.md](./quy_tac_lam_viec.md).
+> **Cập nhật ngày 23/11/2026:** Đức Huy (Lead) đã hoàn thành toàn bộ khối lượng cốt lõi của hệ thống (~75–80% dự án bao gồm Machine Learning Core, Huấn luyện mô hình Tiền/Thuốc từ dataset thật, Context State Machine, Backend FastAPI/WebSocket, và Tinh gọn Web Dashboard).
+> Kế hoạch từ nay đến ngày 30/11 chuyển trọng tâm sang **Kiểm thử độc lập (Test Code, Test Data, Check Bug) & Hoàn thiện Hồ sơ Báo cáo NCKH** do **Huy Phan** và **Tuấn Anh** phụ trách.
 
 ---
 
-## 1. Bảng Phân vai Tổng quan
+## 1. Bảng Phân nhiệm Trọng tâm (Giai đoạn Về đích)
 
-| Thành viên | Thế mạnh & Vai trò chính | Mức độ code đảm nhận | Nhánh Git / Thư mục phụ trách |
+| Thành viên | Trọng tâm công việc | Trách nhiệm chính | Thư mục & Công cụ phụ trách |
 | :--- | :--- | :--- | :--- |
-| **Đức Huy (Lead)** | **AI / Machine Learning & Kiến trúc Core:** Xây dựng, huấn luyện, tối ưu mô hình ML, bộ não điều phối State Machine, xử lý luồng thời gian thực (WebSocket) và tích hợp hệ thống. | **Khó / Chuyên sâu:** Computer Vision, Depth, OCR+ML, PyOD, STT, Backend FastAPI/WebSocket, Context Brain, Smart SOS. | `feature/ml-core-*` (`code/context_brain/`, `code/map_vision/`, `code/lifestyle_tracker/`, `code/sos_engine/`, `code/api/`, `code/medicine_ocr/`, `code/vnd_currency/`) |
-| **Huyphan** | **Code phần dễ (Frontend Web & Script phụ trợ):** Hoàn thiện giao diện Dashboard Người giám hộ, cấu hình mẫu, script kiểm tra dataset & kiểm thử giao diện. | **Dễ / Cơ bản:** HTML/CSS/JS (`web_caregiver/`), JSON config, script Python cơ bản, nối WebSocket & API. | `feature/easy-code-and-ui` (`web_caregiver/`, `configs/`, `train_data/scripts/`) |
-| **Tuấn Anh** | **Research & Tổng hợp Tài liệu (`.docx`):** Khảo sát sản phẩm/nghiên cứu đối chiếu tính mới, tổng hợp báo cáo NCKH, thu thập ảnh mẫu thực tế và soạn thảo tài liệu. | **No Code (Không viết code):** Chuyên nghiên cứu, viết báo cáo Word (`.docx`), tổng hợp yêu cầu & số liệu thực nghiệm. | `docs/research-and-report` (`docs/`, file `.docx` báo cáo & tài liệu nghiên cứu) |
+| **Đức Huy (Lead)** | **Kiến trúc Hệ thống & Hỗ trợ kỹ thuật cao tầng:** Giám sát tích hợp, sửa lỗi P0/P1 nếu phát sinh, đóng băng mã nguồn (Code Freeze). | *Đã hoàn thành 75-80% khối lượng dự án.* Hỗ trợ kỹ thuật và chốt bản release demo. | Toàn bộ repo (`code/`, `models/`, `configs/`) |
+| **Huy Phan** | **Kiểm thử Phần mềm, Test Code, Check Bug & Giao diện (QA/QC):** Chạy toàn bộ test suites, kiểm thử stress test WebSocket, bắt lỗi UI/UX trên nhiều màn hình, đo đạc độ trễ end-to-end. | Chạy test tự động, giả lập các ca lỗi (rớt mạng, camera lag, ảnh tối/mờ), lập biên bản bug log. | `code/test_*.py`, `web_caregiver/`, test API `/docs` & `/ws/*` |
+| **Tuấn Anh** | **Test Data Mẫu vật, Soạn thảo Báo cáo NCKH & Kịch bản Demo:** Chuẩn bị tiền/thuốc thật để diễn tập, lập map JSON thực tế phòng demo, rà soát 100% tài liệu Word `.docx` và đối chiếu tính mới. | Thu thập hiện vật demo, đối chiếu số liệu báo cáo khớp với code thực tế, diễn tập kịch bản thuyết trình. | `train_data/`, `configs/indoor_map_sample.json`, `docs/`, file `.docx` |
 
 ---
 
-## 2. Danh sách Nhiệm vụ Chi tiết (Tích chọn khi hoàn thành)
+## 2. Danh mục Công việc Cụ thể cho Từng Thành viên
 
-### A. Đức Huy — Code Khó (Machine Learning & Core System)
+### A. Đức Huy — Đã hoàn thành (Core Architecture & ML) — Giữ vai trò Reviewer
 
-**1. Thị giác & Định hướng trong nhà (`code/map_vision/`):**
-- [X] Nạp và chạy thực tế `MediaPipe ObjectDetector` trong `drift_detector.py` (nhận diện đồ vật, hướng Trái/Giữa/Phải).
-- [X] Tích hợp `Depth-Anything-V2-Small` (Metric Depth Indoor) trong `depth_estimator.py` (cắt vùng lõi 30–40% bbox, tính trung vị, hiệu chuẩn Pinhole).
-- [X] Bổ sung logic **Cảnh báo Rung (Haptic) / âm thanh bíp tăng dần** khi vật cản dưới ngưỡng nguy hiểm (`< 1.0–1.5m`) thay vì chỉ đọc câu TTS dài.
-- [X] Hoàn thiện thuật toán định vị vị trí người đứng trong phòng từ $\ge 2$ mốc cố định trong `localizer.py` (Trilateration).
-
-**2. Nhận diện Thuốc & Tiền VNĐ (`code/medicine_ocr/` & `code/vnd_currency/`):**
-- [X] Tích hợp `PaddleOCR` đọc hộp/đơn thuốc tiếng Việt trong `ocr_engine.py`.
-- [X] Huấn luyện Lớp 2 (phân loại ảnh bao bì hộp/vỉ thuốc quen thuộc) trong `medicine_checker.py`.
-- [X] Nối Lớp 3 (Fallback External Vision API qua biến môi trường `.env`) khi độ tự tin local thấp.
-- [X] Xây dựng cơ chế an toàn: trả `NEEDS_VERIFICATION` khi thiếu hạn dùng hoặc ảnh mờ, không khẳng định an toàn bừa bãi.
-- [X] Xây dựng & huấn luyện mô hình **Nhận diện mệnh giá Tiền VNĐ** (`MobileNet` + kiểm tra chữ số mệnh giá OCR, hỗ trợ cộng tổng tiền đa tờ).
-
-**3. Bộ não Điều phối Ngữ cảnh & Audio Priority Queue (`code/context_brain/`, `code/voice_io/`):**
-- [X] Xây dựng `ContextAwareCoordinator` quản lý State Machine 6 pha (`IDLE`, `GUIDANCE`, `MEDICINE`, `MONEY`, `DANGER`, `EMERGENCY_SOS`).
-- [X] Xây dựng `FastSceneGatekeeper` phát hiện nhanh đặc trưng ảnh và lệnh giọng nói để chuyển trạng thái tức thời.
-- [X] Tích hợp hàng đợi âm thanh `Priority Audio Queue` (`EMERGENCY` > `OBSTACLE` > `INFO`) với Cooldown 3s và Preemption ngắt lời ngay lập tức khi nguy hiểm.
-
-**4. Theo dõi Lối sống & Cảm biến thời gian thực (`code/lifestyle_tracker/`, `code/api/`):**
-- [X] Hoàn thiện bộ lọc nhiễu đếm bước chân & phát hiện va đập té ngã từ gia tốc điện thoại (`step_counter.py`).
-- [X] Huấn luyện và tinh chỉnh mô hình `PyOD` (`IForest` / `LOF`) trên dữ liệu 30 ngày (`activity_monitor.py`). *(Ghi chú: Giữ mã nguồn, hoãn khỏi kịch bản demo 30/11).*
-- [X] Hoàn thiện WebSocket `/ws/sensors` và `/ws/camera` trong `code/api/server.py` nhận luồng trực tiếp từ điện thoại/webcam.
-
-**5. Giọng nói & Smart SOS (`code/voice_io/`, `code/sos_engine/`):**
-- [X] Tích hợp `faster-whisper` (`int8` CPU) / `PhoWhisper` nhận diện giọng nói tiếng Việt & bắt từ khóa SOS (`stt_engine.py`).
-- [X] Hoàn thiện luồng đếm ngược xác minh 15–30s và gửi cảnh báo qua HTTP Webhook (`smart_sos.py`, `notifier.py`).
-- [X] Xây dựng bộ test toàn diện 96 tests tự động kiểm tra tính toàn vẹn hệ thống (`test_*.py`).
+- [x] **ML & Vision:** Tích hợp Depth-Anything-V2 metric depth, MediaPipe Object Detector, Haptic alert, và Pinhole calibration.
+- [x] **Dữ liệu thật & Retrain Model:** Trích xuất 1.922 ảnh tiền thật Roboflow (Val Acc 96.53%) và 420 ảnh thuốc VAIPE (Val Acc 88.33%), train lại 2 model lightweight CPU < 5ms.
+- [x] **Cơ chế An toàn 3 lớp:** PaddleOCR tiếng Việt + Model Lớp 2 + Fallback Lớp 3; trả về `NEEDS_VERIFICATION` khi ảnh mờ hoặc mâu thuẫn.
+- [x] **State Machine & Audio:** Quản lý 6 pha ngữ cảnh, Audio Priority Queue ngắt lời (Preemption) khi gặp vật cản sát người.
+- [x] **Backend & Alert Router:** FastAPI + WebSocket realtime, chống lặp dedupe 5s, kiểm định map JSON, theo dõi telemetry freshness.
+- [x] **Tinh gọn Giao diện Caregiver:** Đưa bản đồ JSON và Live freshness lên đầu, ẩn tab lối sống theo đúng phạm vi demo 30/11.
 
 ---
 
-### B. Huyphan — Code Phần Dễ (Web UI Người Giám Hộ, Config & Script Phụ trợ)
+### B. Huy Phan — Phụ trách Test Code, Check Bug & Stress Test Web UI
 
-**1. Giao diện Web Thống kê Người Giám Hộ (`web_caregiver/`):**
-- [X] Tinh chỉnh giao diện, bố cục, màu sắc, độ tương phản trên máy tính và điện thoại (`web_caregiver/index.html`, `styles.css`).
-- [X] Hoàn thiện `web_caregiver/app.js` nối WebSocket và API thật (`/api/v1/caregiver/dashboard`, `/ws/caregiver`, `/ws/camera`, `/ws/sensors`).
-- [X] Tích hợp Telemetry HUD realtime trên tab Camera AI (hiển thị State, FPS, Latency ms, danh sách nhãn nhận diện).
-- [X] Bổ sung nhãn phân biệt rõ ràng giữa kết nối thiết bị thật (`LIVE DEVICE`) và dữ liệu mô phỏng diễn tập (`DEMO DATA`).
+> **Mục tiêu:** Đảm bảo hệ thống chạy liên tục $\ge 30$ phút không crash, không rò rỉ bộ nhớ, và giao diện phản hồi mượt mà dưới 100ms.
 
-**2. Cấu hình mẫu & Script Python kiểm tra (`configs/`, `train_data/scripts/`):**
-- [X] Cập nhật danh sách thuốc, lịch uống và hồ sơ mẫu trong `configs/medical_profile_sample.json` và `configs/indoor_map_sample.json`.
-- [X] Viết script sinh dữ liệu CSV lối sống 30 ngày (`generate_30d_lifestyle_csv`).
-- [X] Viết script kiểm tra toàn vẹn dataset `validate_datasets.py` (kiểm tra phân bố class, số lượng ảnh, tỷ lệ split).
+#### 1. Chạy & Giám sát Bộ Test tự động:
+- [ ] Chạy kiểm thử toàn bộ test suite định kỳ hàng ngày bằng lệnh:
+  ```powershell
+  .\.venv\Scripts\python.exe -m unittest discover -s code -p "test_*.py" -v
+  ```
+  *(Yêu cầu: Ghi nhận 100% Pass; nếu có test fail, lập tức mở issue hoặc báo Đức Huy fix).*
+- [ ] Chạy riêng bộ test kiểm định Thuốc & Tiền VNĐ:
+  ```powershell
+  .\.venv\Scripts\python.exe -m unittest discover -s code -p "test_medicine_vnd.py" -v
+  ```
+- [ ] Chạy script đánh giá benchmark mô hình để lấy số liệu thực tế:
+  ```powershell
+  .\.venv\Scripts\python.exe code/evaluation/run_benchmarks.py
+  ```
 
-**3. Kiểm thử giao diện & luồng demo (QA):**
-- [X] Chạy test toàn bộ các tab và nút chức năng trên `web_caregiver/` ở cả chế độ Offline Demo và Online FastAPI.
-- [ ] Chuẩn bị tập ảnh mẫu demo (3–5 ảnh tốt, 2 ảnh khó/mờ để test luồng từ chối) cho ngày tổng duyệt.
+#### 2. Kiểm thử Web Dashboard Caregiver (`web_caregiver/`):
+- [ ] Khởi động server bằng lệnh chuẩn:
+  ```powershell
+  .\.venv\Scripts\python.exe -m uvicorn api.server:app --app-dir code --host 127.0.0.1 --port 8000
+  ```
+- [ ] Kiểm thử hiển thị trên 3 kích thước màn hình: Laptop (1920x1080), Máy tính bảng (iPad) và Điện thoại di động (Responsive).
+- [ ] Kiểm thử nút **Xác nhận (Acknowledge)** cảnh báo: bấm xác nhận và kiểm tra xem trạng thái sự kiện có chuyển từ "Chờ xử lý" sang "Đã xác nhận" hay không.
+- [ ] Kiểm thử vẽ bản đồ 2D (`Canvas`): kiểm tra xem các mốc cố định (bàn, ghế, cửa) và chấm đỏ vị trí người có vẽ đúng tỷ lệ phòng học hay không.
+- [ ] Bật/tắt nút "Mô phỏng dữ liệu" (Demo Data) và nút "Reset Demo" để đảm bảo giao diện không bị treo khi luồng camera ngắt kết nối.
 
----
-
-### C. Tuấn Anh — Research & Tổng hợp Tài liệu (`.docx`, No Code)
-
-**1. Nghiên cứu tài liệu đối chiếu & tính mới:**
-- [X] Đã chốt tên chính thức dự án: **`nckh-EchoCaree`**.
-- [X] Hoàn thành báo cáo sơ bộ đánh giá trùng lặp và định hướng đổi mới ([docs/bao_cao_so_bo_danh_gia_tinh_trung_lap_va_huong_doi_moi.md](./docs/bao_cao_so_bo_danh_gia_tinh_trung_lap_va_huong_doi_moi.md)): đối chiếu Seeing AI, Google Lookout, Be My Eyes, Naviblind, WeWALK.
-- [X] Nghiên cứu các nguồn dataset mở uy tín (VAIPE, COCO, OpenFDA, NYU Depth V2).
-- [X] Thu thập bộ ảnh vỉ/hộp thuốc thực tế tại Việt Nam và tiền polymer VNĐ (10k–500k) lưu trong `train_data/raw/`.
-
-**2. Soạn thảo Báo cáo NCKH & Tài liệu Word (`.docx`):**
-- [X] Đồng bộ tài liệu kỹ thuật tổng hợp [y_tuong_vide_coding_chi_tiet.md](./y_tuong_vide_coding_chi_tiet.md) và hệ thống 7 sơ đồ Mermaid.
-- [ ] Cập nhật file Word `y_tuong_vide_coding.docx` và hồ sơ dự thi `Mau1_HoSoMoTa_BangA.docx` theo đúng phạm vi prototype tích hợp (không nhận vơ tự phát minh model nền, nêu rõ điểm nhấn ở logic điều phối và bản đồ nhà).
-- [ ] Ghi biên bản họp/trao đổi định kỳ tại `docs/chat_logs/` và cập nhật tiến độ vào `README.md`.
-
----
-
-## 3. Lộ trình Tuần Cuối Chuẩn bị cho Demo 30/11/2026 (Chốt Cứng)
-
-| Ngày | Trọng tâm | Nhiệm vụ bắt buộc |
-| :--- | :--- | :--- |
-| **23/11 (D-7)** | **Kiểm kê & Đóng băng phạm vi** | Chốt 4 luồng demo (Vật cản có map nhà, Thuốc OCR, Tiền VNĐ, TTS & Dashboard); đóng băng không thêm tính năng mới. |
-| **24/11 (D-6)** | **Chuẩn bị Dữ liệu & Map JSON** | Làm sạch tập ảnh demo (ảnh nét, ảnh mờ, ảnh lỗi); hoàn thiện file JSON kích thước phòng và mốc cố định cho phòng demo. |
-| **25/11 (D-5)** | **Tinh chỉnh tham số & Ngưỡng** | Cân chỉnh ngưỡng khoảng cách haptic/bíp (<1.0m), kiểm tra đường truyền WebSocket và lưu checkpoint model ổn định. |
-| **26/11 (D-4)** | **Tích hợp End-to-End** | Chạy thử toàn bộ luồng từ Camera $\rightarrow$ State Machine $\rightarrow$ Audio TTS $\rightarrow$ Dashboard Caregiver. |
-| **27/11 (D-3)** | **Đóng băng mã nguồn (Code Freeze)** | Sửa dứt điểm lỗi P0/P1; chuẩn bị phần cứng (Laptop demo, webcam ngoài, micro, loa ngoài); tạo bản release dự phòng. |
-| **28/11 (D-2)** | **CHỈ KIỂM THỬ (TEST-ONLY)** | Chạy thử nghiệm trên máy thật trong điều kiện ánh sáng thực tế. Tuyệt đối không code, không sửa model. |
-| **29/11 (D-1)** | **TỔNG DUYỆT & DỰ PHÒNG** | Diễn tập kịch bản demo trơn tru từ đầu đến cuối; chuẩn bị sẵn video/ảnh chụp backup nếu phần cứng gặp sự cố tại chỗ. |
-| **30/11** | **DEMO CHÍNH THỨC** | Trình bày trung thực đúng bản chất prototype tích hợp, nêu bật giá trị quy trình an toàn và bản đồ ngữ cảnh nhà. |
+#### 3. Bắt Bug & Kiểm thử Biên (Edge Cases):
+- [ ] **Mất kết nối mạng / Rớt WebSocket:** Thử tắt mạng wifi hoặc ngắt kết nối client để xem web có hiển thị badge `DISCONNECTED` và tự động reconnect sau 3–5 giây không.
+- [ ] **Ảnh camera quá tối / mờ / rung tay:** Dùng ảnh đen xì hoặc ảnh rung lắc đưa vào API `/api/v1/medicine/check` và `/api/v1/currency/recognize`, kiểm tra xem hệ thống có từ chối an toàn (`NEEDS_VERIFICATION` / `UNRECOGNIZED`) hay không (tuyệt đối không được đoán bừa).
+- [ ] **Ghi nhận Bug Log:** Lập file danh sách lỗi phát hiện được tại `docs/chat_logs/bug_tracker_demo.md` theo mẫu: `[Mức độ P0/P1/P2] Mô tả lỗi - Cách tái hiện - Ảnh chụp màn hình`.
 
 ---
 
-## 4. Nguyên tắc Phối hợp Bắt buộc (Tránh xung đột)
+### C. Tuấn Anh — Phụ trách Test Data Thực tế, Rà soát Tài liệu NCKH & Kịch bản Demo
 
-1. **Không push trực tiếp lên nhánh `main`**: Làm việc trên nhánh chức năng (`feature/*`, `docs/*`), Đức Huy review kỹ trước khi merge.
-2. **Tuân thủ quy chuẩn bảo mật**: Tuyệt đối không commit API key, file `.env` chứa secret thật hoặc dữ liệu ảnh nhạy cảm lên GitHub.
-3. **Ghi nhật ký thay đổi**: Mọi sửa đổi tài liệu và mã nguồn phải được ghi lại rõ ràng trong [docs/CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md).
+> **Mục tiêu:** Chuẩn bị đầy đủ mẫu vật lý thực tế phục vụ demo ngày 30/11 và hoàn thiện hồ sơ thuyết minh NCKH chính xác 100% theo code thực tế.
+
+#### 1. Chuẩn bị Mẫu vật Demo & Test Data Thực tế:
+- [ ] **Tiền polymer VNĐ thật:** Chuẩn bị đủ 6 mệnh giá tiền mặt sạch đẹp phẳng phiu (10.000đ, 20.000đ, 50.000đ, 100.000đ, 200.000đ, 500.000đ) để đưa trước camera khi ban giám khảo yêu cầu.
+- [ ] **Vỏ hộp / Vỉ thuốc thật:** Chuẩn bị ít nhất 3–4 loại thuốc thông dụng có trong danh mục hỗ trợ: *Panadol Extra (đỏ), Paracetamol 500mg, Berberin, Oresol, Amoxicillin*.
+- [ ] **Khảo sát & Đo đạc Phòng Demo:**
+  - Đo kích thước thực tế căn phòng diễn ra buổi demo (chiều dài, chiều rộng theo mét).
+  - Xác định vị trí 2–3 vật mốc cố định (ví dụ: Bàn giáo viên, Cửa ra vào, Bảng viết).
+  - Cập nhật số liệu thực tế đó vào file [configs/indoor_map_sample.json](file:///g:/Code/nckh-EchoCaree/configs/indoor_map_sample.json).
+  - Chạy lệnh kiểm tra tính hợp lệ của bản đồ:
+    ```powershell
+    .\.venv\Scripts\python.exe -c "from code.map_vision.drift_detector import validate_indoor_map; print(validate_indoor_map('configs/indoor_map_sample.json'))"
+    ```
+
+#### 2. Rà soát & Đồng bộ Báo cáo NCKH (`.docx`):
+- [ ] Mở file `y_tuong_vide_coding.docx` và hồ sơ dự thi `Mau1_HoSoMoTa_BangA.docx`:
+  - **Sửa lại tên đề tài chuẩn:** Đồng bộ thành **`nckh-EchoCaree`** (tránh tên trùng lặp cũ).
+  - **Minh bạch hóa tính mới:** Không viết "tự sáng chế model thị giác AI", mà viết chuẩn theo khoa học: *"Tích hợp và tối ưu mô hình thị giác máy tính gọn nhẹ trên CPU, kết hợp cơ chế cascade an toàn 3 lớp (PaddleOCR + MobileNet + Vision API), cơ chế định vị trong nhà dựa trên bản đồ mốc cố định JSON và bộ não điều phối ưu tiên âm thanh đa mức"*.
+  - **Cập nhật số liệu thực nghiệm chuẩn:**
+    - Tiền VNĐ: Độ chính xác **95.49%**, F1-score **0.9547**, độ trễ **3.08ms/ảnh**.
+    - Bao bì thuốc VAIPE: Độ chính xác **88.33%**, F1-score **0.8800**, độ trễ **4.29ms/ảnh**.
+    - Khoảng cách an toàn cảnh báo rung/bíp: Dưới **1.0 mét** (vùng nguy hiểm).
+- [ ] Rà soát tài liệu [docs/03_du_lieu_va_nguon_train_data.md](file:///g:/Code/nckh-EchoCaree/docs/03_du_lieu_va_nguon_train_data.md) và [docs/evaluation_summary.md](file:///g:/Code/nckh-EchoCaree/docs/evaluation_summary.md) xem có chỗ nào bị lệch số liệu với thực tế hay không.
+
+#### 3. Xây dựng Kịch bản Trình bày Demo (Script 7 phút):
+- [ ] Viết kịch bản chi tiết theo từng phút (Minute-by-minute) cho buổi demo 30/11:
+  - **Phút 1–2:** Đặt vấn đề, giới thiệu thiết bị người dùng (điện thoại/camera) và màn hình người giám hộ Caregiver.
+  - **Phút 3:** Demo nhận diện vật cản & khoảng cách + bản đồ phòng học (đưa camera lại gần bàn ghế -> hệ thống bíp/rung và báo khoảng cách).
+  - **Phút 4:** Demo nhận diện Tiền VNĐ (đưa tờ 100k, 200k -> đọc đúng mệnh giá và cộng tổng).
+  - **Phút 5:** Demo đọc Thuốc an toàn (đưa hộp Panadol -> đọc tên, thành phần; thử che mờ -> hệ thống yêu cầu chụp lại, chứng minh không khẳng định an toàn ẩu).
+  - **Phút 6:** Demo Cảnh báo hai chiều & SOS khẩn cấp (kêu "cứu tôi với" -> máy đếm ngược 15s và đẩy cảnh báo tức thời lên Dashboard người giám hộ).
+  - **Phút 7:** Tóm tắt ưu thế, giá trị nhân văn và trả lời câu hỏi phản biện của hội đồng.
+- [ ] Chuẩn bị sẵn 01 video quay màn hình dự phòng (Backup Video Demo) phòng trường hợp mạng hội trường chập chờn hoặc thiết bị gặp sự cố.
+
+---
+
+## 3. Lịch Trình Chi Tiết Đếm Ngược Đến Ngày Demo (23/11 – 30/11)
+
+| Ngày | Huy Phan (Test Code & UI Bug) | Tuấn Anh (Test Data, Docx & Demo) | Đức Huy (Lead Review) |
+| :--- | :--- | :--- | :--- |
+| **23/11 (Hôm nay)** | Chạy test suite `test_medicine_vnd.py`, làm quen lệnh khởi động web server. | Chuẩn bị 6 tờ tiền VNĐ thật + 3 hộp thuốc thật; đọc báo cáo đối chiếu mới. | Kiểm tra git, merge code vào main, rà soát hệ thống. |
+| **24/11 (D-6)** | Test toàn diện các nút trên Web Caregiver; kiểm tra responsive trên mobile. | Khảo sát phòng demo, cập nhật tọa độ mốc vào `indoor_map_sample.json`. | Review các vấn đề UI phát sinh. |
+| **25/11 (D-5)** | Test ca lỗi: ảnh tối đen, ảnh mờ, mất mạng WebSocket; ghi nhận bug tracker. | Rà soát và sửa toàn bộ số liệu kỹ thuật trong file Word `y_tuong_vide_coding.docx`. | Fix các bug P0/P1 nếu phát hiện. |
+| **26/11 (D-4)** | Đo độ trễ thời gian thực (Camera -> TTS -> Dashboard) trên laptop demo. | Soạn bản nháp Kịch bản thuyết trình Demo 7 phút; in hồ sơ NCKH. | Tối ưu độ trễ pipeline nếu cần. |
+| **27/11 (D-3)** | **ĐÓNG BĂNG CODE:** Không sửa thêm tính năng; test luồng ổn định 30 phút. | Quay 01 video backup demo các tính năng chính dự phòng rủi ro. | Tạo bản sao lưu dự phòng (Release Tag v1.0-demo). |
+| **28/11 (D-2)** | Diễn tập test thực tế với mẫu vật thật của Tuấn Anh; kiểm tra mic/loa ngoài. | Thuyết trình thử theo kịch bản 7 phút, bấm giờ chính xác. | Đóng vai ban giám khảo hỏi xoáy đáp xoay. |
+| **29/11 (D-1)** | Sạc đầy pin laptop, kiểm tra webcam, micro, loa bíp, dây cáp nối màn hình. | Đóng gói mẫu vật demo vào túi gọn gàng; in slide và bản tóm tắt phát cho giám khảo. | Tổng duyệt lần cuối, động viên tinh thần cả nhóm. |
+| **30/11** | **HỖ TRỢ KỸ THUẬT DEMO:** Bật server, theo dõi telemetry HUD trực tiếp. | **THUYẾT TRÌNH CHÍNH:** Cầm mẫu vật thao tác trước camera và giải trình trước hội đồng. | Điều phối chung và hỗ trợ trả lời câu hỏi chuyên sâu ML. |
+
+---
+
+## 4. Bảng Lệnh Tiêu Chuẩn Nhanh Cho Huy Phan & Tuấn Anh
+
+```powershell
+# 1. Chạy Web Dashboard & Backend Server:
+.\.venv\Scripts\python.exe -m uvicorn api.server:app --app-dir code --host 127.0.0.1 --port 8000
+
+# 2. Chạy bộ kiểm thử tự động Thuốc & Tiền:
+.\.venv\Scripts\python.exe -m unittest discover -s code -p "test_medicine_vnd.py" -v
+
+# 3. Kiểm tra tính toàn vẹn của file Bản đồ nhà JSON:
+.\.venv\Scripts\python.exe -c "from code.map_vision.drift_detector import validate_indoor_map; print(validate_indoor_map('configs/indoor_map_sample.json'))"
+
+# 4. Kiểm tra phân bố và tính hợp lệ của dataset:
+.\.venv\Scripts\python.exe train_data/scripts/validate_datasets.py
+```
+
+---
+*Kế hoạch này được áp dụng nghiêm ngặt từ ngày 23/11/2026. Mọi kết quả kiểm thử và lỗi phát hiện phải được cập nhật vào [docs/CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md).*

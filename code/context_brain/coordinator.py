@@ -23,6 +23,53 @@ class BrainState(str, enum.Enum):
     EMERGENCY_SOS = "EMERGENCY_SOS"
 
 
+_LABEL_VI = {
+    "person": "Người",
+    "man": "Người",
+    "woman": "Người",
+    "boy": "Người",
+    "girl": "Người",
+    "human face": "Khuôn mặt",
+    "human head": "Đầu người",
+    "human body": "Người",
+    "human hand": "Bàn tay",
+    "human arm": "Cánh tay",
+    "chair": "Ghế",
+    "table": "Bàn",
+    "coffee table": "Bàn trà",
+    "dining table": "Bàn ăn",
+    "kitchen & dining room table": "Bàn ăn",
+    "desk": "Bàn làm việc",
+    "door": "Cửa",
+    "bottle": "Chai/Lọ",
+    "cup": "Cốc/Ly",
+    "box": "Hộp",
+    "cell phone": "Điện thoại",
+    "mobile phone": "Điện thoại",
+    "telephone": "Điện thoại",
+    "tablet computer": "Máy tính bảng",
+    "laptop": "Laptop",
+    "tv": "Tivi/Màn hình",
+    "couch": "Ghế sofa",
+    "sofa": "Ghế sofa",
+    "bed": "Giường",
+    "backpack": "Ba lô",
+    "handbag": "Túi xách",
+    "book": "Sách",
+    "clock": "Đồng hồ",
+    "potted plant": "Chậu cây",
+    "refrigerator": "Tủ lạnh",
+    "stairs": "Cầu thang",
+}
+
+
+def _to_vi_label(label: Optional[str]) -> str:
+    if not label:
+        return "Vật thể"
+    key = str(label).strip().lower()
+    return _LABEL_VI.get(key, str(label))
+
+
 class ContextAwareCoordinator:
     """
     Master Brain State Machine phân luồng tuần tự và chống xung đột tài nguyên.
@@ -88,48 +135,21 @@ class ContextAwareCoordinator:
         edges = cv2.Canny(gray, 80, 200)
         edge_density = float(np.count_nonzero(edges)) / float(edges.size)
 
-        # 3. Kiểm tra dải màu polymer VNĐ (Xanh dương 500k, hồng đỏ 200k, xanh lá 100k, vàng 20k/50k)
-        # Hue: Xanh lá (35-85), Xanh dương (90-135), Đỏ/Hồng (160-180 & 0-10)
-        h_channel = hsv[:, :, 0]
-        s_channel = hsv[:, :, 1]
-        v_channel = hsv[:, :, 2]
-        color_mask = (s_channel > 50) & (v_channel > 40)
-        color_ratio = float(np.count_nonzero(color_mask)) / float(s_channel.size)
-
-        # 4. Tỷ lệ kích thước vùng màu (Bounding box ratio tương đương 2:1 của tiền giấy)
-        contours, _ = cv2.findContours((color_mask.astype(np.uint8) * 255), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        is_cur_aspect = False
-        for c in contours:
-            cw, ch = cv2.boundingRect(c)[2:]
-            if ch > 0:
-                aspect = max(cw / ch, ch / cw)
-                if 1.6 <= aspect <= 2.4 and (cw * ch) > (center_roi.shape[0] * center_roi.shape[1] * 0.12):
-                    is_cur_aspect = True
-                    break
-
         # Đánh giá ngữ cảnh ưu tiên:
-        # A. Nếu người dùng đưa tờ tiền vào khung hình
-        if is_cur_aspect and color_ratio > 0.15:
-            return BrainState.CURRENCY_SCAN, {
-                "confidence": 0.85,
-                "reason": "aspect_and_color_match_polymer",
-                "color_ratio": round(color_ratio, 3),
-            }
-
-        # B. Nếu mật độ văn bản/cạnh cao ở vùng giữa (đưa hộp thuốc, vỉ thuốc hoặc nhãn đơn vào)
-        if edge_density > 0.055:
+        # Không dùng hàm màu HSV để đoán tiền vì rất dễ nhận nhầm mặt người/áo/tường thành tiền.
+        # Thay vào đó, tiền và vật thể sẽ được nhận diện bằng model thật (YOLOv8 + MobileNet + PaddleOCR).
+        if edge_density > 0.095:
             return BrainState.MEDICINE_SCAN, {
-                "confidence": min(0.95, edge_density * 10),
+                "confidence": min(0.95, edge_density * 8),
                 "reason": "high_text_edge_density",
                 "edge_density": round(edge_density, 3),
             }
 
-        # C. Mặc định là quan sát không gian, phát hiện vật cản & đo độ sâu
+        # Mặc định là quan sát không gian, phát hiện vật cản & đo độ sâu
         return BrainState.NAV_OBSTACLES, {
             "confidence": 0.90,
             "reason": "spatial_navigation",
             "edge_density": round(edge_density, 3),
-            "color_ratio": round(color_ratio, 3),
         }
 
     def process_continuous_frame(
@@ -209,6 +229,65 @@ class ContextAwareCoordinator:
         # TẦNG 2: THỰC THI CHUYÊN BIỆT THEO NGỮ CẢNH (TRÁNH TRANH CHẤP TÀI NGUYÊN)
         # =========================================================================
         with self._lock:
+            frame_h, frame_w = frame_bgr.shape[:2]
+            drift_detector = getattr(self.pipeline, "drift_detector", None)
+            pre_objects: List[Dict[str, Any]] = []
+
+            # Ở chế độ tự động (Auto), chạy model nhận diện vật thể thật (YOLOv8) một lần trước
+            if not forced_mode and drift_detector is not None:
+                t_vis_pre = time.perf_counter()
+                try:
+                    pre_objects = drift_detector.detect_objects(frame_bgr)
+                except Exception:
+                    pre_objects = []
+                vision_ms = round((time.perf_counter() - t_vis_pre) * 1000.0, 2)
+
+                # Nếu phát hiện Điện thoại / Máy tính bảng (trường hợp giơ ảnh tiền/thuốc trên điện thoại trước webcam)
+                phone_objs = [
+                    o for o in pre_objects
+                    if str(o.get("raw_label") or o.get("label") or "").strip().lower()
+                    in ("mobile phone", "cell phone", "tablet computer", "telephone")
+                ]
+                if phone_objs:
+                    rec = getattr(self.pipeline, "currency_recognizer", None)
+                    if rec is not None:
+                        p_obj = phone_objs[0]
+                        px1, py1, px2, py2 = [int(v) for v in p_obj.get("bbox", [0, 0, frame_w, frame_h])]
+                        px1, py1 = max(0, px1), max(0, py1)
+                        px2, py2 = min(frame_w, px2), min(frame_h, py2)
+                        if px2 - px1 >= 40 and py2 - py1 >= 40:
+                            phone_crop = frame_bgr[py1:py2, px1:px2]
+                            try:
+                                cur_res = rec.predict(phone_crop)
+                                if cur_res.get("denomination_vnd"):
+                                    target_state = BrainState.CURRENCY_SCAN
+                                    self.current_state = target_state
+                                    details = dict(cur_res)
+                                    denom = cur_res["denomination_vnd"]
+                                    target_detected = f"{denom:,} VNĐ"
+                                    voice_prompt = f"Phát hiện tờ tiền {denom:,} đồng."
+                                    overlay_boxes.append({
+                                        "x": round(px1 / max(1, frame_w), 4),
+                                        "y": round(py1 / max(1, frame_h), 4),
+                                        "w": round((px2 - px1) / max(1, frame_w), 4),
+                                        "h": round((py2 - py1) / max(1, frame_h), 4),
+                                        "label": f"{denom:,} đ ({int((cur_res.get('confidence') or 0)*100)}%)",
+                                        "color": "#f59e0b",
+                                        "status": "CONFIRMED",
+                                    })
+                            except Exception:
+                                pass
+
+                # Nếu Gatekeeper nghi ngờ thuốc nhưng khung hình có khuôn mặt người -> ưu tiên NAV_OBSTACLES
+                if target_state == BrainState.MEDICINE_SCAN:
+                    has_face = any(
+                        str(o.get("raw_label") or o.get("label") or "").strip().lower() in ("human face", "human head")
+                        for o in pre_objects
+                    )
+                    if has_face:
+                        target_state = BrainState.NAV_OBSTACLES
+                        self.current_state = target_state
+
             # 1. NHẬN DIỆN THUỐC & ĐƠN THUỐC
             if target_state == BrainState.MEDICINE_SCAN:
                 t_ocr_start = time.perf_counter()
@@ -231,8 +310,8 @@ class ContextAwareCoordinator:
                         voice_prompt = "Không đọc rõ nhãn thuốc. Vui lòng căn giữa camera."
                 ocr_ms = round((time.perf_counter() - t_ocr_start) * 1000.0, 2)
 
-            # 2. NHẬN DIỆN TIỀN POLYMER VNĐ
-            elif target_state == BrainState.CURRENCY_SCAN:
+            # 2. NHẬN DIỆN TIỀN POLYMER VNĐ (Khi chọn chế độ Tiền hoặc chưa được xử lý ở bước phone_crop)
+            elif target_state == BrainState.CURRENCY_SCAN and not details.get("denomination_vnd"):
                 t_cur_start = time.perf_counter()
                 rec = getattr(self.pipeline, "currency_recognizer", None)
                 if rec is not None:
@@ -257,18 +336,19 @@ class ContextAwareCoordinator:
                 vision_ms = round((time.perf_counter() - t_cur_start) * 1000.0, 2)
 
             # 3. QUAN SÁT VẬT CẢN & ĐO ĐỘ SÂU KHOẢNG CÁCH (MẶC ĐỊNH)
-            else:
-                t_vis_start = time.perf_counter()
-                drift_detector = getattr(self.pipeline, "drift_detector", None)
+            elif target_state == BrainState.NAV_OBSTACLES:
                 depth_estimator = getattr(self.pipeline, "depth_estimator", None)
-
-                objects = []
-                if drift_detector is not None:
-                    try:
-                        objects = drift_detector.detect_objects(frame_bgr)
-                    except Exception:
-                        objects = []
-                vision_ms = round((time.perf_counter() - t_vis_start) * 1000.0, 2)
+                if pre_objects or (not forced_mode and drift_detector is not None):
+                    objects = pre_objects
+                else:
+                    t_vis_start = time.perf_counter()
+                    objects = []
+                    if drift_detector is not None:
+                        try:
+                            objects = drift_detector.detect_objects(frame_bgr)
+                        except Exception:
+                            objects = []
+                    vision_ms = round((time.perf_counter() - t_vis_start) * 1000.0, 2)
 
                 t_dep_start = time.perf_counter()
                 dmap = None
@@ -292,17 +372,33 @@ class ContextAwareCoordinator:
                     if "distance_m" not in obj or obj["distance_m"] is None:
                         obj["distance_m"] = 2.0
 
-                    # Thêm vào overlay
-                    dist = obj.get("distance_m", 2.0)
+                    label_vi = _to_vi_label(obj.get("label"))
+                    obj["label_vi"] = label_vi
+
+                    # Chuẩn hóa bbox (drift_detector trả về pixel (x1, y1, x2, y2)) về [0..1]
+                    dist = float(obj.get("distance_m", 2.0))
                     col = "#ef4444" if dist < 1.0 else ("#f59e0b" if dist < 2.0 else "#10b981")
-                    # bbox: [ymin, xmin, ymax, xmax] normalized
-                    ymin, xmin, ymax, xmax = obj.get("bbox", [0.2, 0.2, 0.5, 0.5])
+                    raw_bbox = obj.get("bbox", [0, 0, 0, 0])
+                    if len(raw_bbox) == 4:
+                        b0, b1, b2, b3 = [float(v) for v in raw_bbox]
+                        if max(b0, b1, b2, b3) > 1.0:
+                            nx = max(0.0, min(1.0, b0 / max(1, frame_w)))
+                            ny = max(0.0, min(1.0, b1 / max(1, frame_h)))
+                            nw = max(0.02, min(1.0 - nx, (b2 - b0) / max(1, frame_w)))
+                            nh = max(0.02, min(1.0 - ny, (b3 - b1) / max(1, frame_h)))
+                        else:
+                            # Fallback nếu đã ở dạng [ymin, xmin, ymax, xmax] normalized
+                            nx, ny, nw, nh = b1, b0, max(0.02, b3 - b1), max(0.02, b2 - b0)
+                    else:
+                        nx, ny, nw, nh = 0.2, 0.2, 0.5, 0.5
+
+                    direction = obj.get("direction", "Giữa")
                     overlay_boxes.append({
-                        "x": float(xmin),
-                        "y": float(ymin),
-                        "w": float(xmax - xmin),
-                        "h": float(ymax - ymin),
-                        "label": f"{obj.get('label', 'Vật cản')}: {dist:.1f}m",
+                        "x": round(nx, 4),
+                        "y": round(ny, 4),
+                        "w": round(nw, 4),
+                        "h": round(nh, 4),
+                        "label": f"{label_vi} ({direction}): {dist:.1f}m",
                         "color": col,
                         "distance_m": dist,
                     })
@@ -315,11 +411,14 @@ class ContextAwareCoordinator:
 
                 if objects:
                     closest = min(objects, key=lambda x: x.get("distance_m", 999.0))
-                    target_detected = f"{closest.get('label', 'Vật cản')} ({closest.get('distance_m', 2.0):.1f}m)"
-                    if closest.get("distance_m", 999.0) < 1.2:
-                        voice_prompt = f"Cảnh báo: {closest.get('label', 'vật cản')} cách {closest.get('distance_m'):.1f} mét."
+                    c_label_vi = closest.get("label_vi") or _to_vi_label(closest.get("label"))
+                    c_dir = closest.get("direction", "phía trước")
+                    c_dist = float(closest.get("distance_m", 2.0))
+                    target_detected = f"{c_label_vi} ({c_dir} - {c_dist:.1f}m)"
+                    if c_dist < 1.2:
+                        voice_prompt = f"Cảnh báo: {c_label_vi} ở {c_dir} cách {c_dist:.1f} mét."
                     else:
-                        voice_prompt = f"Phát hiện {closest.get('label', 'vật thể')} phía trước."
+                        voice_prompt = f"Phát hiện {c_label_vi} ở {c_dir} cách {c_dist:.1f} mét."
                 else:
                     voice_prompt = "Lối đi thông thoáng, an toàn."
 

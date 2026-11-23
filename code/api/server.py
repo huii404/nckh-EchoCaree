@@ -462,16 +462,25 @@ async def vision_obstacles(
             "haptic_alert": {"level": "SAFE", "should_alert": False, "voice_prompt": "Lối đi an toàn."},
         }
     _mark_device_freshness("camera")
+    t_start = time.perf_counter()
+    frame_h, frame_w = frame.shape[:2]
+
+    t_vis_start = time.perf_counter()
     try:
         objects = pipeline.drift_detector.detect_objects(frame)
     except Exception:
         objects = []
+    vision_ms = round((time.perf_counter() - t_vis_start) * 1000.0, 2)
 
+    t_dep_start = time.perf_counter()
     try:
         dmap = pipeline.depth_estimator.predict_depth_map(frame)
     except Exception:
         dmap = None
 
+    from context_brain.coordinator import _to_vi_label
+
+    overlay_boxes: List[Dict[str, Any]] = []
     for obj in objects:
         if dmap is not None:
             try:
@@ -482,6 +491,32 @@ async def vision_obstacles(
                 pass
         if "distance_m" not in obj or obj["distance_m"] is None or obj["distance_m"] <= 0:
             obj["distance_m"] = 2.0
+
+        label_vi = _to_vi_label(obj.get("label"))
+        obj["label_vi"] = label_vi
+        dist = float(obj.get("distance_m", 2.0))
+        col = "#ef4444" if dist < 1.0 else ("#f59e0b" if dist < 2.0 else "#10b981")
+        raw_bbox = obj.get("bbox", [0, 0, 0, 0])
+        if len(raw_bbox) == 4:
+            b0, b1, b2, b3 = [float(v) for v in raw_bbox]
+            if max(b0, b1, b2, b3) > 1.0:
+                nx = max(0.0, min(1.0, b0 / max(1, frame_w)))
+                ny = max(0.0, min(1.0, b1 / max(1, frame_h)))
+                nw = max(0.02, min(1.0 - nx, (b2 - b0) / max(1, frame_w)))
+                nh = max(0.02, min(1.0 - ny, (b3 - b1) / max(1, frame_h)))
+            else:
+                nx, ny, nw, nh = b1, b0, max(0.02, b3 - b1), max(0.02, b2 - b0)
+            overlay_boxes.append({
+                "x": round(nx, 4),
+                "y": round(ny, 4),
+                "w": round(nw, 4),
+                "h": round(nh, 4),
+                "label": f"{label_vi} ({obj.get('direction', 'Giữa')}): {dist:.1f}m",
+                "color": col,
+                "distance_m": dist,
+            })
+
+    depth_ms = round((time.perf_counter() - t_dep_start) * 1000.0, 2)
 
     min_dist = None
     if dmap is not None:
@@ -494,12 +529,20 @@ async def vision_obstacles(
 
     haptic = haptic_alert_engine.evaluate_obstacles(objects)
     voice_prompt = haptic.get("voice_prompt") or "Lối đi an toàn."
+    total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     return {
         "status": "ok",
+        "brain_state": "NAV_OBSTACLES",
         "objects": objects,
         "min_distance_m": round(float(min_dist), 3),
         "voice_prompt": voice_prompt,
         "haptic_alert": haptic,
+        "overlay": {"boxes": overlay_boxes, "primary_alert": voice_prompt},
+        "telemetry": {
+            "fps": round(1000.0 / max(1.0, total_ms), 1),
+            "latency_ms": total_ms,
+            "breakdown": {"gatekeeper_ms": 0.0, "vision_ms": vision_ms, "depth_ms": depth_ms, "ocr_ms": 0.0, "total_ms": total_ms},
+        },
     }
 
 

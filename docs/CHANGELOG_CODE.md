@@ -3,6 +3,14 @@
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
 ## Ngày 2026-11-23 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-23 16:02:** Tối ưu hóa UI Camera AI theo yêu cầu thực tế (`web_caregiver/index.html`, `web_caregiver/app.js`):
+  - Phóng to khung camera view lên 380px và đưa lên vị trí trên cùng của Card để tiện quan sát trực tiếp.
+  - Chuyển các nút điều khiển (`Bật camera`, `Tắt camera`) và bảng tùy chọn chế độ xuống dưới khung video.
+  - Lược bỏ hoàn toàn các nút dư thừa không cần thiết trong luồng demo live: nút "Chụp ảnh webcam" và toàn bộ khối "Tải ảnh lên từ máy".
+- **[Đức Huy / AI] | 2026-11-23 15:35:** Sửa 4 lỗi phát hiện khi test camera thực tế:
+  - Chống nhận nhầm người/tường thành tiền VNĐ (`code/context_brain/coordinator.py`, `code/vnd_currency/currency_recognizer.py`): Yêu cầu mật độ cạnh + kiểm tra sự hiện diện của `person` trước khi kích hoạt `CURRENCY_SCAN` ở chế độ tự động; bổ sung ngưỡng xác thực `cnn_conf >= 0.90` & `margin >= 0.40` khi OCR không tìm thấy chữ số mệnh giá.
+  - Sửa lỗi không vẽ được khung vuông khoanh vật thể (`code/context_brain/coordinator.py`, `code/api/server.py`, `web_caregiver/index.html`, `web_caregiver/app.js`): Chuẩn hóa tọa độ pixel `(x1, y1, x2, y2)` từ `drift_detector` về tỉ lệ `[0..1]` và hiển thị ảnh tải lên kèm overlay bounding box; dịch nhãn vật thể sang tiếng Việt.
+  - Thay khung JSON thô bằng văn bản tiếng Việt rõ ràng trong ô Kết quả phân tích thị giác (`web_caregiver/app.js`), giữ các thông số hiệu năng (Gate/Vision/Depth/OCR/Total ms, FPS) gọn trong Realtime Telemetry HUD.
 - **[Đức Huy / AI] | 2026-11-23 12:25:** Tái cấu trúc lại toàn bộ kế hoạch dự án `plan.md`:
   - Ghi nhận Đức Huy đã hoàn thành 75–80% khối lượng kiến trúc Core & Machine Learning.
   - Phân bổ lại toàn bộ nhiệm vụ giai đoạn nước rút (23/11 – 30/11) cho Huy Phan (Test code, bắt bug UI/UX, stress test WebSocket, kiểm thử ca lỗi) và Tuấn Anh (Chuẩn bị mẫu vật thật tiền/thuốc, cập nhật map JSON phòng demo thực tế, rà soát 100% tài liệu Word `.docx` và kịch bản thuyết trình demo 7 phút).

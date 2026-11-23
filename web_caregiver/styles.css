@@ -96,6 +96,20 @@ body {
 .tab-panel { display: none; flex-direction: column; gap: 16px; }
 .tab-panel.active { display: flex; }
 
+.overview-intro {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 11px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 0.86rem;
+}
+.overview-intro span { color: #334155; }
+.overview-priority-grid .card:first-child { border-top: 3px solid var(--warn); }
+
 /* Container & Cards */
 .container {
   max-width: 1200px;

@@ -6,11 +6,11 @@ Tài liệu này phân chia chi tiết vai trò, danh sách nhiệm vụ dạng 
 
 ## 1. Bảng Phân vai Tổng quan
 
-| Thành viên               | Thế mạnh & Vai trò chính                                                                                                                                                                  | Mức độ code đảm nhận                                                                                                       | Nhánh Git / Thư mục phụ trách                                                                                                                       |
-| :------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Đức Huy (Lead)** | **AI / Machine Learning & Kiến trúc Core:** Xây dựng, huấn luyện, tối ưu mô hình ML, xử lý luồng thời gian thực (WebSocket) và tích hợp hệ thống.                   | **Khó / Chuyên sâu:** Computer Vision, Depth, OCR+ML, PyOD, STT, Backend FastAPI/WebSocket, Smart SOS.                  | `feature/ml-core-*`(`code/map_vision/`, `code/lifestyle_tracker/`, `code/sos_engine/`, `code/api/`, `code/medicine_ocr/medicine_checker.py`) |
-| **Huyphan**          | **Code phần dễ (Frontend Web & Script phụ trợ):** Hoàn thiện giao diện Dashboard Người giám hộ, cấu hình mẫu, script sinh dữ liệu test & kiểm thử.                    | **Dễ / Cơ bản:** HTML/CSS/JS (`web_caregiver/`), JSON config, script Python cơ bản, nối API có sẵn.              | `feature/easy-code-and-ui`(`web_caregiver/`, `configs/`, `train_data/scripts/`)                                                                  |
-| **Tuấn Anh**        | **Research & Tổng hợp Tài liệu (`.docx`):** Tìm kiếm tài liệu trên mạng liên quan đến dự án, phân tích tính năng/phong cách phù hợp, tổng hợp báo cáo NCKH. | **No Code (Không viết code):** Chuyên nghiên cứu, viết báo cáo Word (`.docx`), tổng hợp yêu cầu & số liệu. | `docs/research-and-report`(`docs/`, file `.docx` báo cáo & tài liệu nghiên cứu)                                                              |
+| Thành viên | Thế mạnh & Vai trò chính | Mức độ code đảm nhận | Nhánh Git / Thư mục phụ trách |
+| :--- | :--- | :--- | :--- |
+| **Đức Huy (Lead)** | **AI / Machine Learning & Kiến trúc Core:** Xây dựng, huấn luyện, tối ưu mô hình ML, bộ não điều phối State Machine, xử lý luồng thời gian thực (WebSocket) và tích hợp hệ thống. | **Khó / Chuyên sâu:** Computer Vision, Depth, OCR+ML, PyOD, STT, Backend FastAPI/WebSocket, Context Brain, Smart SOS. | `feature/ml-core-*` (`code/context_brain/`, `code/map_vision/`, `code/lifestyle_tracker/`, `code/sos_engine/`, `code/api/`, `code/medicine_ocr/`, `code/vnd_currency/`) |
+| **Huyphan** | **Code phần dễ (Frontend Web & Script phụ trợ):** Hoàn thiện giao diện Dashboard Người giám hộ, cấu hình mẫu, script kiểm tra dataset & kiểm thử giao diện. | **Dễ / Cơ bản:** HTML/CSS/JS (`web_caregiver/`), JSON config, script Python cơ bản, nối WebSocket & API. | `feature/easy-code-and-ui` (`web_caregiver/`, `configs/`, `train_data/scripts/`) |
+| **Tuấn Anh** | **Research & Tổng hợp Tài liệu (`.docx`):** Khảo sát sản phẩm/nghiên cứu đối chiếu tính mới, tổng hợp báo cáo NCKH, thu thập ảnh mẫu thực tế và soạn thảo tài liệu. | **No Code (Không viết code):** Chuyên nghiên cứu, viết báo cáo Word (`.docx`), tổng hợp yêu cầu & số liệu thực nghiệm. | `docs/research-and-report` (`docs/`, file `.docx` báo cáo & tài liệu nghiên cứu) |
 
 ---
 
@@ -19,107 +19,86 @@ Tài liệu này phân chia chi tiết vai trò, danh sách nhiệm vụ dạng 
 ### A. Đức Huy — Code Khó (Machine Learning & Core System)
 
 **1. Thị giác & Định hướng trong nhà (`code/map_vision/`):**
-
 - [X] Nạp và chạy thực tế `MediaPipe ObjectDetector` trong `drift_detector.py` (nhận diện đồ vật, hướng Trái/Giữa/Phải).
 - [X] Tích hợp `Depth-Anything-V2-Small` (Metric Depth Indoor) trong `depth_estimator.py` (cắt vùng lõi 30–40% bbox, tính trung vị, hiệu chuẩn Pinhole).
 - [X] Bổ sung logic **Cảnh báo Rung (Haptic) / âm thanh bíp tăng dần** khi vật cản dưới ngưỡng nguy hiểm (`< 1.0–1.5m`) thay vì chỉ đọc câu TTS dài.
 - [X] Hoàn thiện thuật toán định vị vị trí người đứng trong phòng từ $\ge 2$ mốc cố định trong `localizer.py` (Trilateration).
 
-**2. Nhận diện Thuốc & Tiền VNĐ (`code/medicine_ocr/` & module mới):**
-
+**2. Nhận diện Thuốc & Tiền VNĐ (`code/medicine_ocr/` & `code/vnd_currency/`):**
 - [X] Tích hợp `PaddleOCR` đọc hộp/đơn thuốc tiếng Việt trong `ocr_engine.py`.
-- [X] Huấn luyện Lớp 2 (phân loại ảnh hộp/vỉ thuốc quen thuộc) trong `medicine_checker.py`.
+- [X] Huấn luyện Lớp 2 (phân loại ảnh bao bì hộp/vỉ thuốc quen thuộc) trong `medicine_checker.py`.
 - [X] Nối Lớp 3 (Fallback External Vision API qua biến môi trường `.env`) khi độ tự tin local thấp.
-- [X] Xây dựng & huấn luyện mô hình **Nhận diện mệnh giá Tiền VNĐ** (`MobileNet` / `EfficientNet` + kiểm tra chữ số mệnh giá).
+- [X] Xây dựng cơ chế an toàn: trả `NEEDS_VERIFICATION` khi thiếu hạn dùng hoặc ảnh mờ, không khẳng định an toàn bừa bãi.
+- [X] Xây dựng & huấn luyện mô hình **Nhận diện mệnh giá Tiền VNĐ** (`MobileNet` + kiểm tra chữ số mệnh giá OCR, hỗ trợ cộng tổng tiền đa tờ).
 
-**3. Theo dõi Lối sống & Cảm biến thời gian thực (`code/lifestyle_tracker/`, `code/api/`):**
+**3. Bộ não Điều phối Ngữ cảnh & Audio Priority Queue (`code/context_brain/`, `code/voice_io/`):**
+- [X] Xây dựng `ContextAwareCoordinator` quản lý State Machine 6 pha (`IDLE`, `GUIDANCE`, `MEDICINE`, `MONEY`, `DANGER`, `EMERGENCY_SOS`).
+- [X] Xây dựng `FastSceneGatekeeper` phát hiện nhanh đặc trưng ảnh và lệnh giọng nói để chuyển trạng thái tức thời.
+- [X] Tích hợp hàng đợi âm thanh `Priority Audio Queue` (`EMERGENCY` > `OBSTACLE` > `INFO`) với Cooldown 3s và Preemption ngắt lời ngay lập tức khi nguy hiểm.
 
+**4. Theo dõi Lối sống & Cảm biến thời gian thực (`code/lifestyle_tracker/`, `code/api/`):**
 - [X] Hoàn thiện bộ lọc nhiễu đếm bước chân & phát hiện va đập té ngã từ gia tốc điện thoại (`step_counter.py`).
-- [X] Huấn luyện và tinh chỉnh mô hình `PyOD` (`IForest` / `LOF`) trên dữ liệu 30 ngày để giảm báo động giả (`activity_monitor.py`).
-- [X] Hoàn thiện WebSocket `/ws/sensors` và `/ws/camera` trong `code/api/server.py` nhận luồng trực tiếp từ điện thoại.
+- [X] Huấn luyện và tinh chỉnh mô hình `PyOD` (`IForest` / `LOF`) trên dữ liệu 30 ngày (`activity_monitor.py`). *(Ghi chú: Giữ mã nguồn, hoãn khỏi kịch bản demo 30/11).*
+- [X] Hoàn thiện WebSocket `/ws/sensors` và `/ws/camera` trong `code/api/server.py` nhận luồng trực tiếp từ điện thoại/webcam.
 
-**4. Giọng nói & Smart SOS (`code/voice_io/`, `code/sos_engine/`):**
-
-- [X] Tích hợp `faster-whisper` (`int8` CPU) nhận diện giọng nói tiếng Việt & bắt từ khóa SOS (`stt_engine.py`).
-- [X] Hoàn thiện luồng đếm ngược xác minh 15–30s và gửi cảnh báo thật qua HTTP/Push (`smart_sos.py`, `notifier.py`).
-- [X] Tổng hợp bảng chỉ số đánh giá (Precision, Recall, F1-Score, độ trễ) gửi Tuấn Anh đưa vào báo cáo.
+**5. Giọng nói & Smart SOS (`code/voice_io/`, `code/sos_engine/`):**
+- [X] Tích hợp `faster-whisper` (`int8` CPU) / `PhoWhisper` nhận diện giọng nói tiếng Việt & bắt từ khóa SOS (`stt_engine.py`).
+- [X] Hoàn thiện luồng đếm ngược xác minh 15–30s và gửi cảnh báo qua HTTP Webhook (`smart_sos.py`, `notifier.py`).
+- [X] Xây dựng bộ test toàn diện 96 tests tự động kiểm tra tính toàn vẹn hệ thống (`test_*.py`).
 
 ---
 
 ### B. Huyphan — Code Phần Dễ (Web UI Người Giám Hộ, Config & Script Phụ trợ)
 
 **1. Giao diện Web Thống kê Người Giám Hộ (`web_caregiver/`):**
-
 - [X] Tinh chỉnh giao diện, bố cục, màu sắc, độ tương phản trên máy tính và điện thoại (`web_caregiver/index.html`, `styles.css`).
-- [ ] Hoàn thiện `web_caregiver/app.js` nối API thật của Đức Huy (`/api/v1/caregiver/dashboard`, `/api/v1/lifestyle/log`, `/api/v1/medicine/scan`, `/api/v1/medicine/remind`, `/api/v1/sos/*`).
-- [ ] Bổ sung bộ lọc nhật ký cảnh báo (theo mức độ An toàn / Cảnh báo / Khẩn cấp) và hiển thị trực quan trên giao diện.
+- [X] Hoàn thiện `web_caregiver/app.js` nối WebSocket và API thật (`/api/v1/caregiver/dashboard`, `/ws/caregiver`, `/ws/camera`, `/ws/sensors`).
+- [X] Tích hợp Telemetry HUD realtime trên tab Camera AI (hiển thị State, FPS, Latency ms, danh sách nhãn nhận diện).
+- [X] Bổ sung nhãn phân biệt rõ ràng giữa kết nối thiết bị thật (`LIVE DEVICE`) và dữ liệu mô phỏng diễn tập (`DEMO DATA`).
 
-**2. Cấu hình mẫu & Script Python cơ bản (`configs/`, `train_data/scripts/`):**
+**2. Cấu hình mẫu & Script Python kiểm tra (`configs/`, `train_data/scripts/`):**
+- [X] Cập nhật danh sách thuốc, lịch uống và hồ sơ mẫu trong `configs/medical_profile_sample.json` và `configs/indoor_map_sample.json`.
+- [X] Viết script sinh dữ liệu CSV lối sống 30 ngày (`generate_30d_lifestyle_csv`).
+- [X] Viết script kiểm tra toàn vẹn dataset `validate_datasets.py` (kiểm tra phân bố class, số lượng ảnh, tỷ lệ split).
 
-- [ ] Cập nhật danh sách thuốc, lịch uống và hồ sơ mẫu trong `configs/medical_profile_sample.json` và `configs/indoor_map_sample.json` theo tài liệu của Tuấn Anh.
-- [ ] Viết script Python cơ bản trong `train_data/scripts/` để sinh dữ liệu CSV lịch sử lối sống giả lập 30 ngày (cho Đức Huy train `PyOD`).
-- [ ] Viết script kiểm tra định dạng ảnh/nhãn đầu vào (tên file, đuôi ảnh, file nhãn không bị rỗng) trong `train_data/scripts/`.
-- [ ] Bổ sung danh sách từ khóa Regex đơn giản (tên thuốc VN phổ biến, từ khóa HSD) trong `ocr_engine.py` và câu lệnh mẫu trong `stt_engine.py`.
-
-**3. Kiểm thử giao diện & luồng cơ bản (QA):**
-
-- [ ] Chạy test toàn bộ 4 nút giả lập trên `web_caregiver/` ở cả Chế độ Demo Local và khi bật `FastAPI`.
-- [ ] Kiểm tra lỗi hiển thị / lỗi API và ghi nhận danh sách bug gửi Đức Huy xử lý.
-- [ ] Chụp ảnh màn hình giao diện Dashboard hoàn chỉnh gửi Tuấn Anh chèn vào báo cáo `.docx`.
+**3. Kiểm thử giao diện & luồng demo (QA):**
+- [X] Chạy test toàn bộ các tab và nút chức năng trên `web_caregiver/` ở cả chế độ Offline Demo và Online FastAPI.
+- [ ] Chuẩn bị tập ảnh mẫu demo (3–5 ảnh tốt, 2 ảnh khó/mờ để test luồng từ chối) cho ngày tổng duyệt.
 
 ---
 
 ### C. Tuấn Anh — Research & Tổng hợp Tài liệu (`.docx`, No Code)
 
-**1. Nghiên cứu tài liệu trên mạng liên quan đến dự án:**
+**1. Nghiên cứu tài liệu đối chiếu & tính mới:**
+- [X] Đã chốt tên chính thức dự án: **`nckh-EchoCaree`**.
+- [X] Hoàn thành báo cáo sơ bộ đánh giá trùng lặp và định hướng đổi mới ([docs/bao_cao_so_bo_danh_gia_tinh_trung_lap_va_huong_doi_moi.md](./docs/bao_cao_so_bo_danh_gia_tinh_trung_lap_va_huong_doi_moi.md)): đối chiếu Seeing AI, Google Lookout, Be My Eyes, Naviblind, WeWALK.
+- [X] Nghiên cứu các nguồn dataset mở uy tín (VAIPE, COCO, OpenFDA, NYU Depth V2).
+- [X] Thu thập bộ ảnh vỉ/hộp thuốc thực tế tại Việt Nam và tiền polymer VNĐ (10k–500k) lưu trong `train_data/raw/`.
 
-- [ ] **Chốt đề xuất đổi tên dự án gấp** (tránh trùng chuẩn quốc tế `Wayfindr` và bao quát cả Thuốc + Lối sống + SOS, ví dụ `SightCare` / `AnTamAI` / `SafeSight`).
-- [ ] Tìm kiếm 5–10 bài báo khoa học, đề tài NCKH hoặc app tương tự hỗ trợ người khiếm thị (Seeing AI, Google Lookout, Be My Eyes) để đối chiếu tính mới (~50–60% khác biệt ở Thuốc cá nhân hóa + Lifestyle PyOD + Smart SOS).
-- [ ] Nghiên cứu các bộ dataset mở uy tín theo `docs/03_du_lieu_va_nguon_train_data.md` (VAIPE, UCI HAR, WISDM, SisFall, Common Voice, NYU Depth V2).
-- [ ] Thu thập và phân loại ảnh hộp thuốc VN phổ biến, ảnh phòng/đồ vật và **ảnh tiền polymer VNĐ (10k–500k)** vào đúng thư mục `train_data/raw/` (chỉ lưu local, không đẩy ảnh cá nhân lên GitHub).
-
-**2. Tổng hợp yêu cầu Tính năng & Phong cách thiết kế (gửi Đức Huy & Huyphan):**
-
-- [ ] Đề xuất **phong cách giao tiếp giọng nói (TTS/STT)** ngắn gọn, thân thiện cho người cao tuổi/khiếm thị + lập danh sách câu lệnh mẫu chuẩn.
-- [ ] Đề xuất **phong cách UI Dashboard Người giám hộ** (màu sắc dễ nhìn, thứ tự ưu tiên chỉ số, quy trình xử lý khi có Smart SOS) để Huyphan chỉnh giao diện.
-
-**3. Soạn thảo Báo cáo NCKH & Tài liệu Word (`.docx`):**
-
-- [ ] Viết phần Mở đầu, Lý do chọn đề tài và Tổng quan nghiên cứu vào file `.docx`.
-- [ ] Viết phần Đặc tả 5 phân hệ (Định hướng & Cảnh báo rung, Thuốc OCR, Lối sống, Smart SOS, Tiền VNĐ), Kiến trúc tổng thể (kèm các sơ đồ từ `docs/diagrams/`) và Luồng kết nối Điện thoại $\leftrightarrow$ WebSocket.
-- [ ] Đồng bộ lại file Word cũ `y_tuong_vide_coding.docx` theo nội dung mới nhất của `y_tuong_vide_coding_chi_tiet.md`.
-- [ ] Tổng hợp bảng số liệu thực nghiệm (từ Đức Huy) và ảnh chụp giao diện (từ Huyphan) vào báo cáo `.docx` hoàn chỉnh.
-- [ ] Ghi biên bản họp/trao đổi định kỳ tại `docs/chat_logs/` và cập nhật phần mô tả trong `README.md`.
+**2. Soạn thảo Báo cáo NCKH & Tài liệu Word (`.docx`):**
+- [X] Đồng bộ tài liệu kỹ thuật tổng hợp [y_tuong_vide_coding_chi_tiet.md](./y_tuong_vide_coding_chi_tiet.md) và hệ thống 7 sơ đồ Mermaid.
+- [ ] Cập nhật file Word `y_tuong_vide_coding.docx` và hồ sơ dự thi `Mau1_HoSoMoTa_BangA.docx` theo đúng phạm vi prototype tích hợp (không nhận vơ tự phát minh model nền, nêu rõ điểm nhấn ở logic điều phối và bản đồ nhà).
+- [ ] Ghi biên bản họp/trao đổi định kỳ tại `docs/chat_logs/` và cập nhật tiến độ vào `README.md`.
 
 ---
 
-## 3. Lộ trình Kiểm tra Theo Tuần
+## 3. Lộ trình Tuần Cuối Chuẩn bị cho Demo 30/11/2026 (Chốt Cứng)
 
-### Tuần 1: Chốt khung, Tài liệu nền & Giao diện
-
-- [ ] **Đức Huy:** Chạy ổn định `FastAPI` + WebSocket `/ws/sensors`, `/ws/camera` nhận dữ liệu từ điện thoại.
-- [ ] **Huyphan:** Hoàn thiện giao diện `web_caregiver/` + viết script sinh CSV lối sống 30 ngày.
-- [ ] **Tuấn Anh:** Xong phần Tổng quan tài liệu trên mạng, chốt bộ câu lệnh giọng nói + phong cách UI, thu thập 50–100 ảnh hộp thuốc VN.
-
-### Tuần 2: Tích hợp AI thật & Kết nối API
-
-- [ ] **Đức Huy:** Nạp `MediaPipe`, `Depth-Anything-V2`, `PaddleOCR`, `faster-whisper`; train `PyOD` trên CSV của Huyphan.
-- [ ] **Huyphan:** Nối `web_caregiver/` với API thật của Đức Huy; bổ sung regex tên thuốc VN & cập nhật `configs/*_sample.json`.
-- [ ] **Tuấn Anh:** Hoàn thành phần Lý thuyết & Đặc tả 5 phân hệ trong file báo cáo `.docx`.
-
-### Tuần 3: Đánh giá, Demo & Nộp Báo cáo NCKH
-
-- [ ] **Đức Huy:** Tinh chỉnh ngưỡng giảm báo động giả (F1-Score), tối ưu độ trễ WebSocket.
-- [ ] **Huyphan:** Test toàn bộ kịch bản Demo trên trình duyệt & điện thoại, gửi ảnh màn hình cho Tuấn Anh.
-- [ ] **Tuấn Anh:** Hoàn thiện file báo cáo `.docx` (đầy đủ số liệu + hình ảnh) và chuẩn bị slide thuyết trình.
+| Ngày | Trọng tâm | Nhiệm vụ bắt buộc |
+| :--- | :--- | :--- |
+| **23/11 (D-7)** | **Kiểm kê & Đóng băng phạm vi** | Chốt 4 luồng demo (Vật cản có map nhà, Thuốc OCR, Tiền VNĐ, TTS & Dashboard); đóng băng không thêm tính năng mới. |
+| **24/11 (D-6)** | **Chuẩn bị Dữ liệu & Map JSON** | Làm sạch tập ảnh demo (ảnh nét, ảnh mờ, ảnh lỗi); hoàn thiện file JSON kích thước phòng và mốc cố định cho phòng demo. |
+| **25/11 (D-5)** | **Tinh chỉnh tham số & Ngưỡng** | Cân chỉnh ngưỡng khoảng cách haptic/bíp (<1.0m), kiểm tra đường truyền WebSocket và lưu checkpoint model ổn định. |
+| **26/11 (D-4)** | **Tích hợp End-to-End** | Chạy thử toàn bộ luồng từ Camera $\rightarrow$ State Machine $\rightarrow$ Audio TTS $\rightarrow$ Dashboard Caregiver. |
+| **27/11 (D-3)** | **Đóng băng mã nguồn (Code Freeze)** | Sửa dứt điểm lỗi P0/P1; chuẩn bị phần cứng (Laptop demo, webcam ngoài, micro, loa ngoài); tạo bản release dự phòng. |
+| **28/11 (D-2)** | **CHỈ KIỂM THỬ (TEST-ONLY)** | Chạy thử nghiệm trên máy thật trong điều kiện ánh sáng thực tế. Tuyệt đối không code, không sửa model. |
+| **29/11 (D-1)** | **TỔNG DUYỆT & DỰ PHÒNG** | Diễn tập kịch bản demo trơn tru từ đầu đến cuối; chuẩn bị sẵn video/ảnh chụp backup nếu phần cứng gặp sự cố tại chỗ. |
+| **30/11** | **DEMO CHÍNH THỨC** | Trình bày trung thực đúng bản chất prototype tích hợp, nêu bật giá trị quy trình an toàn và bản đồ ngữ cảnh nhà. |
 
 ---
 
 ## 4. Nguyên tắc Phối hợp Bắt buộc (Tránh xung đột)
 
-1. **Không push thẳng lên `main`**: Mỗi người làm trên nhánh riêng; Đức Huy review trước khi merge vào `main`.
-2. **Phân tách vùng làm việc rõ ràng**:
-   - Đức Huy: `code/map_vision/`, `code/lifestyle_tracker/`, `code/sos_engine/`, `code/api/`, `code/medicine_ocr/medicine_checker.py`.
-   - Huyphan: `web_caregiver/`, `configs/`, `train_data/scripts/`.
-   - Tuấn Anh: Tài liệu `.docx`, `docs/chat_logs/`, `train_data/raw/` (chỉ lưu local, không đẩy ảnh cá nhân lên GitHub).
-3. **Tuân thủ `quy_tac_lam_viec.md`**: Không commit dữ liệu thật/API key; luôn ghi `docs/CHANGELOG_CODE.md` và chạy `tree /F /A > tree.txt` khi thêm/xóa file.
+1. **Không push trực tiếp lên nhánh `main`**: Làm việc trên nhánh chức năng (`feature/*`, `docs/*`), Đức Huy review kỹ trước khi merge.
+2. **Tuân thủ quy chuẩn bảo mật**: Tuyệt đối không commit API key, file `.env` chứa secret thật hoặc dữ liệu ảnh nhạy cảm lên GitHub.
+3. **Ghi nhật ký thay đổi**: Mọi sửa đổi tài liệu và mã nguồn phải được ghi lại rõ ràng trong [docs/CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md).

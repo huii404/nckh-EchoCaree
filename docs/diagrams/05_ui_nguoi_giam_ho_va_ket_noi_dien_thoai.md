@@ -1,42 +1,47 @@
-# Sơ đồ 5: Kiến trúc Kết nối Điện thoại (Demo/Thực tế) & Giao diện UI Người giám hộ
-
-Sơ đồ này bổ sung giải pháp cho câu hỏi về **UI Người giám hộ** và **tận dụng Camera nét + Cảm biến điện thoại qua WebSocket** khi chạy demo AI trên Laptop (`note.txt` Câu 1, Câu 4 & Câu 8).
+# Sơ đồ 5: Kiến trúc Kết nối Thiết bị & Giao diện Dashboard Người giám hộ
 
 ```mermaid
 flowchart LR
-    subgraph PATIENT["1. THIẾT BỊ NGƯỜI KHIẾM THỊ (Điện thoại / hoặc Arduino sau này)"]
-        CAM["Camera điện thoại (HD)<br/>Quét vật cản & hộp thuốc"]
-        ACC["Cảm biến Gia tốc / Con quay / GPS<br/>Đếm bước, đo km, phát hiện té ngã"]
-        MIC["Micro & Loa<br/>Lệnh giọng nói, hỏi xác minh 15-30s, còi SOS"]
+    subgraph PATIENT["1. THIẾT BỊ NGƯỜI KHIẾM THỊ (Webcam Laptop / Camera Điện thoại)"]
+        CAM["Camera (HD WebRTC/WebSocket)<br/>Quét vật cản, hộp thuốc & tiền VNĐ"]
+        MIC["Micro & Loa / Tai nghe<br/>Lệnh giọng nói, hỏi đáp, TTS phản hồi"]
+        ACC["Cảm biến điện thoại (Gia tốc / GPS)<br/>(Nhánh mở rộng — demo dùng phím giả lập)"]
     end
 
-    subgraph SERVER["2. BACKEND PYTHON ML (Laptop Demo / Cloud Server)"]
-        WS_CAM["WebSocket /ws/camera<br/>(hoặc WebRTC)"]
-        WS_SEN["WebSocket /ws/sensors"]
-        REST["FastAPI REST API<br/>/api/v1/medicine, /lifestyle, /sos"]
-        PIPE["BlindAssistPipeline<br/>MediaPipe + Depth-V2 + PaddleOCR<br/>+ PyOD + faster-whisper + SmartSOS"]
-        DB["Cơ sở dữ liệu Nhật ký<br/>(Lối sống, Thuốc, SOS, GPS)"]
+    subgraph SERVER["2. BACKEND PYTHON ML CORE (FastAPI Server)"]
+        WS_CAM["WebSocket /ws/camera<br/>Nhận frame ảnh JPEG & trả Telemetry HUD"]
+        WS_SEN["WebSocket /ws/sensors<br/>Nhận telemetry cảm biến thời gian thực"]
+        WS_CARE["WebSocket /ws/caregiver<br/>Đẩy sự kiện, snapshot & cảnh báo tức thời"]
+        BRAIN["Context-Aware Coordinator<br/>Điều phối State Machine 6 pha"]
+        PIPE["BlindAssistPipeline<br/>MediaPipe + Depth-V2 + PaddleOCR<br/>+ MobileNet VNĐ + SmartSOS"]
+        DB["Demo Event Logger (JSONL)<br/>Lưu sự kiện quét thuốc, SOS, camera"]
     end
 
-    subgraph CAREGIVER_UI["3. GIAO DIỆN WEB / APP NGƯỜI GIÁM HỘ (Caregiver Dashboard)"]
-        UI_OVERVIEW["Màn hình Tổng quan<br/>Trạng thái hiện tại: An toàn / Cần hỏi thăm / SOS"]
-        UI_LIFE["Biểu đồ Lối sống<br/>Số km/bước 7 ngày, giờ thức/ngủ, thời gian bất động"]
-        UI_MED["Quản lý Thuốc 2 chiều<br/>Lịch uống thuốc, log đã uống/bỏ liều, cảnh báo dị ứng"]
-        UI_CAM["Tab Camera AI<br/>Kiểm thử nhận diện Thuốc, Vật cản & Tiền VNĐ"]
-        UI_SOS["Bản đồ GPS & Hồ sơ Y tế số<br/>Vị trí khẩn cấp, nhóm máu, bệnh nền, gọi ưu tiên"]
+    subgraph CAREGIVER_UI["3. GIAO DIỆN WEB NGƯỜI GIÁM HỘ (web_caregiver/)"]
+        UI_OVERVIEW["Màn hình Tổng quan<br/>Ưu tiên cảnh báo cần chú ý trước, vị trí gần nhất;<br/>Badge phân biệt rõ Live Device vs Mock Demo"]
+        UI_CAM["Tab Camera AI kèm Telemetry HUD<br/>Hiển thị trực quan: State hiện tại, FPS, Latency ms,<br/>Bounding Box vật cản/thuốc/tiền & các nút chụp webcam/tải ảnh"]
+        UI_MED["Quản lý Thuốc & Xác minh An toàn<br/>Lịch sử quét thuốc, gắn cờ NEEDS_VERIFICATION<br/>khi thiếu HSD/ảnh mờ, đối chiếu dị ứng tức thời"]
+        UI_SOS["Banner SOS xuyên suốt giao diện<br/>Thời điểm bắt đầu, lý do, đếm ngược xác minh 15–30s,<br/>Nút thao tác 'Leo thang khẩn cấp' & 'Xác nhận an toàn'"]
+        UI_LOGS["Nhật ký Sự kiện & Chế độ Demo<br/>Log chi tiết có mốc thời gian; công cụ giả lập sự kiện<br/>được gắn nhãn rõ ràng phục vụ diễn tập"]
     end
 
-    CAM -->|"Frame JPEG/WebRTC"| WS_CAM
-    ACC -->|"JSON ax,ay,az,lat,lng"| WS_SEN
-    MIC <-->|"Audio / TTS"| REST
+    CAM -->|"Frame JPEG qua WebSocket"| WS_CAM
+    MIC <-->|"Audio / TTS"| PIPE
+    ACC -.->|"JSON cảm biến"| WS_SEN
 
-    WS_CAM --> PIPE
-    WS_SEN --> PIPE
-    REST <--> PIPE
-    PIPE <--> DB
+    WS_CAM --> BRAIN
+    WS_SEN --> BRAIN
+    BRAIN --> PIPE
+    PIPE --> DB
 
-    DB -->|"GET /api/v1/caregiver/dashboard"| UI_OVERVIEW
-    DB --> UI_LIFE
-    DB --> UI_MED
-    PIPE -->|"Push Alert / Smart SOS"| UI_SOS
+    DB -->|"Snapshot / Live Events"| WS_CARE
+    WS_CARE --> UI_OVERVIEW
+    WS_CARE --> UI_CAM
+    WS_CARE --> UI_MED
+    WS_CARE --> UI_SOS
+    WS_CARE --> UI_LOGS
 ```
+
+## Ghi chú Giao diện Người giám hộ
+- **Telemetry HUD:** Cung cấp thông tin kỹ thuật trực quan ngay trên tab Camera (Trạng thái máy trạng thái, tốc độ xử lý FPS, độ trễ mili-giây và danh sách đối tượng nhận diện).
+- **Minh bạch hóa dữ liệu:** Nhãn trạng thái kết nối phân định rõ ràng giữa dữ liệu thiết bị thực (`LIVE DEVICE`) và dữ liệu thử nghiệm nội bộ (`DEMO DATA`), tránh gây hiểu lầm khi đánh giá.

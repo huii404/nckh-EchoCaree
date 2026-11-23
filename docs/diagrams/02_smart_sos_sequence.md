@@ -1,5 +1,7 @@
 # Sơ đồ 2: Luồng Smart SOS Đa tầng & Xác minh 15–30 Giây (Mermaid Sequence)
 
+> Đây là luồng kiến trúc đầy đủ. Với demo 30/11, chỉ trình bày trigger voice/nút hoặc kịch bản đã kiểm thử; các trigger Lifestyle và các hình thức gọi điện/chuyển tiếp chưa được xác nhận là tích hợp thực tế nằm ngoài phạm vi demo. Xem [Sơ đồ phạm vi demo](./06_pham_vi_demo_30_11.md).
+
 ```mermaid
 sequenceDiagram
     autonumber

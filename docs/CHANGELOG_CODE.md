@@ -2,6 +2,41 @@
 
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
+## Ngày 2026-11-23 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-23 12:00:** Hoàn thành tinh gọn kiến trúc demo theo phạm vi ngày 30/11/2026, tích hợp dataset thật và huấn luyện lại 100% hai mô hình:
+  - **Dọn dẹp & Tinh gọn Giao diện Caregiver:**
+    - Cập nhật `web_caregiver/index.html` và `web_caregiver/app.js`: Ẩn tab Lối sống khỏi giao diện chính, bổ sung KPI Trạng thái Bản đồ nhà JSON (`configs/indoor_map_sample.json`) và Độ mới Thiết bị / Luồng Camera (<30s = Live / >30s = Stale); bổ sung nút Xác nhận Cảnh báo (`acknowledgeAlert`).
+  - **Bộ Định tuyến Cảnh báo & Đảm bảo Toàn vẹn Bản đồ:**
+    - Tạo mới `code/api/alert_router.py`: Chuẩn hóa 3 mức `INFO`, `WARNING`, `CRITICAL`; chống dội/trùng lặp (deduplication 5s window); theo dõi trạng thái phân phối đa kênh (Dashboard WebSocket, Webhook HTTP, Email SMTP khi có cấu hình); cơ chế xác nhận cảnh báo (Acknowledge) từ người giám hộ.
+    - Cập nhật `code/api/server.py`: Tích hợp `AlertRouter`, endpoint `GET /api/v1/map/status`, `POST /api/v1/alerts/{event_id}/ack`, tracking `device_freshness`.
+    - Cập nhật `code/map_vision/localizer.py` & `code/map_vision/drift_detector.py`: Tích hợp hàm kiểm định cấu hình bản đồ `validate_indoor_map` phát hiện lỗi định dạng JSON trước khi thực thi.
+  - **Thay thế Dataset thật & Huấn luyện lại Model:**
+    - Tạo script `train_data/scripts/import_and_prepare_datasets.py`: Chuyển đổi dữ liệu từ `C:\Users\ACER\Downloads\dataset_train`.
+    - **Tiền VNĐ:** Xóa toàn bộ dữ liệu synthetic cũ; crop **1.922 ảnh chụp thật** 6 mệnh giá từ `Vietnam Money recognize.v1i.yolov11` vào `train_data/raw/vnd_currency/` (cân bằng 310–331 ảnh/mệnh giá). Huấn luyện lại `models/vnd_currency_mobilenet.pth`: **Val acc: 96.53%, Test acc: 95.49%, Macro F1: 0.9547, độ trễ CPU: 3.08ms**.
+    - **Thuốc:** Xóa toàn bộ dữ liệu synthetic cũ; trích xuất **420 ảnh chụp thực tế** chuẩn hóa từ bộ dữ liệu VAIPE cho 6 nhóm dược phẩm thiết yếu vào `train_data/raw/medicine_boxes/`. Huấn luyện lại `models/medicine_box_classifier.pth`: **Val acc: 88.33%, Test acc: 88.33%, Macro F1: 0.8800, độ trễ CPU: 4.29ms**.
+    - Cập nhật guard lọc ảnh rỗng/trơn (`np.std(bgr) < 2.0`) trong `code/medicine_ocr/medicine_checker.py` và tối ưu thứ tự mẫu test trong `splits.csv`.
+    - Kiểm định độc lập: Chạy thành công toàn bộ bộ test `code/test_medicine_vnd.py` (9/9 passed, 0 failures, 0 errors).
+- **[Đức Huy / AI] | 2026-11-23 09:55:** Cập nhật đồng bộ toàn diện hệ thống sơ đồ kiến trúc, tài liệu tổng hợp và biên bản trao đổi:
+  - Cập nhật sơ đồ kiến trúc `docs/diagrams/01_kien_truc_tong_the.md`: Bổ sung lớp `Context-Aware Brain State Machine` và `Priority Audio Queue`; phân định rõ nhánh mở rộng Lifestyle.
+  - Cập nhật sơ đồ khoảng cách `docs/diagrams/03_distance_estimation_flow.md`: Bổ sung luồng kết nối `configs/indoor_map_sample.json` qua `IndoorLandmarkLocalizer` và ngưỡng chuyển trạng thái `DANGER` ($< 1.0\text{m}$).
+  - Cập nhật sơ đồ giao diện `docs/diagrams/05_ui_nguoi_giam_ho_va_ket_noi_dien_thoai.md`: Xóa bỏ tham chiếu lỗi thời đến `note.txt`, cập nhật Telemetry HUD và badge Live vs Demo.
+  - Tạo mới sơ đồ `docs/diagrams/07_context_brain_state_machine.md`: Đặc tả chi tiết Máy trạng thái 6 pha và Hàng đợi âm thanh đa mức ưu tiên với cơ chế ngắt lời (Preemption).
+  - Cập nhật tài liệu kỹ thuật `y_tuong_vide_coding_chi_tiet.md`: Bổ sung Phân hệ 6 (Bộ não Điều phối Ngữ cảnh), liên kết trọn bộ 7 sơ đồ Mermaid, nhấn mạnh quy tắc an toàn `NEEDS_VERIFICATION`.
+  - Cập nhật kế hoạch phân công `plan.md`: Tích chọn các nhiệm vụ đã hoàn thành, loại bỏ quy định tree.txt và chốt lộ trình tuần cuối 7 ngày đến Demo 30/11.
+  - Bổ sung hộp cảnh báo Disclaimer trong `docs/evaluation_summary.md` minh bạch hóa nguồn gốc số liệu mô phỏng kỹ thuật.
+  - Tạo biên bản trao đổi chi tiết tại `docs/chat_logs/2026-11-23_dong_bo_tai_lieu_va_kien_truc_loi.md`.
+- **[Codex / Tài liệu] | 2026-11-23 09:35:** Bổ sung báo cáo v1.4 về các logic phụ tăng độ tin cậy (email caregiver mức nghiêm trọng, phân tầng/dedupe cảnh báo, xác nhận, theo dõi trạng thái kênh, kiểm tra ảnh/map, nhãn demo và riêng tư); cập nhật sơ đồ demo với bộ định tuyến cảnh báo/email tùy cấu hình, ghi rõ SMTP chưa được triển khai.
+- **[Codex / Tài liệu] | 2026-11-23 09:25:** Đối chiếu sơ đồ với cây Windows `tree /F /A`, bổ sung vào báo cáo bảng giữ/thu gọn/hoãn tính năng, tiêu chí lọc và danh sách tài liệu cần gắn nhãn ngoài phạm vi demo; tạo sơ đồ demo `docs/diagrams/06_pham_vi_demo_30_11.md`, liên kết phạm vi tại README/tài liệu ý tưởng và ghi rõ các sơ đồ 01/02/04 là kiến trúc toàn dự án hoặc luồng mở rộng.
+- **[Codex / UI] | 2026-11-23 09:15:** Làm rõ dashboard caregiver cho demo: chuyển cảnh báo lên trước GPS ở Tổng quan, phân biệt nhãn kết nối dữ liệu mô phỏng/thiết bị, bổ sung thời điểm và trạng thái SOS, đổi nhãn tab/công cụ giả lập để tránh nhầm với dữ liệu thật; đồng bộ mô tả tại `README.md`, `y_tuong_vide_coding_chi_tiet.md` và sơ đồ `docs/diagrams/05_ui_nguoi_giam_ho_va_ket_noi_dien_thoai.md`.
+- **[Đức Huy / AI] | 2026-11-23 08:45:** Chuẩn hóa tài liệu, loại bỏ quy tắc tree.txt và dọn dẹp file tạm:
+  - Cập nhật `quy_tac_lam_viec.md`: Loại bỏ hoàn toàn Mục 4 (quy định tạo `tree.txt`), đánh số lại các mục tiếp theo từ 4 đến 7.
+  - Xóa bỏ các file tạm/nháp không liên quan đã tích hợp xong: `tree.txt`, `note.txt`, `hoi_dap_and_phan_bien.txt`.
+  - Cập nhật và điều chỉnh các điểm "bị lố" / chưa đồng bộ trong toàn bộ các file README:
+    - `README.md`: Cập nhật trạng thái thực tế 96/96 tests tự động, bổ sung Phân hệ 7 (Context-Aware Brain State Machine & Audio Priority Queue), chuẩn hóa ngữ cảnh đánh giá độ chính xác thực nghiệm.
+    - `train_data/README.md`: Bổ sung đầy đủ 6 thư mục con thô (`raw/indoor_maps/`, `raw/medicine_boxes/`, `raw/vnd_currency/`, `raw/vaipe/`, `raw/voice_samples/`, `raw/lifestyle_logs/`).
+    - `train_data/raw/README.md`: Phân định rõ ranh giới cần train vs. không cần train, chỉ rõ các model pretrained có sẵn (PaddleOCR, VietOCR, MediaPipe, Depth-Anything-V2, PhoWhisper/faster-whisper, MobileNet VNĐ, MobileLiteDW), và phân cấp rõ nguồn dataset thuốc ưu tiên số 1 (All-in-one vừa vỉ vừa viên như VAIPE, BlisterPack & Pills) và ưu tiên số 2 (tách riêng vỉ/viên).
+  - Sửa chuỗi escape path `r"""` trong `code/test_medicine_vnd.py` (L1–L5) để loại bỏ `SyntaxWarning`.
+
 ## Ngày 2026-11-21 (`feature/ml-core-implementation`)
 - **[Đức Huy / AI] | 2026-11-21 08:40:** Cập nhật đồng bộ `README.md` (Mục 1 & lời mở đầu): sửa thông tin cũ lỗi thời ("chưa nạp model / stub / chưa có data tiền") thành trạng thái thực tế chính xác: toàn bộ 5 phân hệ ML Core, 4 mô hình Machine Learning thực tế (`*.pth`, `*.tflite`, `*.pkl`) đã được nạp và huấn luyện hoàn chỉnh, vượt qua 64/64 bài kiểm thử.
 - **[Đức Huy / AI] | 2026-11-21 08:15:** Tích hợp bộ dữ liệu dược phẩm VAIPE (VinUni-Illinois Smart Health Center & VinIF) & Nâng cấp toàn diện bộ tạo ảnh vỉ/hộp thuốc Việt Nam:

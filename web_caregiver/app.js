@@ -6,6 +6,18 @@ let isBackendConnected = false;
 let sosPollInterval = null;
 let caregiverSocket = null;
 
+function updateConnectionBadge(connected, isDemoData = true, source = "API") {
+  const badge = document.getElementById("connectionBadge");
+  if (!badge) return;
+  if (!connected) {
+    badge.textContent = "Mất kết nối FastAPI";
+    badge.className = "badge badge-danger";
+    return;
+  }
+  badge.textContent = isDemoData ? `Kết nối • Dữ liệu mô phỏng (${source})` : `Kết nối • Đang nhận dữ liệu (${source})`;
+  badge.className = isDemoData ? "badge badge-warn" : "badge badge-safe";
+}
+
 // Điều hướng Tab gọn gàng
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -22,18 +34,15 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 });
 
 async function fetchDashboard() {
-  const badge = document.getElementById("connectionBadge");
   try {
     const res = await fetch(`${API_BASE}/api/v1/caregiver/dashboard`);
     if (!res.ok) throw new Error("API error");
     currentState = await res.json();
     isBackendConnected = true;
-    badge.textContent = currentState.is_demo_data ? "Live Demo (FastAPI)" : "Live Data (JSON/WS)";
-    badge.className = "badge badge-safe";
+    updateConnectionBadge(true, currentState.is_demo_data, "API");
   } catch {
     isBackendConnected = false;
-    badge.textContent = "Mất kết nối FastAPI";
-    badge.className = "badge badge-danger";
+    updateConnectionBadge(false);
   }
   syncSosPolling();
   renderAll();
@@ -65,9 +74,7 @@ function connectCaregiverWebSocket() {
         if (msg.event === "DASHBOARD_UPDATE" && msg.data) {
           currentState = msg.data;
           isBackendConnected = true;
-          const badge = document.getElementById("connectionBadge");
-          badge.textContent = currentState.is_demo_data ? "Live WS (FastAPI Mẫu)" : "Live WS (Cảm biến thật)";
-          badge.className = "badge badge-safe";
+          updateConnectionBadge(true, currentState.is_demo_data, "WebSocket");
           syncSosPolling();
           renderAll();
           if (document.getElementById("tab-logs").classList.contains("active")) {
@@ -139,30 +146,60 @@ function renderKPIs() {
 
   const timeText = life.timestamp ? new Date(life.timestamp).toLocaleTimeString("vi-VN") : "--:--";
   document.getElementById("kpiStatusSub").textContent = `Cập nhật ${timeText}`;
-  document.getElementById("kpiDistance").textContent = `${dist} km`;
-  document.getElementById("kpiStepsSub").textContent = `${steps.toLocaleString("vi-VN")} bước`;
 
-  const delay = life.wakeup_delay_min ?? 0;
-  document.getElementById("kpiWakeup").textContent = life.actual_wakeup_time || "--:--";
-  document.getElementById("kpiWakeupSub").textContent =
-    delay > 45 ? `Trễ ${delay} phút` : `Lệch ${delay >= 0 ? "+" : ""}${delay} phút`;
+  const mapEl = document.getElementById("kpiMapStatus");
+  const mapSubEl = document.getElementById("kpiMapSub");
+  const mapStatus = currentState.map_status;
+  if (mapEl && mapSubEl) {
+    if (!mapStatus) {
+      mapEl.textContent = "--";
+      mapEl.className = "kpi-value";
+      mapSubEl.textContent = "Chưa có thông tin map";
+    } else if (mapStatus.valid) {
+      mapEl.textContent = "Hợp lệ";
+      mapEl.className = "kpi-value status-safe";
+      const bounds = mapStatus.room_bounds ? `${mapStatus.room_bounds[0]}×${mapStatus.room_bounds[1]}m` : "--";
+      mapSubEl.textContent = `Phòng ${bounds} • ${mapStatus.landmark_count ?? 0} mốc cố định`;
+    } else {
+      mapEl.textContent = "Lỗi Map";
+      mapEl.className = "kpi-value status-danger";
+      mapSubEl.textContent = (mapStatus.errors && mapStatus.errors[0]) || "Schema JSON không hợp lệ";
+    }
+  }
+
+  const freshEl = document.getElementById("kpiFreshness");
+  const freshSubEl = document.getElementById("kpiFreshnessSub");
+  const freshness = currentState.device_freshness || {};
+  if (freshEl && freshSubEl) {
+    const lastCam = freshness.last_camera_frame_at;
+    if (!lastCam) {
+      freshEl.textContent = currentState.is_demo_data ? "Chế độ Demo" : "Chưa có stream";
+      freshEl.className = "kpi-value status-warn";
+      freshSubEl.textContent = "Chưa nhận khung hình camera";
+    } else {
+      const ageSec = Math.max(0, Math.round((Date.now() - new Date(lastCam).getTime()) / 1000));
+      if (ageSec > 30) {
+        freshEl.textContent = "Dữ liệu cũ";
+        freshEl.className = "kpi-value status-warn";
+        freshSubEl.textContent = `Khung hình cuối: ${ageSec}s trước`;
+      } else {
+        freshEl.textContent = "Đang nhận";
+        freshEl.className = "kpi-value status-safe";
+        freshSubEl.textContent = `Camera vừa gửi (${ageSec}s trước)`;
+      }
+    }
+  }
 
   document.getElementById("kpiMedRate").textContent = `${medRate}%`;
   const dangerMeds = (currentState.recent_medicine_logs || []).filter(
     (m) => m.status === "DANGER_ALLERGY" || m.status === "EXPIRED" || m.status === "NEEDS_VERIFICATION"
   ).length;
   document.getElementById("kpiMedSub").textContent = `${dangerMeds} cần lưu ý`;
-
-  const pyodBadge = document.getElementById("pyodBadge");
-  const pyodStatus = life.pyod_status || "not_loaded";
-  pyodBadge.textContent =
-    pyodStatus === "not_loaded" ? "PyOD: Chưa nạp" : pyodStatus === "anomaly" ? "PyOD: Bất thường" : "PyOD: Bình thường";
-  pyodBadge.className =
-    pyodStatus === "not_loaded" ? "badge badge-neutral" : pyodStatus === "anomaly" ? "badge badge-warn" : "badge badge-safe";
 }
 
 function renderLifestyleChart() {
   const container = document.getElementById("lifestyleChart");
+  if (!container) return;
   const history = currentState.lifestyle_history_7d || [];
   if (!history.length) {
     container.innerHTML = "<p class='card-desc'>Chưa có dữ liệu lịch sử 7 ngày.</p>";
@@ -282,13 +319,21 @@ function renderMedicineSection() {
       .join("") || `<div class="list-item">Chưa có lượt quét thuốc nào.</div>`;
 }
 
+async function acknowledgeAlert(eventId) {
+  if (!eventId) return;
+  await sendAction(`/api/v1/alerts/${encodeURIComponent(eventId)}/ack`, { actor: "Caregiver" });
+}
+window.acknowledgeAlert = acknowledgeAlert;
+
 function renderAlerts() {
   const alerts = [...(currentState.recent_alerts || [])].reverse();
   const html =
     alerts
       .map((a) => {
-        const text = typeof a === "string" ? a : a.message;
-        const level = typeof a === "string" ? "warn" : a.level || "neutral";
+        const isStr = typeof a === "string";
+        const text = isStr ? a : a.message;
+        const level = isStr ? "warn" : a.level || "neutral";
+        const severityLabel = isStr ? "WARNING" : (a.severity || level.toUpperCase());
         const cls =
           level === "danger"
             ? "badge-danger"
@@ -297,13 +342,24 @@ function renderAlerts() {
             : level === "safe"
             ? "badge-safe"
             : "badge-neutral";
+        const demoTag = !isStr && a.is_demo ? `<span class="badge badge-neutral">DEMO</span> ` : "";
+        const sourceTag = !isStr && a.source ? ` • Nguồn: ${a.source}` : "";
+        const ackBlock =
+          !isStr && a.event_id
+            ? a.acknowledged
+              ? `<span class="badge badge-safe">Đã xác nhận</span>`
+              : `<button class="btn btn-secondary btn-sm" type="button" onclick="acknowledgeAlert('${a.event_id}')">Xác nhận</button>`
+            : "";
         return `
         <div class="list-item">
           <div class="list-item-main">
-            <span>${text}</span>
-            <span class="list-item-sub">${a.time || "Vừa xong"}</span>
+            <span>${demoTag}${text}</span>
+            <span class="list-item-sub">${(isStr ? "" : a.time) || "Vừa xong"}${sourceTag}</span>
           </div>
-          <span class="badge ${cls}">${level.toUpperCase()}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${ackBlock}
+            <span class="badge ${cls}">${severityLabel}</span>
+          </div>
         </div>
       `;
       })
@@ -344,16 +400,20 @@ function renderSosBanner() {
     return;
   }
   banner.classList.remove("hidden");
+  const startedAt = sos.started_at ? new Date(sos.started_at).toLocaleTimeString("vi-VN") : null;
+  const statusText = sos.status === "ESCALATED" ? "Đã leo thang" : "Đang chờ xác nhận an toàn";
   document.getElementById("sosBannerTitle").textContent =
     sos.status === "ESCALATED"
       ? `ĐÃ LEO THANG KHẨN CẤP: ${sos.trigger_reason}`
       : `CHỜ XÁC MINH SOS: ${sos.trigger_reason}`;
   document.getElementById("sosBannerDesc").textContent =
     sos.status === "ESCALATED"
-      ? "Đã phát cảnh báo và ghi nhận leo thang SOS ở Backend."
-      : sos.prompt || "Đang đếm ngược xác minh...";
+      ? `${statusText}${startedAt ? ` • Bắt đầu lúc ${startedAt}` : ""}. Đã ghi nhận tại Backend; kiểm tra trạng thái gửi cảnh báo trong nhật ký.`
+      : `${sos.prompt || "Đang đếm ngược xác minh..."}${startedAt ? ` Bắt đầu lúc ${startedAt}.` : ""}`;
   document.getElementById("sosTimer").textContent =
     sos.status === "ESCALATED" ? "SOS!" : `${sos.remaining_sec ?? sos.timeout_sec ?? 20}s`;
+  document.getElementById("btnSosEscalate").classList.toggle("hidden", sos.status === "ESCALATED");
+  document.getElementById("btnSosCancel").classList.toggle("hidden", sos.status === "ESCALATED");
 }
 
 async function sendAction(path, payload = {}) {
@@ -389,36 +449,17 @@ document.getElementById("btnRemindMed").addEventListener("click", () =>
   sendAction("/api/v1/medicine/remind", { medicine_name: "Amlodipine 5mg" })
 );
 
-document.getElementById("simWalk").addEventListener("click", () => {
-  const newSteps = (currentState?.step_counter?.total_steps ?? 0) + 500;
-  const newDist = Number(((newSteps * 0.65) / 1000).toFixed(2));
-  sendAction("/api/v1/lifestyle/log", {
-    distance_km: newDist,
-    inactive_minutes: 5,
-    actual_wakeup_time: "06:45",
-    steps_override: newSteps,
-  });
-});
-
-document.getElementById("simInactivity").addEventListener("click", () => {
-  sendAction("/api/v1/lifestyle/log", {
-    distance_km: currentState?.latest_lifestyle?.distance_km ?? 0,
-    inactive_minutes: 190,
-    actual_wakeup_time: "06:45",
-  });
-});
-
-document.getElementById("simAllergyMed").addEventListener("click", () => {
+document.getElementById("simAllergyMed")?.addEventListener("click", () => {
   sendAction("/api/v1/medicine/scan", {
     ocr_lines: ["Penicillin V 500mg", "HSD: 10/2027"],
     ocr_confidence: 0.95,
   });
 });
 
-document.getElementById("simFallSos").addEventListener("click", () => {
-  ttsDispatcher.speak("Cảnh báo khẩn cấp! Phát hiện té ngã, đang xác minh trợ giúp.", "critical");
+document.getElementById("simFallSos")?.addEventListener("click", () => {
+  ttsDispatcher.speak("Cảnh báo khẩn cấp! Đang xác minh trợ giúp SOS.", "critical");
   sendAction("/api/v1/sos/trigger", {
-    reason: "Cảm biến gia tốc phát hiện va đập nghi té ngã (28.4 m/s²)",
+    reason: "Diễn tập kích hoạt SOS khẩn cấp (Demo)",
     lat: 21.0285,
     lng: 105.8542,
   });

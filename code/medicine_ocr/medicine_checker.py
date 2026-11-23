@@ -206,7 +206,7 @@ class MedicineSafetyChecker:
             return {"predicted_name": None, "confidence": 0.0}
 
         bgr = prepare_image_bgr(image, max_side=512)
-        if bgr is None:
+        if bgr is None or float(np.std(bgr)) < 2.0:
             return {"predicted_name": None, "confidence": 0.0}
 
         model = self._ensure_visual_model()

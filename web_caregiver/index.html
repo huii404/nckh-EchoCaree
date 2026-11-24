@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>nckh-EchoCaree Caregiver — Dashboard Người Giám Hộ</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261124" />
 </head>
 
 <body>
@@ -30,11 +30,11 @@
       <form id="loginForm" class="auth-form">
         <div class="form-group">
           <label for="loginUsername">Tên đăng nhập hoặc Email</label>
-          <input id="loginUsername" class="form-input" type="text" required autocomplete="username" placeholder="vd: caregiver01" />
+          <input id="loginUsername" class="form-control form-input" type="text" required autocomplete="username" placeholder="vd: caregiver01" />
         </div>
         <div class="form-group">
           <label for="loginPassword">Mật khẩu</label>
-          <input id="loginPassword" class="form-input" type="password" required autocomplete="current-password" placeholder="Nhập mật khẩu" />
+          <input id="loginPassword" class="form-control form-input" type="password" required autocomplete="current-password" placeholder="Nhập mật khẩu" />
         </div>
         <button class="btn btn-primary btn-full" type="submit">Đăng nhập</button>
       </form>
@@ -43,27 +43,27 @@
         <div class="form-grid-2">
           <div class="form-group">
             <label for="regUsername">Tên đăng nhập *</label>
-            <input id="regUsername" class="form-input" type="text" required minlength="3" autocomplete="username" placeholder="vd: minh_nguyen" />
+            <input id="regUsername" class="form-control form-input" type="text" required minlength="3" autocomplete="username" placeholder="vd: minh_nguyen" />
           </div>
           <div class="form-group">
             <label for="regFullName">Họ tên người giám hộ *</label>
-            <input id="regFullName" class="form-input" type="text" required placeholder="Nguyễn Văn B" />
+            <input id="regFullName" class="form-control form-input" type="text" required placeholder="Nguyễn Văn B" />
           </div>
         </div>
         <div class="form-grid-2">
           <div class="form-group">
             <label for="regPhone">Số điện thoại *</label>
-            <input id="regPhone" class="form-input" type="tel" required placeholder="0901234567" />
+            <input id="regPhone" class="form-control form-input" type="tel" required placeholder="0901234567" />
           </div>
           <div class="form-group">
             <label for="regEmail">Email</label>
-            <input id="regEmail" class="form-input" type="email" autocomplete="email" placeholder="email@example.com" />
+            <input id="regEmail" class="form-control form-input" type="email" autocomplete="email" placeholder="email@example.com" />
           </div>
         </div>
         <div class="form-grid-2">
           <div class="form-group">
             <label for="regRelationship">Quan hệ với người dùng</label>
-            <select id="regRelationship" class="form-select">
+            <select id="regRelationship" class="form-control form-select">
               <option value="Người giám hộ chính">Người giám hộ chính</option>
               <option value="Con trai">Con trai</option>
               <option value="Con gái">Con gái</option>
@@ -74,17 +74,17 @@
           </div>
           <div class="form-group">
             <label for="regPatientName">Tên người cần chăm sóc</label>
-            <input id="regPatientName" class="form-input" type="text" placeholder="vd: Ông Nguyễn Văn A" />
+            <input id="regPatientName" class="form-control form-input" type="text" placeholder="vd: Ông Nguyễn Văn A" />
           </div>
         </div>
         <div class="form-grid-2">
           <div class="form-group">
             <label for="regPassword">Mật khẩu (tối thiểu 6 ký tự) *</label>
-            <input id="regPassword" class="form-input" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••" />
+            <input id="regPassword" class="form-control form-input" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••" />
           </div>
           <div class="form-group">
             <label for="regPasswordConfirm">Xác nhận mật khẩu *</label>
-            <input id="regPasswordConfirm" class="form-input" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••" />
+            <input id="regPasswordConfirm" class="form-control form-input" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••" />
           </div>
         </div>
         <p class="auth-hint">Thông tin họ tên, SĐT và email sẽ tự động liên kết vào danh bạ liên hệ khẩn cấp.</p>
@@ -109,7 +109,7 @@
       <span id="connectionBadge" class="badge badge-neutral">Đang kết nối...</span>
       <span id="userAuthBadge" class="badge badge-safe hidden"></span>
       <button id="refreshBtn" class="btn btn-secondary" type="button">Làm mới</button>
-      <button id="btnOpenAuth" class="btn btn-primary hidden" type="button">Đăng nhập</button>
+      <button id="btnOpenAuth" class="btn btn-primary" type="button">Đăng nhập</button>
       <button id="btnLogout" class="btn btn-danger-outline hidden" type="button">Đăng xuất</button>
     </div>
   </header>
@@ -211,9 +211,9 @@
           <h3 class="section-mini-title">Thêm thuốc vào đơn</h3>
           <form id="medAddForm" class="inline-form-card">
             <div class="form-grid-3">
-              <input id="medInputName" class="form-input" type="text" required placeholder="Tên thuốc (vd: Amlodipine 5mg)" />
-              <input id="medInputDosage" class="form-input" type="text" placeholder="Liều dùng (vd: 1 viên/ngày)" />
-              <input id="medInputSchedule" class="form-input" type="text" placeholder="Giờ uống (vd: 07:30, 20:00)" />
+              <input id="medInputName" class="form-control form-input" type="text" required placeholder="Tên thuốc (vd: Amlodipine 5mg)" />
+              <input id="medInputDosage" class="form-control form-input" type="text" placeholder="Liều dùng (vd: 1 viên/ngày)" />
+              <input id="medInputSchedule" class="form-control form-input" type="text" placeholder="Giờ uống (vd: 07:30, 20:00)" />
             </div>
             <button class="btn btn-secondary btn-sm" type="submit">+ Thêm thuốc</button>
           </form>
@@ -240,15 +240,15 @@
             <div class="form-grid-3">
               <div class="form-group">
                 <label for="profFullName">Họ tên người bệnh</label>
-                <input id="profFullName" class="form-input" type="text" required placeholder="Nguyễn Văn A" />
+                <input id="profFullName" class="form-control form-input" type="text" required placeholder="Nguyễn Văn A" />
               </div>
               <div class="form-group">
                 <label for="profAge">Tuổi</label>
-                <input id="profAge" class="form-input" type="number" min="1" max="125" placeholder="68" />
+                <input id="profAge" class="form-control form-input" type="number" min="1" max="125" placeholder="68" />
               </div>
               <div class="form-group">
                 <label for="profBloodType">Nhóm máu</label>
-                <select id="profBloodType" class="form-select">
+                <select id="profBloodType" class="form-control form-select">
                   <option value="O+">O+</option>
                   <option value="O-">O-</option>
                   <option value="A+">A+</option>
@@ -265,8 +265,8 @@
             <div class="form-grid-2">
               <div class="form-group">
                 <label for="profConditions">Bệnh nền (cách nhau dấu phẩy)</label>
-                <input id="profConditions" class="form-input" type="text" placeholder="Tăng huyết áp, Tiểu đường tuýp 2" />
-                <select id="profConditionPreset" class="form-select form-select-sm">
+                <input id="profConditions" class="form-control form-input" type="text" placeholder="Tăng huyết áp, Tiểu đường tuýp 2" />
+                <select id="profConditionPreset" class="form-control form-select form-select-sm">
                   <option value="">-- Chọn nhanh bệnh nền --</option>
                   <option value="Tăng huyết áp">Tăng huyết áp</option>
                   <option value="Tiểu đường tuýp 2">Tiểu đường tuýp 2</option>
@@ -277,8 +277,8 @@
               </div>
               <div class="form-group">
                 <label for="profAllergies">Dị ứng (cách nhau dấu phẩy)</label>
-                <input id="profAllergies" class="form-input" type="text" placeholder="Penicillin, Aspirin" />
-                <select id="profAllergyPreset" class="form-select form-select-sm">
+                <input id="profAllergies" class="form-control form-input" type="text" placeholder="Penicillin, Aspirin" />
+                <select id="profAllergyPreset" class="form-control form-select form-select-sm">
                   <option value="">-- Chọn nhanh chất dị ứng --</option>
                   <option value="Penicillin">Penicillin</option>
                   <option value="Aspirin">Aspirin</option>
@@ -297,11 +297,11 @@
             <div class="form-grid-2">
               <div class="form-group">
                 <label for="contactName">Tên người thân *</label>
-                <input id="contactName" class="form-input" type="text" required placeholder="vd: Anh B (Con trai)" />
+                <input id="contactName" class="form-control form-input" type="text" required placeholder="vd: Anh B (Con trai)" />
               </div>
               <div class="form-group">
                 <label for="contactRelation">Mối quan hệ</label>
-                <select id="contactRelation" class="form-select">
+                <select id="contactRelation" class="form-control form-select">
                   <option value="Con trai">Con trai</option>
                   <option value="Con gái">Con gái</option>
                   <option value="Vợ/Chồng">Vợ/Chồng</option>
@@ -314,15 +314,15 @@
             <div class="form-grid-3">
               <div class="form-group">
                 <label for="contactPhone">Số điện thoại *</label>
-                <input id="contactPhone" class="form-input" type="tel" required placeholder="090xxxxxxx" />
+                <input id="contactPhone" class="form-control form-input" type="tel" required placeholder="090xxxxxxx" />
               </div>
               <div class="form-group">
                 <label for="contactEmail">Email</label>
-                <input id="contactEmail" class="form-input" type="email" placeholder="nguoithan@gmail.com" />
+                <input id="contactEmail" class="form-control form-input" type="email" placeholder="nguoithan@gmail.com" />
               </div>
               <div class="form-group">
                 <label for="contactPriority">Độ ưu tiên</label>
-                <select id="contactPriority" class="form-select">
+                <select id="contactPriority" class="form-control form-select">
                   <option value="1">Ưu tiên 1 (Cao nhất)</option>
                   <option value="2">Ưu tiên 2</option>
                   <option value="3">Ưu tiên 3</option>
@@ -364,7 +364,7 @@
 
           <div class="camera-mode-box">
             <label for="cameraTaskSelect" class="camera-mode-label">Chế độ kiểm thử:</label>
-            <select id="cameraTaskSelect" class="form-select camera-select">
+            <select id="cameraTaskSelect" class="form-control form-select camera-select">
               <option value="auto">Bộ não tự động (Context Brain Auto - Active Perception)</option>
               <option value="obstacles">Vật cản &amp; Khoảng cách mét (Obstacles / Depth)</option>
               <option value="currency">Tiền Polymer VNĐ (Currency)</option>
@@ -440,7 +440,7 @@
     </section>
   </main>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=20261124"></script>
 </body>
 
 </html>

@@ -8,7 +8,7 @@ Tất cả dữ liệu phục vụ định hướng **Phần mềm Web/App – K
 ### 1. Dữ liệu thô (`train_data/raw/`)
 - **`raw/indoor_maps/`**: Ảnh mốc mặt bằng phòng, ảnh tham chiếu đồ vật thực tế (bàn, ghế, cửa, đồng hồ treo tường...). Dùng cho định vị Trilateration đa điểm & đo khoảng cách mét. *Lưu ý: Không cần train deep learning vì đã dùng MediaPipe COCO & Depth Anything V2 pretrained.*
 - **`raw/medicine_boxes/`**: 420 ảnh mẫu dược phẩm Việt Nam thực tế (6 nhóm thuốc: amoxicillin, panadol_extra, berberin, paracetamol_500, oresol, efferalgan) trích xuất từ bộ dữ liệu thực tế VAIPE chuẩn hóa (gồm nhãn mặt trước, gân ép, vạch bẻ, hạn dùng, số đăng ký).
-- **`raw/vnd_currency/`**: 1.922 ảnh chụp thật phân bố cân bằng cho 6 mệnh giá tiền polymer Việt Nam (`10k`, `20k`, `50k`, `100k`, `200k`, `500k` ~ 310-331 ảnh/mệnh giá) cắt trích xuất từ bộ dữ liệu Roboflow tiền Việt Nam thực tế.
+- **`raw/vnd_currency/`**: 3.732 ảnh chụp thật cho đủ 9 mệnh giá tiền Việt Nam (`1k`, `2k`, `5k`, `10k`, `20k`, `50k`, `100k`, `200k`, `500k` — trong đó `10k–500k` từ bộ *Vietnam Money recognize* và `1k–5k` từ bộ *Vietnamese Currency*).
 - **`raw/vaipe/`**: Cơ sở dữ liệu và metadata dược phẩm Việt Nam chuẩn hóa theo dự án VAIPE (VinUni & VinIF) gồm 108 lớp dược phẩm, taxonomy tên hoạt chất và ảnh mẫu vỉ/viên thuốc.
 - **`raw/voice_samples/`**: File âm thanh mẫu giọng nói tiếng Việt (.wav) phục vụ kiểm thử độ nhạy STT và lệnh cứu trợ SOS. *Lưu ý: Không cần train vì đã dùng PhoWhisper/faster-whisper pretrained.*
 - **`raw/lifestyle_logs/`**:

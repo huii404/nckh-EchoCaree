@@ -11,10 +11,12 @@ Chạy thử:
     uvicorn api.server:app --app-dir code --host 0.0.0.0 --port 8000 --reload
 """
 
+import asyncio
 import hashlib
 import json
 import os
 import time
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Set, Tuple
@@ -23,10 +25,11 @@ import cv2
 import numpy as np
 
 try:
-    from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, UploadFile, File, Query
+    from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, UploadFile, File, Query, Depends, HTTPException, status
     from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import Response, JSONResponse
     from fastapi.staticfiles import StaticFiles
-    from pydantic import BaseModel
+    from pydantic import BaseModel, Field
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Cần cài đặt `fastapi` và `uvicorn` từ code/requirements.txt để chạy server.") from exc
 
@@ -37,6 +40,7 @@ from lifestyle_tracker.step_counter import validate_sensor_payload
 from map_vision.haptic_alert import HapticProximityAlert
 from api.event_logger import DemoEventLogger
 from api.alert_router import AlertRouter
+from api.auth_db import AuthDatabase
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = BASE_DIR / "web_caregiver"
@@ -51,6 +55,11 @@ pipeline = BlindAssistPipeline(
 haptic_alert_engine = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
 event_logger = DemoEventLogger(log_dir=LOG_DIR)
 alert_router = AlertRouter(dedupe_window_sec=5.0)
+auth_db = AuthDatabase(
+    db_path=LOG_DIR / "echocaree.db",
+    default_profile_path=BASE_DIR / "configs" / "medical_profile_sample.json",
+)
+SESSION_COOKIE_NAME = "echocaree_session"
 
 app = FastAPI(
     title="nckh-EchoCaree API (Demo Prototype)",
@@ -66,9 +75,20 @@ app.add_middleware(
         "http://localhost:8080",
         "http://127.0.0.1:8080",
     ],
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+    allow_credentials=True,
 )
+
+
+@app.middleware("http")
+async def no_cache_static_web(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.endswith((".html", ".css", ".js")):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 # Trạng thái mặc định ban đầu (chỉ dùng khi chưa có snapshot JSON lưu trên đĩa)
 def default_caregiver_state() -> Dict[str, Any]:
@@ -149,6 +169,83 @@ class SOSEscalateRequest(BaseModel):
 
 class AlertAckRequest(BaseModel):
     actor: str = "Caregiver"
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=6, max_length=128)
+    full_name: str = Field(..., min_length=1, max_length=120)
+    phone: str = Field(default="", max_length=32)
+    email: Optional[str] = Field(default=None, max_length=120)
+    relationship: str = Field(default="Người giám hộ chính", max_length=64)
+    patient_name: Optional[str] = Field(default=None, max_length=120)
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=120)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class MedicationItem(BaseModel):
+    name: str
+    dosage: str = "Theo chỉ định"
+    schedule: List[str] = Field(default_factory=list)
+
+
+class MedicalProfileUpdateRequest(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=120)
+    age: Optional[int] = Field(default=65, ge=1, le=125)
+    blood_type: str = Field(default="Chưa rõ", max_length=16)
+    chronic_conditions: List[str] = Field(default_factory=list)
+    allergies: List[str] = Field(default_factory=list)
+    current_medications: List[MedicationItem] = Field(default_factory=list)
+
+
+class EmergencyContactCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    phone: str = Field(..., min_length=3, max_length=32)
+    email: str = Field(default="", max_length=120)
+    relationship: str = Field(default="", max_length=64)
+    priority: int = Field(default=1, ge=1, le=10)
+
+
+def _extract_session_token(request: Request) -> Optional[str]:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if token:
+        return token
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return None
+
+
+def get_optional_user(request: Request) -> Optional[Dict[str, Any]]:
+    token = _extract_session_token(request)
+    return auth_db.get_user_by_session(token)
+
+
+def require_current_user(request: Request) -> Dict[str, Any]:
+    user = get_optional_user(request)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.",
+        )
+    return user
+
+
+def _sync_pipeline_profile_for_user(user_id: int) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Đồng bộ hồ sơ y tế & danh bạ người thân từ SQLite vào pipeline đang chạy."""
+    med_profile = auth_db.get_medical_profile(user_id)
+    contacts = auth_db.list_contacts(user_id)
+    pipeline.config["user_profile"] = med_profile
+    pipeline.config["emergency_contacts_priority"] = contacts
+    if hasattr(pipeline, "medicine_checker") and isinstance(getattr(pipeline.medicine_checker, "profile_data", None), dict):
+        pipeline.medicine_checker.profile_data["user_profile"] = med_profile
+    if hasattr(pipeline, "sos_engine") and isinstance(getattr(pipeline.sos_engine, "profile_data", None), dict):
+        pipeline.sos_engine.profile_data["user_profile"] = med_profile
+        pipeline.sos_engine.profile_data["emergency_contacts_priority"] = contacts
+    return med_profile, contacts
 
 
 def _mark_device_freshness(source: str) -> None:
@@ -270,6 +367,34 @@ def health_check() -> Dict[str, Any]:
     return {"status": "ok", "mode": "demo_prototype", "is_demo_data": caregiver_state["is_demo_data"]}
 
 
+_TTS_CACHE: Dict[str, bytes] = {}
+
+
+@app.get("/api/v1/tts")
+async def synthesize_vietnamese_tts(text: str = Query(..., min_length=1, max_length=300)) -> Response:
+    """Tổng hợp giọng nói tiếng Việt tự nhiên qua edge-tts (vi-VN-HoaiMyNeural) kèm cache bộ nhớ."""
+    clean = " ".join(text.strip().split())
+    if clean in _TTS_CACHE:
+        return Response(content=_TTS_CACHE[clean], media_type="audio/mpeg")
+    try:
+        import edge_tts
+
+        communicate = edge_tts.Communicate(clean, "vi-VN-HoaiMyNeural", rate="+8%")
+        chunks: List[bytes] = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                chunks.append(chunk["data"])
+        audio_bytes = b"".join(chunks)
+        if audio_bytes:
+            if len(_TTS_CACHE) > 120:
+                _TTS_CACHE.pop(next(iter(_TTS_CACHE)))
+            _TTS_CACHE[clean] = audio_bytes
+            return Response(content=audio_bytes, media_type="audio/mpeg")
+    except Exception:
+        pass
+    return Response(status_code=204)
+
+
 @app.get("/api/v1/map/status")
 def get_map_status() -> Dict[str, Any]:
     """Kiểm tra trạng thái hợp lệ của bản đồ nhà JSON đang nạp."""
@@ -348,8 +473,25 @@ async def remind_medicine(req: MedicineRemindRequest) -> Dict[str, Any]:
     return {"status": "sent", "message": msg}
 
 
-_VISION_MED_CACHE: Dict[str, Dict[str, Any]] = {}
-_VISION_CUR_CACHE: Dict[str, Dict[str, Any]] = {}
+_VISION_CACHE_MAX = 64
+_VISION_MED_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_VISION_CUR_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+
+
+def _lru_cache_get(cache: OrderedDict, key: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not key or key not in cache:
+        return None
+    cache.move_to_end(key)
+    return dict(cache[key])
+
+
+def _lru_cache_set(cache: OrderedDict, key: Optional[str], value: Dict[str, Any]) -> None:
+    if not key:
+        return
+    cache[key] = dict(value)
+    cache.move_to_end(key)
+    while len(cache) > _VISION_CACHE_MAX:
+        cache.popitem(last=False)
 
 
 async def _extract_frame_from_request(
@@ -412,14 +554,13 @@ async def vision_medicine(
         }
 
     _mark_device_freshness("camera")
-    _mark_device_freshness("camera")
     b_hash = hashlib.md5(raw_bytes).hexdigest() if raw_bytes else None
-    if b_hash and b_hash in _VISION_MED_CACHE:
-        result = dict(_VISION_MED_CACHE[b_hash])
+    cached_res = _lru_cache_get(_VISION_MED_CACHE, b_hash)
+    if cached_res is not None:
+        result = cached_res
     else:
-        result = pipeline.medicine_checker.evaluate_medicine(image=frame)
-        if b_hash:
-            _VISION_MED_CACHE[b_hash] = dict(result)
+        result = await asyncio.to_thread(pipeline.medicine_checker.evaluate_medicine, image=frame)
+        _lru_cache_set(_VISION_MED_CACHE, b_hash, result)
 
     caregiver_state["medicine_logs"].append(result)
     is_demo = bool(caregiver_state.get("is_demo_data", True))
@@ -462,16 +603,26 @@ async def vision_obstacles(
             "haptic_alert": {"level": "SAFE", "should_alert": False, "voice_prompt": "Lối đi an toàn."},
         }
     _mark_device_freshness("camera")
+    t_start = time.perf_counter()
+    frame_h, frame_w = frame.shape[:2]
+
+    t_vis_start = time.perf_counter()
     try:
         objects = pipeline.drift_detector.detect_objects(frame)
     except Exception:
         objects = []
+    vision_ms = round((time.perf_counter() - t_vis_start) * 1000.0, 2)
 
+    t_dep_start = time.perf_counter()
     try:
         dmap = pipeline.depth_estimator.predict_depth_map(frame)
     except Exception:
         dmap = None
 
+    from context_brain.coordinator import _to_vi_label, _filter_face_only_objects
+
+    objects = _filter_face_only_objects(objects)
+    overlay_boxes: List[Dict[str, Any]] = []
     for obj in objects:
         if dmap is not None:
             try:
@@ -482,6 +633,32 @@ async def vision_obstacles(
                 pass
         if "distance_m" not in obj or obj["distance_m"] is None or obj["distance_m"] <= 0:
             obj["distance_m"] = 2.0
+
+        label_vi = _to_vi_label(obj.get("label"))
+        obj["label_vi"] = label_vi
+        dist = float(obj.get("distance_m", 2.0))
+        col = "#ef4444" if dist < 1.0 else ("#f59e0b" if dist < 2.0 else "#10b981")
+        raw_bbox = obj.get("bbox", [0, 0, 0, 0])
+        if len(raw_bbox) == 4:
+            b0, b1, b2, b3 = [float(v) for v in raw_bbox]
+            if max(b0, b1, b2, b3) > 1.0:
+                nx = max(0.0, min(1.0, b0 / max(1, frame_w)))
+                ny = max(0.0, min(1.0, b1 / max(1, frame_h)))
+                nw = max(0.02, min(1.0 - nx, (b2 - b0) / max(1, frame_w)))
+                nh = max(0.02, min(1.0 - ny, (b3 - b1) / max(1, frame_h)))
+            else:
+                nx, ny, nw, nh = b1, b0, max(0.02, b3 - b1), max(0.02, b2 - b0)
+            overlay_boxes.append({
+                "x": round(nx, 4),
+                "y": round(ny, 4),
+                "w": round(nw, 4),
+                "h": round(nh, 4),
+                "label": f"{label_vi} ({obj.get('direction', 'Giữa')}): {dist:.1f}m",
+                "color": col,
+                "distance_m": dist,
+            })
+
+    depth_ms = round((time.perf_counter() - t_dep_start) * 1000.0, 2)
 
     min_dist = None
     if dmap is not None:
@@ -494,12 +671,20 @@ async def vision_obstacles(
 
     haptic = haptic_alert_engine.evaluate_obstacles(objects)
     voice_prompt = haptic.get("voice_prompt") or "Lối đi an toàn."
+    total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     return {
         "status": "ok",
+        "brain_state": "NAV_OBSTACLES",
         "objects": objects,
         "min_distance_m": round(float(min_dist), 3),
         "voice_prompt": voice_prompt,
         "haptic_alert": haptic,
+        "overlay": {"boxes": overlay_boxes, "primary_alert": voice_prompt},
+        "telemetry": {
+            "fps": round(1000.0 / max(1.0, total_ms), 1),
+            "latency_ms": total_ms,
+            "breakdown": {"gatekeeper_ms": 0.0, "vision_ms": vision_ms, "depth_ms": depth_ms, "ocr_ms": 0.0, "total_ms": total_ms},
+        },
     }
 
 
@@ -520,16 +705,16 @@ async def vision_currency(
 
     _mark_device_freshness("camera")
     b_hash = hashlib.md5(raw_bytes).hexdigest() if raw_bytes else None
-    if b_hash and b_hash in _VISION_CUR_CACHE:
-        return dict(_VISION_CUR_CACHE[b_hash])
+    cached_cur = _lru_cache_get(_VISION_CUR_CACHE, b_hash)
+    if cached_cur is not None:
+        return cached_cur
 
     rec = getattr(pipeline, "currency_recognizer", None)
     if rec is None:
         from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
         rec = VNDCurrencyRecognizer(enable_ocr=True)
-    res = rec.predict(frame)
-    if b_hash:
-        _VISION_CUR_CACHE[b_hash] = dict(res)
+    res = await asyncio.to_thread(rec.predict, frame)
+    _lru_cache_set(_VISION_CUR_CACHE, b_hash, res)
     return res
 
 
@@ -563,7 +748,7 @@ async def brain_process_frame(
 
     _mark_device_freshness("camera")
     f_mode = None if (mode in (None, "", "auto", "all")) else mode
-    result = pipeline.process_continuous_frame(frame, forced_mode=f_mode)
+    result = await asyncio.to_thread(pipeline.process_continuous_frame, frame, forced_mode=f_mode)
 
     if result.get("brain_state") == "MEDICINE_SCAN" and result.get("details", {}).get("medicine_name"):
         med_entry = dict(result["details"])
@@ -656,9 +841,163 @@ async def cancel_sos() -> Dict[str, Any]:
 
 
 @app.get("/api/v1/caregiver/dashboard")
-def get_caregiver_dashboard() -> Dict[str, Any]:
+def get_caregiver_dashboard(request: Request) -> Dict[str, Any]:
     """Endpoint cung cấp chỉ số tổng hợp đồng bộ trạng thái thật từ backend cho UI Người giám hộ."""
-    return build_dashboard_snapshot()
+    user = get_optional_user(request)
+    if user:
+        _sync_pipeline_profile_for_user(user["id"])
+    snap = build_dashboard_snapshot()
+    if user:
+        snap["current_user"] = user
+    return snap
+
+
+@app.post("/api/v1/auth/register")
+async def register_account(req: RegisterRequest) -> JSONResponse:
+    try:
+        user = auth_db.register_user(
+            username=req.username,
+            password=req.password,
+            full_name=req.full_name,
+            phone=req.phone,
+            email=req.email,
+            relationship=req.relationship,
+            patient_name=req.patient_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    raw_token = auth_db.create_session(user["id"])
+    med_profile, contacts = _sync_pipeline_profile_for_user(user["id"])
+    await broadcast_dashboard_update()
+
+    resp = JSONResponse(
+        content={
+            "status": "registered",
+            "user": user,
+            "medical_profile": med_profile,
+            "contacts": contacts,
+        }
+    )
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=raw_token,
+        httponly=True,
+        samesite="lax",
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/v1/auth/login")
+async def login_account(req: LoginRequest) -> JSONResponse:
+    user = auth_db.authenticate_user(req.username, req.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sai tên đăng nhập/email hoặc mật khẩu.",
+        )
+
+    raw_token = auth_db.create_session(user["id"])
+    med_profile, contacts = _sync_pipeline_profile_for_user(user["id"])
+    await broadcast_dashboard_update()
+
+    resp = JSONResponse(
+        content={
+            "status": "ok",
+            "user": user,
+            "medical_profile": med_profile,
+            "contacts": contacts,
+        }
+    )
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=raw_token,
+        httponly=True,
+        samesite="lax",
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
+    return resp
+
+
+@app.post("/api/v1/auth/logout")
+def logout_account(request: Request) -> JSONResponse:
+    token = _extract_session_token(request)
+    auth_db.revoke_session(token)
+    resp = JSONResponse(content={"status": "logged_out"})
+    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/v1/auth/me")
+def get_current_account(user: Dict[str, Any] = Depends(require_current_user)) -> Dict[str, Any]:
+    med_profile, contacts = _sync_pipeline_profile_for_user(user["id"])
+    return {
+        "user": user,
+        "medical_profile": med_profile,
+        "contacts": contacts,
+    }
+
+
+@app.get("/api/v1/profile/medical")
+def get_my_medical_profile(user: Dict[str, Any] = Depends(require_current_user)) -> Dict[str, Any]:
+    med_profile, contacts = _sync_pipeline_profile_for_user(user["id"])
+    return {"medical_profile": med_profile, "contacts": contacts}
+
+
+@app.post("/api/v1/profile/medical")
+async def update_my_medical_profile(
+    req: MedicalProfileUpdateRequest,
+    user: Dict[str, Any] = Depends(require_current_user),
+) -> Dict[str, Any]:
+    auth_db.update_medical_profile(
+        user["id"],
+        full_name=req.full_name,
+        age=req.age,
+        blood_type=req.blood_type,
+        chronic_conditions=req.chronic_conditions,
+        allergies=req.allergies,
+        current_medications=[m.model_dump() for m in req.current_medications],
+    )
+    med_profile, contacts = _sync_pipeline_profile_for_user(user["id"])
+    await broadcast_dashboard_update()
+    return {"status": "updated", "medical_profile": med_profile, "contacts": contacts}
+
+
+@app.post("/api/v1/profile/contacts")
+async def add_my_emergency_contact(
+    req: EmergencyContactCreateRequest,
+    user: Dict[str, Any] = Depends(require_current_user),
+) -> Dict[str, Any]:
+    try:
+        contact = auth_db.add_contact(
+            user["id"],
+            name=req.name,
+            phone=req.phone,
+            email=req.email,
+            relationship=req.relationship,
+            priority=req.priority,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    _, contacts = _sync_pipeline_profile_for_user(user["id"])
+    await broadcast_dashboard_update()
+    return {"status": "created", "contact": contact, "contacts": contacts}
+
+
+@app.delete("/api/v1/profile/contacts/{contact_id}")
+async def delete_my_emergency_contact(
+    contact_id: int,
+    user: Dict[str, Any] = Depends(require_current_user),
+) -> Dict[str, Any]:
+    deleted = auth_db.delete_contact(user["id"], contact_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy liên hệ này.")
+    _, contacts = _sync_pipeline_profile_for_user(user["id"])
+    await broadcast_dashboard_update()
+    return {"status": "deleted", "contacts": contacts}
 
 
 @app.websocket("/ws/caregiver")
@@ -759,37 +1098,35 @@ async def websocket_phone_camera(websocket: WebSocket):
             t0 = time.perf_counter()
             _mark_device_freshness("camera")
             f_mode = None if (forced_mode in (None, "", "auto", "all")) else forced_mode
-            brain_res = pipeline.process_continuous_frame(frame_bgr, forced_mode=f_mode)
+            brain_res = await asyncio.to_thread(pipeline.process_continuous_frame, frame_bgr, forced_mode=f_mode)
 
+            b_state = brain_res.get("brain_state")
             details = brain_res.get("details", {})
-            objects = details.get("objects", [])
-            min_dist = details.get("min_distance_m")
+            objects = details.get("objects", []) if b_state == "NAV_OBSTACLES" else []
+            min_dist = details.get("min_distance_m") if b_state == "NAV_OBSTACLES" else None
 
-            if not objects and brain_res.get("overlay", {}).get("boxes"):
-                for ob in brain_res["overlay"]["boxes"]:
-                    ymin = ob.get("y", 0.2)
-                    xmin = ob.get("x", 0.2)
-                    ymax = ymin + ob.get("h", 0.5)
-                    xmax = xmin + ob.get("w", 0.5)
-                    objects.append({
-                        "label": ob.get("label", "object"),
-                        "bbox": [ymin, xmin, ymax, xmax],
-                        "distance_m": ob.get("distance_m", 1.5),
-                    })
+            if b_state == "NAV_OBSTACLES":
+                haptic_alert = haptic_alert_engine.evaluate_obstacles(objects)
+                if haptic_alert.get("level") == "UNKNOWN" and min_dist is not None and details.get("depth_status") != "FALLBACK_UNAVAILABLE":
+                    haptic_alert = haptic_alert_engine.evaluate(min_dist)
 
-            haptic_alert = haptic_alert_engine.evaluate_obstacles(objects)
-            if haptic_alert.get("level") == "UNKNOWN" and min_dist is not None:
-                haptic_alert = haptic_alert_engine.evaluate(min_dist)
+                try:
+                    pos = pipeline.localizer.estimate_user_position(objects)
+                except Exception:
+                    pos = None
 
-            try:
-                pos = pipeline.localizer.estimate_user_position(objects)
-            except Exception:
+                user_xy = pos.get("position_m") if (pos and pos.get("confidence") not in (None, "none")) else None
+                if user_xy is not None:
+                    try:
+                        drift = pipeline.drift_detector.check_drift(detected_objects=objects, user_position=user_xy)
+                    except Exception:
+                        drift = {"has_drift": False, "status": "ERROR", "drift_distance_m": 0.0, "message": "Lỗi kiểm tra sai lệch bản đồ."}
+                else:
+                    drift = {"has_drift": False, "status": "NOT_EVALUATED", "drift_distance_m": 0.0, "message": "Chưa đủ mốc định vị để đánh giá sai lệch bản đồ."}
+            else:
+                haptic_alert = {"level": "SAFE", "should_alert": False, "voice_prompt": ""}
                 pos = None
-
-            try:
-                drift = pipeline.drift_detector.check_drift(detected_objects=objects)
-            except Exception:
-                drift = {"has_drift": False, "drift_distance_m": 0.0, "message": "Không phát hiện sai lệch."}
+                drift = {"has_drift": False, "status": "SKIPPED", "drift_distance_m": 0.0, "message": ""}
 
             voice_prompt = brain_res.get("voice_prompt") or "Lối đi an toàn."
             latency_ms = brain_res.get("telemetry", {}).get("latency_ms", round((time.perf_counter() - t0) * 1000.0, 2))

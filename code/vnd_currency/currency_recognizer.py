@@ -33,8 +33,8 @@ from medicine_ocr.ocr_engine import parse_paddle_ocr_results, prepare_image_bgr
 from medicine_ocr.train_medicine_classifier import NORM_MEAN, NORM_STD
 from .train_currency import DEFAULT_MODEL_PATH, build_currency_model
 
-VALID_VND_DENOMINATIONS = {10000, 20000, 50000, 100000, 200000, 500000}
-_DENOM_DIGIT_PATTERN = re.compile(r"(?<!\d)(500|200|100|50|20|10)[.,\s]?000(?!\d)")
+VALID_VND_DENOMINATIONS = {1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000}
+_DENOM_DIGIT_PATTERN = re.compile(r"(?<!\d)(500|200|100|50|20|10|5|2|1)[.,\s]?000(?!\d)")
 
 
 def format_vnd(amount: int) -> str:
@@ -184,6 +184,23 @@ class VNDCurrencyRecognizer:
 
         return parse_vnd_digits_from_lines(lines, scores)
 
+    def predict_fast_visual(self, bgr: np.ndarray) -> Tuple[Optional[int], float, float]:
+        """Chạy nhanh CNN (~3ms) không gọi OCR để sàng lọc sơ bộ xem vùng ảnh có giống tờ tiền không."""
+        if bgr is None or bgr.size == 0 or float(np.std(bgr)) < 2.0:
+            return None, 0.0, 0.0
+        model = self._ensure_model()
+        if model is None or self._transform is None or not self._class_names:
+            return None, 0.0, 0.0
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        tensor = self._transform(Image.fromarray(rgb, mode="RGB")).unsqueeze(0)
+        with torch.no_grad():
+            probs = torch.softmax(model(tensor), dim=1)[0]
+            top2_vals, top2_idxs = torch.topk(probs, k=min(2, len(self._class_names)))
+            conf = float(top2_vals[0].item())
+            margin = conf - (float(top2_vals[1].item()) if len(top2_vals) > 1 else 0.0)
+            denom = int(self._class_names[int(top2_idxs[0].item())])
+        return denom, conf, margin
+
     def predict(self, image: Any) -> Dict[str, Any]:
         """Nhận diện một tờ tiền VNĐ, kiểm tra chéo chữ số OCR và trả về giọng đọc."""
         t0 = time.perf_counter()
@@ -220,12 +237,38 @@ class VNDCurrencyRecognizer:
         tensor = self._transform(pil_img).unsqueeze(0)
         with torch.no_grad():
             probs = torch.softmax(model(tensor), dim=1)[0]
-            conf_t, idx_t = torch.max(probs, dim=0)
+            top2_vals, top2_idxs = torch.topk(probs, k=min(2, len(self._class_names)))
+            conf_t = top2_vals[0]
+            idx_t = top2_idxs[0]
+            top2_prob = float(top2_vals[1].item()) if len(top2_vals) > 1 else 0.0
 
         cnn_denom = int(self._class_names[int(idx_t.item())])
         cnn_conf = float(conf_t.item())
+        margin = cnn_conf - top2_prob
 
         ocr_denom, ocr_conf = self._run_ocr_digits(bgr)
+
+        # Nếu ảnh từ webcam/điện thoại có nền xung quanh làm CNN chưa tự tin (< 0.85) hoặc chưa thấy số,
+        # thử crop vùng trung tâm 65% để loại bỏ nền phòng và chạy lại CNN + OCR.
+        if (cnn_conf < 0.85 or ocr_denom is None) and bgr.shape[0] >= 120 and bgr.shape[1] >= 120:
+            ch, cw = bgr.shape[:2]
+            cy1, cy2 = int(ch * 0.175), int(ch * 0.825)
+            cx1, cx2 = int(cw * 0.175), int(cw * 0.825)
+            center_bgr = bgr[cy1:cy2, cx1:cx2]
+            c_rgb = cv2.cvtColor(center_bgr, cv2.COLOR_BGR2RGB)
+            c_tensor = self._transform(Image.fromarray(c_rgb, mode="RGB")).unsqueeze(0)
+            with torch.no_grad():
+                c_probs = torch.softmax(model(c_tensor), dim=1)[0]
+                c_top2, c_idx2 = torch.topk(c_probs, k=min(2, len(self._class_names)))
+                c_denom = int(self._class_names[int(c_idx2[0].item())])
+                c_conf = float(c_top2[0].item())
+                c_margin = c_conf - (float(c_top2[1].item()) if len(c_top2) > 1 else 0.0)
+            c_ocr_denom, c_ocr_conf = self._run_ocr_digits(center_bgr)
+            if ocr_denom is None and c_ocr_denom is not None:
+                ocr_denom, ocr_conf = c_ocr_denom, c_ocr_conf
+            # Nếu center crop cho kết quả tự tin hơn hoặc khớp với OCR -> ưu tiên center crop
+            if (c_ocr_denom == c_denom and c_conf >= 0.50) or (c_conf > cnn_conf and c_margin > margin):
+                cnn_denom, cnn_conf, margin = c_denom, c_conf, c_margin
 
         # 1. Xung đột giữa CNN và chữ số OCR tin cậy cao -> từ chối an toàn
         if ocr_denom is not None and ocr_denom != cnn_denom and ocr_conf >= 0.80:
@@ -238,7 +281,20 @@ class VNDCurrencyRecognizer:
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
             }
 
-        # 2. Độ tin cậy thấp (trừ khi CNN >= 0.50 và OCR đồng thuận rất chắc >= 0.90)
+        # 2. Khi bật OCR nhưng không đọc được chữ số mệnh giá nào (dễ xảy ra khi camera quay nhầm mặt người/tường/đồ vật),
+        # yêu cầu độ tự tin CNN rất cao (>= 0.90) và khoảng cách top1-top2 rõ rệt (>= 0.40) mới chấp nhận.
+        if self.enable_ocr and ocr_denom is None:
+            if cnn_conf < 0.90 or margin < 0.40:
+                return {
+                    "denomination_vnd": None,
+                    "confidence": round(cnn_conf, 4),
+                    "ocr_digits": None,
+                    "agreement": False,
+                    "voice_prompt": "Chưa đọc được chữ số mệnh giá trên tờ tiền, vui lòng đưa tờ tiền lại gần và đủ sáng hơn.",
+                    "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                }
+
+        # 3. Độ tin cậy thấp (trừ khi CNN >= 0.50 và OCR đồng thuận rất chắc >= 0.90)
         ocr_confirmed = ocr_denom == cnn_denom and ocr_conf >= 0.90 and cnn_conf >= 0.50
         if cnn_conf < self.confidence_threshold and not ocr_confirmed:
             return {
@@ -267,6 +323,8 @@ class VNDCurrencyRecognizer:
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
         }
         if img_hash:
+            if len(self._predict_cache) >= 64:
+                self._predict_cache.pop(next(iter(self._predict_cache)))
             self._predict_cache[img_hash] = result
         return result
 

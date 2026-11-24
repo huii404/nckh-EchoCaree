@@ -190,18 +190,24 @@ class MetricDepthEstimator:
     def predict_depth_map(self, frame_bgr: Any, assume_bgr: bool = True) -> Any:
         """Trả về bản đồ độ sâu (H, W) `np.float32` đơn vị mét (`>= 0.0`)."""
         if np is None:
+            self.last_depth_is_fallback = True
             return [[2.0]]
 
         if frame_bgr is None:
+            self.last_depth_is_fallback = True
             return np.full((480, 640), 2.0, dtype=np.float32)
 
         rgb = _to_contiguous_rgb_uint8(frame_bgr, assume_bgr=assume_bgr)
         if rgb is None:
+            self.last_depth_is_fallback = True
             return np.full((480, 640), 2.0, dtype=np.float32)
 
         orig_h, orig_w = rgb.shape[:2]
         if self.use_mock or not self.ensure_loaded(strict=False):
+            self.last_depth_is_fallback = True
             return np.full((orig_h, orig_w), 2.0, dtype=np.float32)
+
+        self.last_depth_is_fallback = False
 
         rgb_in = self._resize_tiny_rgb(rgb, min_side=14)
         proc_kwargs: Dict[str, Any] = {

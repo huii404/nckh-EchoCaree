@@ -5,10 +5,97 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>nckh-EchoCaree Caregiver — Dashboard Người Giám Hộ</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261124" />
 </head>
 
 <body>
+  <!-- Màn hình Đăng nhập / Đăng ký (bảo mật qua Database SQLite) -->
+  <div id="authOverlay" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="brand-icon" aria-hidden="true">EC</div>
+        <div>
+          <h2 id="authTitle">nckh-EchoCaree Caregiver</h2>
+          <p class="card-desc">Đăng nhập hoặc tạo tài khoản người giám hộ để quản lý hồ sơ y tế</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs" role="tablist">
+        <button id="tabBtnLogin" class="auth-tab active" type="button" data-auth-mode="login">Đăng nhập</button>
+        <button id="tabBtnRegister" class="auth-tab" type="button" data-auth-mode="register">Tạo tài khoản</button>
+      </div>
+
+      <div id="authErrorBox" class="auth-error hidden" role="alert"></div>
+
+      <form id="loginForm" class="auth-form">
+        <div class="form-group">
+          <label for="loginUsername">Tên đăng nhập hoặc Email</label>
+          <input id="loginUsername" class="form-control form-input" type="text" required autocomplete="username" placeholder="vd: caregiver01" />
+        </div>
+        <div class="form-group">
+          <label for="loginPassword">Mật khẩu</label>
+          <input id="loginPassword" class="form-control form-input" type="password" required autocomplete="current-password" placeholder="Nhập mật khẩu" />
+        </div>
+        <button class="btn btn-primary btn-full" type="submit">Đăng nhập</button>
+      </form>
+
+      <form id="registerForm" class="auth-form hidden">
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="regUsername">Tên đăng nhập *</label>
+            <input id="regUsername" class="form-control form-input" type="text" required minlength="3" autocomplete="username" placeholder="vd: minh_nguyen" />
+          </div>
+          <div class="form-group">
+            <label for="regFullName">Họ tên người giám hộ *</label>
+            <input id="regFullName" class="form-control form-input" type="text" required placeholder="Nguyễn Văn B" />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="regPhone">Số điện thoại *</label>
+            <input id="regPhone" class="form-control form-input" type="tel" required placeholder="0901234567" />
+          </div>
+          <div class="form-group">
+            <label for="regEmail">Email</label>
+            <input id="regEmail" class="form-control form-input" type="email" autocomplete="email" placeholder="email@example.com" />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="regRelationship">Quan hệ với người dùng</label>
+            <select id="regRelationship" class="form-control form-select">
+              <option value="Người giám hộ chính">Người giám hộ chính</option>
+              <option value="Con trai">Con trai</option>
+              <option value="Con gái">Con gái</option>
+              <option value="Vợ/Chồng">Vợ/Chồng</option>
+              <option value="Bác sĩ / Điều dưỡng">Bác sĩ / Điều dưỡng</option>
+              <option value="Người thân khác">Người thân khác</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="regPatientName">Tên người cần chăm sóc</label>
+            <input id="regPatientName" class="form-control form-input" type="text" placeholder="vd: Ông Nguyễn Văn A" />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="regPassword">Mật khẩu (tối thiểu 6 ký tự) *</label>
+            <input id="regPassword" class="form-control form-input" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••" />
+          </div>
+          <div class="form-group">
+            <label for="regPasswordConfirm">Xác nhận mật khẩu *</label>
+            <input id="regPasswordConfirm" class="form-control form-input" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••" />
+          </div>
+        </div>
+        <p class="auth-hint">Thông tin họ tên, SĐT và email sẽ tự động liên kết vào danh bạ liên hệ khẩn cấp.</p>
+        <button class="btn btn-primary btn-full" type="submit">Đăng ký &amp; Vào Dashboard</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast thông báo không chặn màn hình -->
+  <div id="toastBox" class="toast hidden" role="status" aria-live="polite"></div>
+
   <header class="topbar">
     <div class="brand">
       <div class="brand-icon" aria-hidden="true">EC</div>
@@ -20,11 +107,14 @@
 
     <div class="topbar-actions">
       <span id="connectionBadge" class="badge badge-neutral">Đang kết nối...</span>
+      <span id="userAuthBadge" class="badge badge-safe hidden"></span>
       <button id="refreshBtn" class="btn btn-secondary" type="button">Làm mới</button>
+      <button id="btnOpenAuth" class="btn btn-primary" type="button">Đăng nhập</button>
+      <button id="btnLogout" class="btn btn-danger-outline hidden" type="button">Đăng xuất</button>
     </div>
   </header>
 
-  <!-- Thanh điều hướng Tab gọn gàng (Phạm vi demo 30/11) -->
+  <!-- Thanh điều hướng Tab -->
   <nav class="tabbar" aria-label="Điều hướng phân hệ">
     <button class="tab-btn active" data-tab="overview" type="button">Tổng quan</button>
     <button class="tab-btn" data-tab="medicine" type="button">Thuốc &amp; Y tế</button>
@@ -33,7 +123,7 @@
   </nav>
 
   <main class="container">
-    <!-- Banner Cảnh báo Khẩn cấp Smart SOS (luôn nổi trên mọi tab khi có SOS) -->
+    <!-- Banner Cảnh báo Khẩn cấp Smart SOS -->
     <section id="sosBanner" class="sos-banner hidden" role="alert">
       <div class="sos-banner-content">
         <div>
@@ -97,8 +187,7 @@
               <h2>Vị trí gần nhất</h2>
               <p class="card-desc">Vị trí GPS được gửi từ điện thoại</p>
             </div>
-            <a id="gpsMapLink" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener">Mở bản
-              đồ</a>
+            <a id="gpsMapLink" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener">Mở bản đồ</a>
           </div>
           <div class="gps-box">
             <strong id="gpsCoords">Chưa có tín hiệu GPS</strong>
@@ -107,19 +196,31 @@
       </div>
     </section>
 
-    <!-- TAB 3: THUỐC & HỒ SƠ Y TẾ -->
+    <!-- TAB 2: THUỐC & HỒ SƠ Y TẾ -->
     <section id="tab-medicine" class="tab-panel">
       <div class="two-col">
         <article class="card">
           <div class="card-header">
             <div>
               <h2>Quản lý Thuốc 2 chiều</h2>
-              <p class="card-desc">Đọc từ hồ sơ y tế &amp; lịch sử quét OCR</p>
+              <p class="card-desc">Thiết lập đơn thuốc cá nhân &amp; theo dõi lịch sử quét OCR</p>
             </div>
             <button id="btnRemindMed" class="btn btn-primary btn-sm" type="button">Nhắc uống thuốc</button>
           </div>
+
+          <h3 class="section-mini-title">Thêm thuốc vào đơn</h3>
+          <form id="medAddForm" class="inline-form-card">
+            <div class="form-grid-3">
+              <input id="medInputName" class="form-control form-input" type="text" required placeholder="Tên thuốc (vd: Amlodipine 5mg)" />
+              <input id="medInputDosage" class="form-control form-input" type="text" placeholder="Liều dùng (vd: 1 viên/ngày)" />
+              <input id="medInputSchedule" class="form-control form-input" type="text" placeholder="Giờ uống (vd: 07:30, 20:00)" />
+            </div>
+            <button class="btn btn-secondary btn-sm" type="submit">+ Thêm thuốc</button>
+          </form>
+
           <h3 class="section-mini-title">Đơn thuốc đang dùng</h3>
           <div id="medScheduleList" class="list-stack"></div>
+
           <h3 class="section-mini-title">Lịch sử quét gần đây</h3>
           <div id="medLogsList" class="list-stack"></div>
         </article>
@@ -127,13 +228,181 @@
         <article class="card">
           <div class="card-header">
             <div>
-              <h2>Hồ sơ Y tế số &amp; Liên hệ</h2>
-              <p class="card-desc">Dữ liệu từ configs/medical_profile_sample.json</p>
+              <h2>Hồ sơ Y tế số &amp; Người thân</h2>
+              <p class="card-desc">Lưu trực tiếp vào Database tài khoản &amp; đồng bộ cảnh báo SOS</p>
             </div>
           </div>
+
           <div id="medicalProfileBox" class="profile-box"></div>
+
+          <h3 class="section-mini-title">Tự thiết lập Hồ sơ Y tế</h3>
+          <form id="medicalProfileForm" class="setup-form">
+            <div class="form-grid-3">
+              <div class="form-group">
+                <label for="profFullName">Họ tên người bệnh</label>
+                <input id="profFullName" class="form-control form-input" type="text" required placeholder="Nguyễn Văn A" />
+              </div>
+              <div class="form-group">
+                <label for="profAge">Tuổi</label>
+                <input id="profAge" class="form-control form-input" type="number" min="1" max="125" placeholder="68" />
+              </div>
+              <div class="form-group">
+                <label for="profBloodType">Nhóm máu</label>
+                <select id="profBloodType" class="form-control form-select">
+                  <option value="O+">O+</option>
+                  <option value="O-">O-</option>
+                  <option value="A+">A+</option>
+                  <option value="A-">A-</option>
+                  <option value="B+">B+</option>
+                  <option value="B-">B-</option>
+                  <option value="AB+">AB+</option>
+                  <option value="AB-">AB-</option>
+                  <option value="Chưa rõ">Chưa rõ</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="profConditions">Bệnh nền (cách nhau dấu phẩy)</label>
+                <input id="profConditions" class="form-control form-input" type="text" placeholder="Tăng huyết áp, Tiểu đường tuýp 2" />
+                <select id="profConditionPreset" class="form-control form-select form-select-sm">
+                  <option value="">-- Chọn nhanh bệnh nền --</option>
+                  <option value="Tăng huyết áp">Tăng huyết áp</option>
+                  <option value="Tiểu đường tuýp 2">Tiểu đường tuýp 2</option>
+                  <option value="Bệnh tim mạch">Bệnh tim mạch</option>
+                  <option value="Hen suyễn">Hen suyễn</option>
+                  <option value="Viêm khớp">Viêm khớp</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="profAllergies">Dị ứng (cách nhau dấu phẩy)</label>
+                <input id="profAllergies" class="form-control form-input" type="text" placeholder="Penicillin, Aspirin" />
+                <select id="profAllergyPreset" class="form-control form-select form-select-sm">
+                  <option value="">-- Chọn nhanh chất dị ứng --</option>
+                  <option value="Penicillin">Penicillin</option>
+                  <option value="Aspirin">Aspirin</option>
+                  <option value="Sulfa">Sulfa</option>
+                  <option value="Ibuprofen">Ibuprofen</option>
+                  <option value="Hải sản">Hải sản</option>
+                </select>
+              </div>
+            </div>
+
+            <button class="btn btn-primary btn-sm" type="submit">Lưu hồ sơ y tế</button>
+          </form>
+
+          <h3 class="section-mini-title">Thêm thông tin Người thân / Liên hệ Khẩn cấp</h3>
+          <form id="contactAddForm" class="setup-form">
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="contactName">Tên người thân *</label>
+                <input id="contactName" class="form-control form-input" type="text" required placeholder="vd: Anh B (Con trai)" />
+              </div>
+              <div class="form-group">
+                <label for="contactRelation">Mối quan hệ</label>
+                <select id="contactRelation" class="form-control form-select">
+                  <option value="Con trai">Con trai</option>
+                  <option value="Con gái">Con gái</option>
+                  <option value="Vợ/Chồng">Vợ/Chồng</option>
+                  <option value="Bác sĩ gia đình">Bác sĩ gia đình</option>
+                  <option value="Hàng xóm">Hàng xóm</option>
+                  <option value="Khác">Khác</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-grid-3">
+              <div class="form-group">
+                <label for="contactPhone">Số điện thoại *</label>
+                <input id="contactPhone" class="form-control form-input" type="tel" required placeholder="090xxxxxxx" />
+              </div>
+              <div class="form-group">
+                <label for="contactEmail">Email</label>
+                <input id="contactEmail" class="form-control form-input" type="email" placeholder="nguoithan@gmail.com" />
+              </div>
+              <div class="form-group">
+                <label for="contactPriority">Độ ưu tiên</label>
+                <select id="contactPriority" class="form-control form-select">
+                  <option value="1">Ưu tiên 1 (Cao nhất)</option>
+                  <option value="2">Ưu tiên 2</option>
+                  <option value="3">Ưu tiên 3</option>
+                  <option value="4">Ưu tiên 4</option>
+                  <option value="5">Ưu tiên 5</option>
+                </select>
+              </div>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="submit">+ Thêm người thân</button>
+          </form>
+
           <h3 class="section-mini-title">Liên hệ Khẩn cấp Ưu tiên</h3>
           <div id="contactsList" class="list-stack"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 3: CAMERA AI & KIỂM THỬ THỊ GIÁC -->
+    <section id="tab-camera" class="tab-panel">
+      <div class="two-col">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Kiểm thử Camera &amp; Thị giác AI</h2>
+              <p class="card-desc">Luồng quét thị giác trực tiếp từ camera (Vật cản, Khoảng cách, Tiền VNĐ, Thuốc)</p>
+            </div>
+          </div>
+
+          <div class="camera-stage">
+            <video id="cameraVideo" class="camera-video" autoplay playsinline muted></video>
+            <canvas id="cameraOverlayCanvas" class="camera-overlay"></canvas>
+            <canvas id="cameraCanvas" class="hidden"></canvas>
+          </div>
+
+          <div class="camera-controls">
+            <button id="btnStartCamera" class="btn btn-primary" type="button">Bật camera</button>
+            <button id="btnStopCamera" class="btn btn-secondary" type="button">Tắt camera</button>
+          </div>
+
+          <div class="camera-mode-box">
+            <label for="cameraTaskSelect" class="camera-mode-label">Chế độ kiểm thử:</label>
+            <select id="cameraTaskSelect" class="form-control form-select camera-select">
+              <option value="auto">Bộ não tự động (Context Brain Auto - Active Perception)</option>
+              <option value="obstacles">Vật cản &amp; Khoảng cách mét (Obstacles / Depth)</option>
+              <option value="currency">Tiền Polymer VNĐ (Currency)</option>
+              <option value="medicine">Thuốc &amp; Đơn thuốc (Medicine)</option>
+            </select>
+            <div class="camera-checkbox-row">
+              <input type="checkbox" id="chkAutoPerception" class="camera-checkbox" checked />
+              <label for="chkAutoPerception">Nhận diện chủ động liên tục (Active Continuous Loop)</label>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Kết quả Phân tích Thị giác</h2>
+              <p class="card-desc">Phản hồi chi tiết từ ML Core &amp; Trợ lý ảo</p>
+            </div>
+          </div>
+          <div id="cameraResultStatus" class="camera-status-row">
+            <span id="cameraStatusBadge" class="badge badge-neutral">Chưa có kết quả</span>
+            <span id="telemetryFps" class="badge badge-safe">0.0 FPS</span>
+          </div>
+
+          <div id="telemetryHud" class="telemetry-hud">
+            <div class="telemetry-hud-head">
+              <span class="telemetry-title">Realtime Telemetry HUD</span>
+              <span id="telemetryBrainState" class="badge badge-safe">IDLE</span>
+            </div>
+            <div class="telemetry-metrics">
+              <span>Gate: <strong id="latGate" class="t-blue">--</strong> ms</span>
+              <span>Vision: <strong id="latVis" class="t-green">--</strong> ms</span>
+              <span>Depth: <strong id="latDep" class="t-amber">--</strong> ms</span>
+              <span>OCR: <strong id="latOcr" class="t-red">--</strong> ms</span>
+              <span>Total: <strong id="latTot" class="t-purple">--</strong> ms</span>
+            </div>
+          </div>
+          <div id="cameraResultBox" class="camera-result-box scroll-box">Chưa bật camera. Chọn chế độ rồi bấm [Bật camera] để hệ thống quét chủ động liên tục theo thời gian thực.</div>
         </article>
       </div>
     </section>
@@ -169,101 +438,9 @@
         </article>
       </div>
     </section>
-
-    <!-- TAB 4: CAMERA AI & KIỂM THỬ THỊ GIÁC -->
-    <section id="tab-camera" class="tab-panel">
-      <div class="two-col">
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2>Kiểm thử Camera &amp; Thị giác AI</h2>
-              <p class="card-desc">Kiểm tra nhận diện thuốc, vật cản / đo độ sâu khoảng cách, và tiền polymer VNĐ</p>
-            </div>
-          </div>
-
-          <div class="camera-mode-box" style="margin-bottom: 16px;">
-            <label for="cameraTaskSelect" style="font-weight: 600; display: block; margin-bottom: 6px;">Chế độ kiểm
-              thử:</label>
-            <select id="cameraTaskSelect" class="form-select"
-              style="width: 100%; padding: 8px 12px; border-radius: 6px; background: #1e293b; color: #f8fafc; border: 1px solid #334155; margin-bottom: 10px;">
-              <option value="auto">Bộ não tự động (Context Brain Auto - Active Perception)</option>
-              <option value="medicine">Thuốc &amp; Đơn thuốc (Medicine)</option>
-              <option value="obstacles">Vật cản &amp; Khoảng cách mét (Obstacles / Depth)</option>
-              <option value="currency">Tiền Polymer VNĐ (Currency)</option>
-            </select>
-            <div style="display: flex; align-items: center; gap: 8px; font-size: 0.88rem; color: #cbd5e1;">
-              <input type="checkbox" id="chkAutoPerception"
-                style="width: 18px; height: 18px; accent-color: #3b82f6; cursor: pointer;" checked />
-              <label for="chkAutoPerception" style="cursor: pointer; font-weight: 600;">Nhận diện chủ động liên tục
-                (Active Continuous Loop - Tự quét không cần bấm nút)</label>
-            </div>
-          </div>
-
-          <div class="camera-source-box">
-            <h3 style="font-size: 0.95rem; margin-top: 0;">1. Nguồn Webcam trực tiếp</h3>
-            <div
-              style="background: #020617; border-radius: 8px; overflow: hidden; margin-bottom: 12px; min-height: 200px; display: flex; align-items: center; justify-content: center; position: relative;">
-              <video id="cameraVideo" autoplay playsinline muted
-                style="width: 100%; max-height: 280px; object-fit: contain; background: #000;"></video>
-              <canvas id="cameraOverlayCanvas"
-                style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5;"></canvas>
-              <canvas id="cameraCanvas" style="display: none;"></canvas>
-            </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px;">
-              <button id="btnStartCamera" class="btn btn-primary" type="button">Bật camera</button>
-              <button id="btnStopCamera" class="btn btn-secondary" type="button">Tắt camera</button>
-              <button id="btnCaptureAnalyze" class="btn btn-safe" type="button">Chụp ảnh webcam</button>
-            </div>
-
-            <h3 style="font-size: 0.95rem;">2. Hoặc Tải ảnh lên từ máy</h3>
-            <div style="margin-bottom: 12px;">
-              <input type="file" id="cameraFileInput" accept="image/*"
-                style="display: block; margin-bottom: 8px; font-size: 0.9rem;" />
-              <button id="btnUploadAnalyze" class="btn btn-secondary" type="button">Tải ảnh &amp; Phân tích</button>
-            </div>
-          </div>
-        </article>
-
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2>Kết quả Phân tích Thị giác</h2>
-              <p class="card-desc">Phản hồi chi tiết từ ML Core &amp; Trợ lý ảo</p>
-            </div>
-          </div>
-          <div id="cameraResultStatus"
-            style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-            <span id="cameraStatusBadge" class="badge badge-neutral">Chưa có kết quả</span>
-            <span id="telemetryFps" class="badge badge-safe">0.0 FPS</span>
-          </div>
-
-          <!-- Realtime Telemetry HUD Panel -->
-          <div id="telemetryHud"
-            style="background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 10px 14px; margin-bottom: 14px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-              <span style="font-size: 0.8rem; font-weight: 700; color: #94a3b8; text-transform: uppercase;">Realtime
-                Telemetry HUD</span>
-              <span id="telemetryBrainState" class="badge badge-safe">IDLE</span>
-            </div>
-            <div
-              style="font-family: monospace; font-size: 0.8rem; color: #cbd5e1; display: flex; flex-wrap: wrap; gap: 12px;">
-              <span>Gate: <strong id="latGate" style="color: #60a5fa;">--</strong> ms</span>
-              <span>Vision: <strong id="latVis" style="color: #34d399;">--</strong> ms</span>
-              <span>Depth: <strong id="latDep" style="color: #fbbf24;">--</strong> ms</span>
-              <span>OCR: <strong id="latOcr" style="color: #f87171;">--</strong> ms</span>
-              <span>Total: <strong id="latTot" style="color: #a78bfa;">--</strong> ms</span>
-            </div>
-          </div>
-          <div id="cameraResultBox" class="list-stack scroll-box"
-            style="background: #020617; padding: 14px; border-radius: 8px; font-family: monospace; font-size: 0.88rem; color: #93c5fd; min-height: 220px; white-space: pre-wrap;">
-            Chưa thực hiện kiểm thử. Chọn chế độ rồi bấm [Bật camera] -&gt; [Chụp &amp; Phân tích] hoặc [Tải ảnh &amp;
-            Phân tích].</div>
-        </article>
-      </div>
-    </section>
   </main>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=20261124"></script>
 </body>
 
 </html>

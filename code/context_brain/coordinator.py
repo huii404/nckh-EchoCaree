@@ -153,9 +153,8 @@ class ContextAwareCoordinator:
         crop_x1, crop_x2 = int(w * 0.15), int(w * 0.85)
         center_roi = frame_bgr[crop_y1:crop_y2, crop_x1:crop_x2]
 
-        # Chuyển đổi không gian màu HSV & Grayscale
+        # Chuyển đổi sang ảnh xám (Grayscale) để tính mật độ cạnh
         gray = cv2.cvtColor(center_roi, cv2.COLOR_BGR2GRAY)
-        hsv = cv2.cvtColor(center_roi, cv2.COLOR_BGR2HSV)
 
         # 2. Kiểm tra mật độ cạnh (Edge Density) - đặc trưng của văn bản in (hộp thuốc/đơn thuốc)
         edges = cv2.Canny(gray, 80, 200)
@@ -272,7 +271,29 @@ class ContextAwareCoordinator:
                 pre_objects = _filter_face_only_objects(raw_objects)
                 vision_ms = round((time.perf_counter() - t_vis_pre) * 1000.0, 2)
 
-                # Chuyên gia Tiền VNĐ (chạy ngầm siêu nhẹ ~3ms trên vùng ứng viên: điện thoại, tay cầm, hoặc vùng dưới/giữa ngoài khuôn mặt)
+                # Thu thập vùng khuôn mặt người thật & bàn tay để chống nhận nhầm mặt người thành tiền/thuốc
+                face_boxes: List[Tuple[int, int, int, int]] = []
+                hand_boxes: List[Tuple[int, int, int, int]] = []
+                for o in raw_objects:
+                    rl = str(o.get("raw_label") or o.get("label") or "").strip().lower().replace("_", " ")
+                    bb = [int(v) for v in o.get("bbox", [0, 0, 0, 0])]
+                    if len(bb) == 4 and bb[2] > bb[0] and bb[3] > bb[1]:
+                        if rl in ("human face", "human head"):
+                            face_boxes.append((bb[0], bb[1], bb[2], bb[3]))
+                        elif rl == "human hand":
+                            hand_boxes.append((bb[0], bb[1], bb[2], bb[3]))
+
+                def _box_iou(a: Tuple[int, int, int, int], b: Tuple[int, int, int, int]) -> float:
+                    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+                    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+                    if ix2 <= ix1 or iy2 <= iy1:
+                        return 0.0
+                    inter = float((ix2 - ix1) * (iy2 - iy1))
+                    aa = float(max(1, (a[2] - a[0]) * (a[3] - a[1])))
+                    ab = float(max(1, (b[2] - b[0]) * (b[3] - b[1])))
+                    return inter / (aa + ab - inter)
+
+                # Chuyên gia Tiền VNĐ: CHỈ quét quanh bàn tay cầm vật hoặc điện thoại (KHÔNG quét mù lên khuôn mặt người)
                 rec = getattr(self.pipeline, "currency_recognizer", None)
                 if rec is not None and hasattr(rec, "predict_fast_visual"):
                     candidate_rois: List[Tuple[int, int, int, int]] = []
@@ -280,14 +301,14 @@ class ContextAwareCoordinator:
                         rl = str(o.get("raw_label") or o.get("label") or "").strip().lower().replace("_", " ")
                         if rl in ("mobile phone", "cell phone", "tablet computer", "telephone", "human hand"):
                             bx1, by1, bx2, by2 = [int(v) for v in o.get("bbox", [0, 0, frame_w, frame_h])]
-                            pad_x = int((bx2 - bx1) * 0.15) if rl == "human hand" else 0
+                            pad_x = int((bx2 - bx1) * 0.25) if rl == "human hand" else 0
                             pad_y = int((by2 - by1) * 0.25) if rl == "human hand" else 0
-                            candidate_rois.append((
+                            cand = (
                                 max(0, bx1 - pad_x), max(0, by1 - pad_y),
                                 min(frame_w, bx2 + pad_x), min(frame_h, by2 + pad_y),
-                            ))
-                    # Thêm vùng dưới-giữa khung hình (nơi người dùng hay giơ tờ tiền trước ngực/cằm)
-                    candidate_rois.append((int(frame_w * 0.25), int(frame_h * 0.45), int(frame_w * 0.75), int(frame_h * 0.96)))
+                            )
+                            if not any(_box_iou(cand, fb) > 0.35 for fb in face_boxes):
+                                candidate_rois.append(cand)
 
                     for rx1, ry1, rx2, ry2 in candidate_rois:
                         if rx2 - rx1 < 40 or ry2 - ry1 < 40:
@@ -295,9 +316,11 @@ class ContextAwareCoordinator:
                         roi_crop = frame_bgr[ry1:ry2, rx1:rx2]
                         try:
                             f_denom, f_conf, f_margin = rec.predict_fast_visual(roi_crop)
-                            if f_denom is not None and f_conf >= 0.78 and f_margin >= 0.28:
+                            if f_denom is not None and f_conf >= 0.82 and f_margin >= 0.35:
                                 cur_res = rec.predict(roi_crop)
-                                if cur_res.get("denomination_vnd"):
+                                # Ở chế độ Auto: yêu cầu OCR xác nhận chữ số mệnh giá HOẶC độ tin cậy CNN rất cao (>= 0.94) trên ROI tay cầm
+                                ocr_ok = cur_res.get("ocr_digits") == cur_res.get("denomination_vnd") and cur_res.get("ocr_digits") is not None
+                                if cur_res.get("denomination_vnd") and (ocr_ok or float(cur_res.get("confidence") or 0.0) >= 0.94):
                                     target_state = BrainState.CURRENCY_SCAN
                                     self.current_state = target_state
                                     details = dict(cur_res)
@@ -318,18 +341,58 @@ class ContextAwareCoordinator:
                             logger.warning("Lỗi nhận diện tiền trên ROI: %s", exc)
                             errors.append(f"currency_roi_error: {exc}")
 
-                # Nếu Gatekeeper nghi ngờ thuốc nhưng khung hình có khuôn mặt người -> ưu tiên NAV_OBSTACLES
-                if target_state == BrainState.MEDICINE_SCAN:
-                    has_face = any(
-                        str(o.get("raw_label") or o.get("label") or "").strip().lower().replace("_", " ") in ("human face", "human head")
-                        for o in raw_objects
-                    )
-                    if has_face:
-                        target_state = BrainState.NAV_OBSTACLES
-                        self.current_state = target_state
+                # Chuyên gia Vỉ thuốc & Hộp thuốc Việt Nam (chỉ chạy trên ROI có cấu trúc hốc viên thuốc thực sự)
+                med_checker = getattr(self.pipeline, "medicine_checker", None)
+                if med_checker is not None and target_state != BrainState.CURRENCY_SCAN:
+                    blister_det = getattr(self.pipeline, "blister_detector", None)
+                    if blister_det is None:
+                        from medicine_ocr.blister_detector import BlisterPackDetector
+                        blister_det = BlisterPackDetector()
 
-            # 1. NHẬN DIỆN THUỐC & ĐƠN THUỐC
-            if target_state == BrainState.MEDICINE_SCAN:
+                    b_candidates = blister_det.find_blister_candidates(
+                        frame_bgr, hand_boxes=hand_boxes, face_boxes=face_boxes
+                    )
+                    for bx1, by1, bx2, by2 in b_candidates:
+                        if bx2 - bx1 < 50 or by2 - by1 < 40:
+                            continue
+                        b_crop = frame_bgr[by1:by2, bx1:bx2]
+                        try:
+                            b_pred = med_checker.predict_box_visual_ml(b_crop)
+                            b_name = b_pred.get("predicted_name")
+                            b_conf = float(b_pred.get("confidence", 0.0))
+                            if b_name and b_conf >= 0.72:
+                                target_state = BrainState.MEDICINE_SCAN
+                                self.current_state = target_state
+                                brand_hint = " (Panadol/Hapacol)" if "paracetamol" in b_name.lower() else ""
+                                target_detected = f"Vỉ thuốc: {b_name}{brand_hint}"
+                                voice_prompt = f"Phát hiện vỉ thuốc {b_name}{brand_hint}. Giữ camera ổn định để kiểm tra."
+                                details = {
+                                    "status": "DETECTED",
+                                    "medicine_name": f"{b_name}{brand_hint}",
+                                    "visual_confidence": b_conf,
+                                    "roi": [bx1, by1, bx2, by2],
+                                }
+                                overlay_boxes.append({
+                                    "x": round(bx1 / max(1, frame_w), 4),
+                                    "y": round(by1 / max(1, frame_h), 4),
+                                    "w": round((bx2 - bx1) / max(1, frame_w), 4),
+                                    "h": round((by2 - by1) / max(1, frame_h), 4),
+                                    "label": f"Vỉ thuốc: {b_name}{brand_hint} ({int(b_conf*100)}%)",
+                                    "color": "#10b981",
+                                    "status": "CONFIRMED",
+                                })
+                                break
+                        except Exception as exc:
+                            logger.warning("Lỗi nhận diện vỉ thuốc: %s", exc)
+                            errors.append(f"blister_error: {exc}")
+
+                # Nếu Gatekeeper đoán MEDICINE_SCAN từ edge_density nhưng có mặt người và KHÔNG có vỉ thuốc -> trả về NAV_OBSTACLES
+                if target_state == BrainState.MEDICINE_SCAN and not details.get("visual_confidence") and face_boxes:
+                    target_state = BrainState.NAV_OBSTACLES
+                    self.current_state = target_state
+
+            # 1. NHẬN DIỆN THUỐC & ĐƠN THUỐC (Khi chọn mode Thuốc hoặc chưa có kết quả từ Blister detector)
+            if target_state == BrainState.MEDICINE_SCAN and not details.get("visual_confidence"):
                 t_ocr_start = time.perf_counter()
                 med_checker = getattr(self.pipeline, "medicine_checker", None)
                 if med_checker is not None:
@@ -337,7 +400,7 @@ class ContextAwareCoordinator:
                         res = med_checker.evaluate_medicine(image=frame_bgr)
                         med_name = res.get("medicine_name")
                         ocr_lines = res.get("ocr_lines") or res.get("raw_lines") or []
-                        # Ở chế độ Auto, nếu Gatekeeper đoán nhầm tường/kệ sách là thuốc (không đọc được chữ hay tên thuốc) -> fallback về NAV_OBSTACLES
+                        # Ở chế độ Auto, nếu không đọc được chữ hay tên thuốc -> fallback về NAV_OBSTACLES
                         if not forced_mode and not med_name and not ocr_lines:
                             target_state = BrainState.NAV_OBSTACLES
                             self.current_state = target_state
@@ -410,7 +473,8 @@ class ContextAwareCoordinator:
                 dmap = None
                 min_dist = None
                 depth_is_fallback = False
-                if depth_estimator is not None:
+                # Chỉ chạy mô hình đo độ sâu khi có vật thể cần đo khoảng cách (tránh tốn ~700ms trên khung hình trống)
+                if depth_estimator is not None and objects:
                     try:
                         dmap = depth_estimator.predict_depth_map(frame_bgr)
                         depth_is_fallback = bool(getattr(depth_estimator, "last_depth_is_fallback", False))
@@ -420,7 +484,7 @@ class ContextAwareCoordinator:
                         logger.warning("Lỗi depth_estimator: %s", exc)
                         errors.append(f"depth_error: {exc}")
                         depth_is_fallback = True
-                else:
+                elif depth_estimator is None:
                     depth_is_fallback = True
 
                 for obj in objects:

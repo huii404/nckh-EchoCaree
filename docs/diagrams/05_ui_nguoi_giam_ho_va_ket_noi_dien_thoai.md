@@ -14,12 +14,13 @@ flowchart LR
         WS_CARE["WebSocket /ws/caregiver<br/>Đẩy sự kiện, snapshot & cảnh báo tức thời"]
         BRAIN["Context-Aware Coordinator<br/>Điều phối State Machine 6 pha"]
         PIPE["BlindAssistPipeline<br/>MediaPipe + Depth-V2 + PaddleOCR<br/>+ MobileNet VNĐ + SmartSOS"]
-        DB["Demo Event Logger (JSONL)<br/>Lưu sự kiện quét thuốc, SOS, camera"]
+        DB["Demo Event Logger (JSONL) & Auth SQLite<br/>Lưu sự kiện quét thuốc, SOS, camera & tài khoản"]
+        LOC_API["REST POST /api/v1/location<br/>Nhận tọa độ GPS tự động từ trình duyệt"]
     end
 
-    subgraph CAREGIVER_UI["3. GIAO DIỆN WEB NGƯỜI GIÁM HỘ (web_caregiver/)"]
-        UI_OVERVIEW["Màn hình Tổng quan<br/>Ưu tiên cảnh báo cần chú ý trước, vị trí gần nhất;<br/>Badge phân biệt rõ Live Device vs Mock Demo"]
-        UI_CAM["Tab Camera AI kèm Telemetry HUD<br/>Hiển thị trực quan: State hiện tại, FPS, Latency ms,<br/>Bounding Box vật cản/thuốc/tiền & các nút chụp webcam/tải ảnh"]
+    subgraph CAREGIVER_UI["3. GIAO DIỆN WEB NGƯỜI GIÁM HỘ (web_caregiver/ — 4 Tab)"]
+        UI_OVERVIEW["Màn hình Tổng quan<br/>Ưu tiên cảnh báo cần chú ý, tự động lấy vị trí GPS trình duyệt;<br/>Badge phân biệt rõ Live Device vs Mock Demo"]
+        UI_CAM["Tab Camera AI kèm Telemetry HUD<br/>Hiển thị trực quan: State hiện tại, FPS, Latency ms,<br/>Bounding Box vật cản/thuốc/tiền & chế độ quét chủ động liên tục"]
         UI_MED["Quản lý Thuốc & Xác minh An toàn<br/>Lịch sử quét thuốc, gắn cờ NEEDS_VERIFICATION<br/>khi thiếu HSD/ảnh mờ, đối chiếu dị ứng tức thời"]
         UI_SOS["Banner SOS xuyên suốt giao diện<br/>Thời điểm bắt đầu, lý do, đếm ngược xác minh 15–30s,<br/>Nút thao tác 'Leo thang khẩn cấp' & 'Xác nhận an toàn'"]
         UI_LOGS["Nhật ký Sự kiện & Chế độ Demo<br/>Log chi tiết có mốc thời gian; công cụ giả lập sự kiện<br/>được gắn nhãn rõ ràng phục vụ diễn tập"]
@@ -36,6 +37,8 @@ flowchart LR
 
     DB -->|"Snapshot / Live Events"| WS_CARE
     WS_CARE --> UI_OVERVIEW
+    UI_OVERVIEW -.->|"Auto Geolocation"| LOC_API
+    LOC_API --> DB
     WS_CARE --> UI_CAM
     WS_CARE --> UI_MED
     WS_CARE --> UI_SOS

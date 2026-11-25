@@ -19,7 +19,6 @@ CODE_DIR = Path(__file__).resolve().parent.parent
 if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
-from lifestyle_tracker.activity_monitor import LifestyleMonitor
 from lifestyle_tracker.simulate_phone_sensors import (
     generate_fall_stillness_trace,
     generate_gentle_walking_trace,

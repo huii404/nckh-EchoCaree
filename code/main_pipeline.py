@@ -12,6 +12,7 @@ from map_vision.drift_detector import MapDriftDetector
 from map_vision.depth_estimator import MetricDepthEstimator
 from map_vision.localizer import IndoorLandmarkLocalizer
 from medicine_ocr.medicine_checker import MedicineSafetyChecker
+from medicine_ocr.blister_detector import BlisterPackDetector
 from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
 from lifestyle_tracker.activity_monitor import LifestyleMonitor
 from lifestyle_tracker.step_counter import PhoneSensorStepCounter
@@ -20,6 +21,7 @@ from voice_io.tts_engine import VoiceTTSEngine
 from sos_engine.notifier import CaregiverNotifier
 from sos_engine.smart_sos import SmartSOSEngine
 from context_brain.coordinator import ContextAwareCoordinator
+from api.hardware import detect_hardware_profile
 
 
 class BlindAssistPipeline:
@@ -27,14 +29,16 @@ class BlindAssistPipeline:
         self.config_path = config_path
         self.map_path = map_path
         self.config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+        self.hardware = detect_hardware_profile(configure_threads=True)
 
-        # 1. Map Vision & Indoor Localization (khung sườn)
+        # 1. Map Vision & Indoor Localization (tự động chọn GPU/CPU theo cấu hình máy)
         self.drift_detector = MapDriftDetector(reference_map_path=map_path)
-        self.depth_estimator = MetricDepthEstimator()
+        self.depth_estimator = MetricDepthEstimator(device=self.hardware["torch_device"])
         self.localizer = IndoorLandmarkLocalizer(reference_map_path=map_path)
 
         # 2. Medicine OCR + Hybrid Safety Checker & Currency Recognizer
         self.medicine_checker = MedicineSafetyChecker(profile_path=config_path)
+        self.blister_detector = BlisterPackDetector()
         self.currency_recognizer = VNDCurrencyRecognizer(enable_ocr=True)
 
         # 3. Lifestyle Tracker & Phone Step Counter
@@ -42,7 +46,7 @@ class BlindAssistPipeline:
         self.step_counter = PhoneSensorStepCounter()
 
         # 4. Voice I/O & Smart SOS
-        self.stt = VoiceSTTEngine()
+        self.stt = VoiceSTTEngine(device=self.hardware["stt_device"])
         self.tts = VoiceTTSEngine()
         caregiver_url = os.getenv("CAREGIVER_WEBHOOK_URL") or caregiver_endpoint
         self.notifier = CaregiverNotifier(endpoint=caregiver_url)

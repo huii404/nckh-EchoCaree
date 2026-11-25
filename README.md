@@ -17,7 +17,7 @@
 | **4. Theo dõi lối sống (`code/lifestyle_tracker/`)** | **Nhánh mở rộng; chưa thuộc luồng demo chính** | Bộ lọc cảm biến, phát hiện ngã và PyOD | Có mã nguồn thử nghiệm; chưa nên xem các chỉ số mô phỏng là hiệu năng thực tế. |
 | **5. SOS & Giọng nói (`code/sos_engine/`, `code/voice_io/`)** | **Prototype; cần kiểm tra theo cấu hình** | STT, phân loại ý định và webhook | Có các thành phần nhận lệnh/cảnh báo; tích hợp, thiết bị và kênh gửi cần được xác minh trước khi trình diễn. |
 | **6. Điều phối ngữ cảnh & TTS (`code/context_brain/`)** | **Prototype; kiểm thử phần mềm không xác nhận an toàn thực tế** | State machine và hàng đợi ưu tiên âm thanh | Điều phối một số luồng theo ngữ cảnh; phạm vi phụ thuộc triển khai từng module. |
-| **7. Backend & Web Người giám hộ (`code/api/`, `web_caregiver/`)**                                             | **Prototype demo**                 | FastAPI + WebSockets (`/ws/sensors`, `/ws/camera`, `/ws/caregiver`)                                                     | Dashboard 5 tab responsive; Tổng quan ưu tiên cảnh báo và vị trí gần nhất, nhãn kết nối phân biệt dữ liệu mô phỏng/dữ liệu đang nhận, banner SOS hiển thị trạng thái xác minh và tab Camera hỗ trợ demo vật cản/thuốc/tiền VNĐ. Tab Nhật ký & Demo ghi rõ nút giả lập không phải sự kiện thật. |
+| **7. Backend & Web Người giám hộ (`code/api/`, `web_caregiver/`)**                                             | **Prototype demo**                 | FastAPI + WebSockets (`/ws/sensors`, `/ws/camera`, `/ws/caregiver`) + SQLite (`auth_db.py`)                             | Dashboard 4 tab responsive (Tổng quan, Thuốc & Y tế, Camera AI, Nhật ký & Demo); hỗ trợ đăng nhập phiên SQLite, tự động lấy vị trí GPS trình duyệt qua `POST /api/v1/location`, banner SOS và Camera AI quét chủ động liên tục. Tab Nhật ký & Demo ghi rõ nút giả lập không phải sự kiện thật. |
 
 ---
 
@@ -54,4 +54,4 @@ Sau đó mở trình duyệt tại `http://127.0.0.1:8000/`.
 ## 4. Giới hạn Bảo mật & Phạm vi Demo
 
 - Phiên bản hiện tại chỉ phục vụ **nghiên cứu & demo trên mạng cục bộ (`127.0.0.1`)**.
-- API hiện chưa có cơ chế đăng nhập/phân quyền (JWT/OAuth); tuyệt đối **không** nạp hồ sơ y tế thật của bệnh nhân hoặc mở port trực tiếp ra Internet công khai.
+- API đã có xác thực phiên cục bộ qua SQLite (`/api/v1/auth/*`), nhưng chưa có JWT/OAuth/HTTPS mức production; tuyệt đối **không** nạp hồ sơ y tế thật của bệnh nhân hoặc mở port trực tiếp ra Internet công khai.

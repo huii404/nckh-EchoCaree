@@ -1,0 +1,3 @@
+ngoài tối ưu dạng check cấu hình máy (gpu,...)
+1. có thể dùng c++,rust ở 1 số lõi nhân nếu phù hợp(tăng tốc độ)
+2. cơ chế giảm nghẽn(nếu data đi 1 lần quá nhiều quá khủng -->chia luồng đi giống công an kiểm soát giao thông)

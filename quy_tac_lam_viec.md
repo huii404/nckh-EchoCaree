@@ -4,7 +4,7 @@ Tài liệu này quy định các nguyên tắc bắt buộc khi phát triển d
 
 ## 1. Minh chứng Trao đổi User & AI
 
-- Mọi phiên làm việc quan trọng (quyết định kiến trúc, thay đổi tính năng, sửa lỗi lớn) giữa người dùng và AI phải được lưu tóm tắt/biên bản tại thư mục `docs/chat_logs/` (đặt tên theo định dạng `YYYY-MM-DD_chu_de.md`) để làm minh chứng gửi tổ chức quản lý dự án.
+- Mọi phiên làm việc quan trọng giữa người dùng và AI được lưu **ngắn gọn** tại `docs/chat_logs/` (đặt tên `YYYY-MM-DD_chu_de.md`), chỉ cần ghi rõ: **thời gian** và **đã sửa gì** (không cần viết dài dòng).
 
 ## 2. Quản lý Nhánh Git (Branching)
 

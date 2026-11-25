@@ -6,6 +6,25 @@
 
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
+## Ngày 2026-11-25 (`feature/ml-core-implementation`)
+- **[Đức Huy / AI] | 2026-11-25 22:08:** Khắc phục triệt để lỗi nhận nhầm khuôn mặt người thành vỉ thuốc (71–74%) và tờ 50.000đ (96%):
+  - Viết lại `code/medicine_ocr/blister_detector.py` theo phân cụm lưới hốc viên thuốc hình học (không dùng màu, không dùng khung cố định mù quáng).
+  - Cập nhật `code/context_brain/coordinator.py`: loại trừ vùng chồng `face_boxes` khi quét tiền VNĐ và yêu cầu OCR xác nhận hoặc CNN >= 0.94 trên ROI bàn tay.
+  - Kiểm chứng đạt 5/5 trên toàn bộ ảnh chụp màn hình thật (2 ảnh cầm vỉ Panadol khoanh sát vỉ đạt 95–97%, 3 ảnh mặt người báo đúng `Khuôn mặt`).
+- **[Đức Huy / AI] | 2026-11-25 21:55:** Triển khai bộ nhận diện vỉ thuốc BlisterPackDetector (Hướng 2):
+  - Tạo `code/medicine_ocr/blister_detector.py` (trích xuất vùng vỉ thuốc contour/convexity aspect 1.1–3.6).
+  - Tích hợp vào `code/main_pipeline.py` và `code/context_brain/coordinator.py`: quét vỉ thuốc ~8ms trên ROI ứng viên, nhận diện ngay Paracetamol 500mg (Panadol/Hapacol) đạt 93.4% confidence trên ảnh thực tế người dùng; gỡ bỏ hoàn toàn logic `has_face` chặn thuốc.
+- **[Đức Huy / AI] | 2026-11-25 21:42:** Tối ưu phần cứng, chống dính khung cũ và cập nhật quy tắc minh chứng gọn:
+  - Tạo `code/api/hardware.py` (tự nhận diện CUDA/MPS/DirectML iGPU/CPU + cấu hình luồng), tích hợp vào `code/main_pipeline.py` và `/health` trong `code/api/server.py`.
+  - Bỏ chạy `Depth-Anything-V2` khi 0 vật thể trong `code/context_brain/coordinator.py` (L413).
+  - Thêm giám sát đổi cảnh nhanh 220ms, `AbortController`, `visionRequestSeq` và skip frame tĩnh trong `web_caregiver/app.js` để xóa khung cũ tức thì và chặn phản hồi trễ đè lên đối tượng mới.
+  - Cập nhật `quy_tac_lam_viec.md` (Mục 1: minh chứng AI ngắn gọn chỉ gồm thời gian & nội dung sửa) và bổ sung Mục 9 vào `docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-25.md`.
+- **[Đức Huy / AI] | 2026-11-25 21:15:** Làm sạch code, tự động lấy vị trí GPS trên Dashboard, cập nhật báo cáo lỗi camera và đồng bộ tài liệu theo `quy_tac_lam_viec.md`:
+  - **Tự động lấy vị trí GPS trên Dashboard (`code/api/server.py` L168–L177, L259–L266, L341–L347, L805–L825; `web_caregiver/index.html` L184–L196; `web_caregiver/app.js` L10–L15, L110–L205, L440–L460, L795–L845):** Bổ sung endpoint `POST /api/v1/location` và cơ chế `navigator.geolocation.watchPosition` tự động cập nhật tọa độ + sai số (`accuracy_m`) khi đăng nhập mà không cần bấm nút hoặc mở `phone_sensor.html`.
+  - **Làm sạch code thừa & chuẩn hóa alert:** Xóa import thừa trong `code/evaluation/run_benchmarks.py` (L14), `code/lifestyle_tracker/benchmark_lifestyle.py` (L22), `code/map_vision/map_converter.py` (L15), `code/medicine_ocr/train_medicine_classifier.py` (L28); xóa biến `hsv` tính thừa ở mỗi frame trong `code/context_brain/coordinator.py` (L158); chuyển cảnh báo té ngã trong `code/api/server.py` (L361–L378) sang đi qua `alert_router.route_alert`.
+  - **Bảo mật cấu hình (`.env.example` L14):** Thay khóa `GEMINI_API_KEY` lộ trong file mẫu bằng placeholder `your_gemini_api_key_here` theo Quy tắc 4 của `quy_tac_lam_viec.md`.
+  - **Tài liệu & sơ đồ:** Tạo [docs/DANH_SACH_TINH_NANG.md](./DANH_SACH_TINH_NANG.md); đối chiếu & bổ sung [docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-25.md](./bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-25.md) (Mục 6 tiền VNĐ nhận nhầm ảnh Bác Hồ thành người, Mục 7 model thuốc tự train, Mục 8 điều phối não); sửa nội dung lỗi thời trong `README.md` (4 tab, SQLite auth) và `docs/diagrams/05_ui_nguoi_giam_ho_va_ket_noi_dien_thoai.md` (bỏ nút chụp/tải ảnh cũ, thêm `/api/v1/location`); lưu biên bản tại `docs/chat_logs/2026-11-25_ra_soat_lam_sach_va_cap_nhat_gps.md`.
+
 ## Ngày 2026-11-24 (`feature/ml-core-implementation`)
 - **[Đức Huy / AI] | 2026-11-24 03:22:** Ghi nhận các thay đổi khắc phục một số lỗi kiến trúc được rà soát:
   - **Depth fallback minh bạch (`code/map_vision/depth_estimator.py`, `code/context_brain/coordinator.py`):** Gắn cờ `last_depth_is_fallback` và xuất `depth_status = "FALLBACK_UNAVAILABLE"` khi model độ sâu chưa nạp được, tránh nhầm 2.0m giả là đo thật.

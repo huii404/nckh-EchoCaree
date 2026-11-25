@@ -9,6 +9,9 @@ let caregiverSocket = null;
 let wsReconnectTimer = null;
 let toastTimer = null;
 let profileFormDirty = false;
+let geoWatchId = null;
+let lastAutoGeoSentAt = 0;
+let lastAutoGeoCoords = null;
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -109,6 +112,7 @@ async function checkAuthSession() {
   if (currentUser) {
     await fetchDashboard();
     connectCaregiverWebSocket();
+    startAutoBrowserLocation();
   }
 }
 
@@ -135,6 +139,7 @@ document.getElementById("loginForm")?.addEventListener("submit", async (e) => {
     showToast(`Chào mừng ${currentUser.full_name}!`, "safe");
     await fetchDashboard();
     connectCaregiverWebSocket();
+    startAutoBrowserLocation();
   } catch {
     showAuthError("Không kết nối được tới máy chủ FastAPI.");
   }
@@ -176,6 +181,7 @@ document.getElementById("registerForm")?.addEventListener("submit", async (e) =>
     showToast("Tạo tài khoản thành công! Đã liên kết thông tin người thân.", "safe");
     await fetchDashboard();
     connectCaregiverWebSocket();
+    startAutoBrowserLocation();
   } catch {
     showAuthError("Không kết nối được tới máy chủ FastAPI.");
   }
@@ -191,6 +197,7 @@ document.getElementById("btnLogout")?.addEventListener("click", async () => {
   currentState = null;
   profileFormDirty = false;
   stopCamera();
+  stopAutoBrowserLocation();
   if (wsReconnectTimer) {
     clearTimeout(wsReconnectTimer);
     wsReconnectTimer = null;
@@ -447,7 +454,7 @@ function renderProfileAndGPS() {
   } else {
     gpsCoordsEl.textContent = "Chưa có tín hiệu GPS từ thiết bị";
     gpsLinkEl.classList.add("hidden");
-    if (gpsMetaEl) gpsMetaEl.textContent = "Bấm \"Lấy vị trí hiện tại\" để cập nhật trực tiếp từ trình duyệt.";
+    if (gpsMetaEl) gpsMetaEl.textContent = "Đang chờ trình duyệt cấp quyền & lấy vị trí tự động...";
   }
 
   const contacts = currentState.emergency_contacts_priority || [];
@@ -785,44 +792,66 @@ document.getElementById("btnRemindMed")?.addEventListener("click", () => {
   sendAction("/api/v1/medicine/remind", { medicine_name: firstMed });
 });
 
-document.getElementById("btnGetBrowserLocation")?.addEventListener("click", () => {
-  const btn = document.getElementById("btnGetBrowserLocation");
+function stopAutoBrowserLocation() {
+  if (geoWatchId !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(geoWatchId);
+    geoWatchId = null;
+  }
+}
+
+function startAutoBrowserLocation() {
   const gpsMetaEl = document.getElementById("gpsMeta");
   if (!navigator.geolocation) {
-    showToast("Trình duyệt không hỗ trợ định vị Geolocation.", "error");
+    if (gpsMetaEl) gpsMetaEl.textContent = "Trình duyệt không hỗ trợ định vị Geolocation.";
     return;
   }
-  if (btn) btn.disabled = true;
-  if (gpsMetaEl) gpsMetaEl.textContent = "Đang lấy vị trí từ trình duyệt...";
-  navigator.geolocation.getCurrentPosition(
+  if (geoWatchId !== null) return;
+
+  if (gpsMetaEl && !currentState?.latest_location) {
+    gpsMetaEl.textContent = "Đang tự động lấy vị trí từ trình duyệt...";
+  }
+
+  geoWatchId = navigator.geolocation.watchPosition(
     async (pos) => {
+      const now = Date.now();
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const movedEnough =
+        !lastAutoGeoCoords ||
+        Math.abs(lat - lastAutoGeoCoords.lat) > 0.0001 ||
+        Math.abs(lng - lastAutoGeoCoords.lng) > 0.0001;
+
+      if (lastAutoGeoSentAt && now - lastAutoGeoSentAt < 10000 && !movedEnough) {
+        return;
+      }
+
+      lastAutoGeoSentAt = now;
+      lastAutoGeoCoords = { lat, lng };
       try {
         await sendAction("/api/v1/location", {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
+          lat,
+          lng,
           accuracy_m: pos.coords.accuracy,
-          source: "dashboard_browser",
-          timestamp: new Date(pos.timestamp || Date.now()).toISOString(),
+          source: "dashboard_browser_auto",
+          timestamp: new Date(pos.timestamp || now).toISOString(),
         });
-        showToast("Đã cập nhật vị trí hiện tại.", "success");
-      } finally {
-        if (btn) btn.disabled = false;
+      } catch {
+        // Ignore transient network errors during background GPS sync
       }
     },
     (err) => {
-      if (btn) btn.disabled = false;
       const msgMap = {
         1: "Trình duyệt từ chối quyền truy cập vị trí.",
         2: "Không xác định được vị trí thiết bị.",
-        3: "Hết thời gian chờ lấy vị trí GPS.",
+        3: "Hết thời gian chờ lấy vị trí GPS tự động.",
       };
-      const msg = msgMap[err.code] || "Không thể lấy vị trí từ trình duyệt.";
-      if (gpsMetaEl) gpsMetaEl.textContent = msg;
-      showToast(msg, "error");
+      if (gpsMetaEl && !currentState?.latest_location) {
+        gpsMetaEl.textContent = msgMap[err.code] || "Không thể tự động lấy vị trí.";
+      }
     },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
   );
-});
+}
 
 document.getElementById("simAllergyMed")?.addEventListener("click", () => {
   sendAction("/api/v1/medicine/scan", {
@@ -935,7 +964,56 @@ const ttsDispatcher = new SmartSpeechDispatcher();
 // --- Camera AI & Vision Test Handler ---
 let cameraStream = null;
 let autoPerceptionTimer = null;
+let sceneMonitorTimer = null;
 let isAnalyzingFrame = false;
+let visionRequestSeq = 0;
+let activeVisionAbortController = null;
+let lastSentThumb = null;
+let lastVisionResultAt = 0;
+const _miniThumbCanvas = document.createElement("canvas");
+_miniThumbCanvas.width = 32;
+_miniThumbCanvas.height = 24;
+const _miniThumbCtx = _miniThumbCanvas.getContext("2d", { willReadFrequently: true });
+
+function _captureMiniThumb() {
+  if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight || !_miniThumbCtx) return null;
+  _miniThumbCtx.drawImage(videoEl, 0, 0, 32, 24);
+  const rgba = _miniThumbCtx.getImageData(0, 0, 32, 24).data;
+  const gray = new Uint8Array(32 * 24);
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+    gray[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+  }
+  return gray;
+}
+
+function _frameDiffMad(a, b) {
+  if (!a || !b || a.length !== b.length) return 255;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+function clearVisionOverlayImmediate() {
+  _prevOverlayBoxes = [];
+  if (overlayCanvasEl) {
+    const ctx = overlayCanvasEl.getContext("2d");
+    ctx.clearRect(0, 0, overlayCanvasEl.width, overlayCanvasEl.height);
+  }
+}
+
+function cancelInFlightVision(reasonClear = true) {
+  visionRequestSeq += 1;
+  if (activeVisionAbortController) {
+    try {
+      activeVisionAbortController.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    activeVisionAbortController = null;
+  }
+  isAnalyzingFrame = false;
+  if (reasonClear) clearVisionOverlayImmediate();
+}
 
 const videoEl = document.getElementById("cameraVideo");
 const canvasEl = document.getElementById("cameraCanvas");
@@ -1069,12 +1147,33 @@ function drawOverlayBoxes(boxes) {
 
 function startAutoPerceptionLoop() {
   if (autoPerceptionTimer) clearInterval(autoPerceptionTimer);
+  if (sceneMonitorTimer) clearInterval(sceneMonitorTimer);
+
+  // Giám sát đổi cảnh nhanh (~220ms): nếu vật thể/cảnh thay đổi đột ngột, lập tức xóa khung cũ & hủy phiên trễ
+  sceneMonitorTimer = setInterval(() => {
+    if (!cameraStream || !videoEl || !videoEl.videoWidth || !lastSentThumb) return;
+    const nowThumb = _captureMiniThumb();
+    const mad = _frameDiffMad(nowThumb, lastSentThumb);
+    if (mad >= 18) {
+      lastSentThumb = null;
+      lastVisionResultAt = 0;
+      cancelInFlightVision(true);
+    }
+  }, 220);
+
   autoPerceptionTimer = setInterval(async () => {
     const chk = document.getElementById("chkAutoPerception");
     if (!chk || !chk.checked || !cameraStream || !videoEl || isAnalyzingFrame) return;
     if (!videoEl.videoWidth || !videoEl.videoHeight) return;
 
+    const curThumb = _captureMiniThumb();
+    // Giảm render/gửi thừa khi khung hình tĩnh chưa đổi (< 2.2) và vừa có kết quả < 3.5s
+    if (lastSentThumb && curThumb && _frameDiffMad(curThumb, lastSentThumb) < 2.2 && Date.now() - lastVisionResultAt < 3500) {
+      return;
+    }
+
     isAnalyzingFrame = true;
+    lastSentThumb = curThumb;
     try {
       const vw = videoEl.videoWidth || 640;
       const vh = videoEl.videoHeight || 480;
@@ -1099,12 +1198,12 @@ function startAutoPerceptionLoop() {
           }
         },
         "image/jpeg",
-        0.85
+        0.8
       );
     } catch {
       isAnalyzingFrame = false;
     }
-  }, 1200);
+  }, 900);
 }
 
 function stopAutoPerceptionLoop() {
@@ -1112,11 +1211,13 @@ function stopAutoPerceptionLoop() {
     clearInterval(autoPerceptionTimer);
     autoPerceptionTimer = null;
   }
-  isAnalyzingFrame = false;
-  if (overlayCanvasEl) {
-    const ctx = overlayCanvasEl.getContext("2d");
-    ctx.clearRect(0, 0, overlayCanvasEl.width, overlayCanvasEl.height);
+  if (sceneMonitorTimer) {
+    clearInterval(sceneMonitorTimer);
+    sceneMonitorTimer = null;
   }
+  lastSentThumb = null;
+  lastVisionResultAt = 0;
+  cancelInFlightVision(true);
 }
 
 async function startCamera() {
@@ -1168,6 +1269,16 @@ async function sendVisionImage(fileOrBlob, isAuto = false) {
   }
   const mode = taskSelectEl?.value || "auto";
   const url = getVisionEndpoint(mode);
+  const reqSeq = ++visionRequestSeq;
+  if (activeVisionAbortController) {
+    try {
+      activeVisionAbortController.abort();
+    } catch {
+      // Ignore abort errors
+    }
+  }
+  const controller = new AbortController();
+  activeVisionAbortController = controller;
 
   if (!isAuto && statusBadgeEl) {
     statusBadgeEl.textContent = "Đang phân tích...";
@@ -1182,7 +1293,9 @@ async function sendVisionImage(fileOrBlob, isAuto = false) {
       method: "POST",
       credentials: "include",
       body: formData,
+      signal: controller.signal,
     });
+    if (reqSeq !== visionRequestSeq) return;
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
       if (statusBadgeEl) {
@@ -1195,6 +1308,8 @@ async function sendVisionImage(fileOrBlob, isAuto = false) {
       return;
     }
     const data = await res.json();
+    if (reqSeq !== visionRequestSeq) return;
+    lastVisionResultAt = Date.now();
     renderVisionResult(data, mode);
 
     if (data.telemetry) {
@@ -1249,6 +1364,7 @@ async function sendVisionImage(fileOrBlob, isAuto = false) {
       fetchDashboard().catch(() => {});
     }
   } catch (err) {
+    if (err?.name === "AbortError" || reqSeq !== visionRequestSeq) return;
     if (!isAuto && statusBadgeEl) {
       statusBadgeEl.textContent = "Lỗi kết nối";
       statusBadgeEl.className = "badge badge-danger";
@@ -1367,5 +1483,10 @@ function renderVisionResult(data, mode) {
 
 document.getElementById("btnStartCamera")?.addEventListener("click", startCamera);
 document.getElementById("btnStopCamera")?.addEventListener("click", stopCamera);
+taskSelectEl?.addEventListener("change", () => {
+  lastSentThumb = null;
+  lastVisionResultAt = 0;
+  cancelInFlightVision(true);
+});
 
 checkAuthSession();

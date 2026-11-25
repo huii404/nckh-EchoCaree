@@ -5,7 +5,7 @@ Khung sườn Backend API (Bản Demo Local) kết nối giữa:
 3. Giao diện Web Người giám hộ (web_caregiver/) nhận cập nhật real-time qua `/ws/caregiver`.
 
 Lưu ý bảo mật:
-- Đây là bản DEMO LOCAL (chưa có JWT/OAuth). Không mở port ra Internet công khai.
+- Đây là bản DEMO LOCAL (đã có xác thực session SQLite cục bộ qua `auth_db.py`, chưa có JWT/OAuth/HTTPS production). Không mở port ra Internet công khai.
 
 Chạy thử:
     uvicorn api.server:app --app-dir code --host 0.0.0.0 --port 8000 --reload
@@ -168,6 +168,8 @@ class SOSEscalateRequest(BaseModel):
 
 
 class LocationUpdateRequest(BaseModel):
+    """Payload cập nhật vị trí GPS gửi từ trình duyệt Dashboard hoặc thiết bị di động."""
+
     lat: float = Field(..., ge=-90.0, le=90.0)
     lng: float = Field(..., ge=-180.0, le=180.0)
     accuracy_m: Optional[float] = Field(default=None, ge=0.0)
@@ -364,12 +366,16 @@ def process_sensor_message(raw_payload: Any) -> Dict[str, Any]:
             gps=caregiver_state["latest_location"],
             force_escalate=False,
         )
-        caregiver_state["alerts"].append(
-            {
-                "time": datetime.now().strftime("%H:%M:%S"),
-                "level": "danger",
-                "message": "Nghi té ngã từ cảm biến điện thoại — đang đếm ngược xác minh SOS.",
-            }
+        # Định tuyến cảnh báo té ngã qua AlertRouter để chuẩn hóa severity/dedupe/ack
+        alert_router.route_alert(
+            caregiver_state["alerts"],
+            alert_type="FALL_SUSPECTED",
+            message="Nghi té ngã từ cảm biến điện thoại — đang đếm ngược xác minh SOS.",
+            severity="CRITICAL",
+            source="phone_sensor",
+            is_demo=bool(caregiver_state.get("is_demo_data", True)),
+            notifier=None,
+            extra={"gps": caregiver_state.get("latest_location")},
         )
         return {"event": "SOS_VERIFY", "data": sos_state}
 
@@ -378,7 +384,12 @@ def process_sensor_message(raw_payload: Any) -> Dict[str, Any]:
 
 @app.get("/health")
 def health_check() -> Dict[str, Any]:
-    return {"status": "ok", "mode": "demo_prototype", "is_demo_data": caregiver_state["is_demo_data"]}
+    return {
+        "status": "ok",
+        "mode": "demo_prototype",
+        "is_demo_data": caregiver_state["is_demo_data"],
+        "hardware": getattr(pipeline, "hardware", {}),
+    }
 
 
 _TTS_CACHE: Dict[str, bytes] = {}
@@ -804,6 +815,7 @@ async def log_lifestyle(req: LifestyleLogRequest) -> Dict[str, Any]:
 
 @app.post("/api/v1/location")
 async def update_location(req: LocationUpdateRequest) -> Dict[str, Any]:
+    """Cập nhật tọa độ GPS mới nhất (kèm sai số, nguồn, thời điểm) và đẩy real-time lên Dashboard."""
     loc_data: Dict[str, Any] = {
         "lat": round(float(req.lat), 6),
         "lng": round(float(req.lng), 6),

@@ -1,0 +1,6 @@
+# Minh chứng AI — 2026-11-25
+
+- **2026-11-25 21:15:** Thêm tự động lấy vị trí GPS trên Dashboard (`POST /api/v1/location`, `watchPosition` trong `app.js`), xóa import thừa & biến `hsv` thừa, định tuyến cảnh báo té ngã qua `alert_router`, gỡ API key lộ trong `.env.example`, đồng bộ `README.md`, `05_ui_nguoi_giam_ho_va_ket_noi_dien_thoai.md` và `bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-25.md`.
+- **2026-11-25 21:42:** Thêm auto-detect GPU/iGPU/CPU (`code/api/hardware.py`, `main_pipeline.py`, `/health`), bỏ chạy Depth khi 0 vật thể (`coordinator.py`), sửa lỗi dính khung/trễ phiên cũ bằng `AbortController` + `visionRequestSeq` + giám sát đổi cảnh 220ms (`app.js`), cập nhật ngắn gọn Mục 1 `quy_tac_lam_viec.md` và bổ sung Mục 9 vào báo cáo.
+- **2026-11-25 21:55:** Triển khai Hướng 2 nhận diện vỉ thuốc: tạo `code/medicine_ocr/blister_detector.py`, tích hợp vào `main_pipeline.py` & `coordinator.py`, gỡ bỏ `has_face` chặn thuốc; kiểm thử trực tiếp trên ảnh vỉ Panadol Extra nhận diện chính xác `Paracetamol 500mg (Panadol/Hapacol)` với độ tin cậy 93.4%.
+- **2026-11-25 22:08:** Sửa lỗi nhận nhầm khuôn mặt người thành Paracetamol (71–74%) và 50.000đ (96%) bằng thuật toán phân cụm lưới hốc viên thuốc hình học trong `blister_detector.py` (không dùng màu/khung cố định) và loại trừ `face_boxes` trong `coordinator.py`; test đạt 5/5 ảnh thật.

@@ -10,10 +10,11 @@
 | Khoảng cách 60 cm hiển thị gần 2 m | Nhánh fallback depth trả bản đồ toàn 2.0m; một số luồng còn tự gán 2.0–2.5m khi thiếu kết quả. UI cũng có fallback 2m. Đây là nguyên nhân trực tiếp có thể tái tạo khi model không nạp được hoặc thiếu khoảng cách. | P0 — không được trình bày số fallback như phép đo |
 | Đọc mọi vật thể, gây rối | Coordinator chọn vật thể gần nhất trong toàn bộ kết quả detector và tạo voice prompt ở mọi frame; lọc hiện có chỉ bỏ một số nhãn thân người khi đã thấy mặt. | P0 — ưu tiên lời cảnh báo ngắn, có lọc và điều tiết |
 | Map tĩnh, người dùng đi nhiều nơi | Localizer chỉ đọc file map JSON cố định lúc khởi động; không có luồng quét, lưu nhiều map/địa điểm hay theo dõi chuyển động liên tục. | P1 — cần thiết kế map có phiên bản và vị trí tương đối |
-| Vị trí điện thoại cho người giám hộ | GPS đã có đường gửi qua `/ws/sensors` (gắn kèm accelerometer trên `phone_sensor.html`) và đã bổ sung nút lấy vị trí trực tiếp trên `index.html` qua `POST /api/v1/location` kèm `accuracy_m`, `source`, `updated_at`. Tuy nhiên `phone_sensor.html` vẫn chưa gửi GPS độc lập với cảm biến và chưa có cảnh báo mất tín hiệu tự động. | P1 — tách GPS độc lập trên phone_sensor và thêm cảnh báo mất tín hiệu |
+| Vị trí điện thoại cho người giám hộ | GPS đã có đường gửi qua `/ws/sensors` (gắn kèm accelerometer trên `phone_sensor.html`) và đã bổ sung cơ chế **tự động lấy vị trí từ trình duyệt** ngay trên `index.html` (`watchPosition` -> `POST /api/v1/location`) kèm `accuracy_m`, `source`, `updated_at` mà không cần bấm nút. Tuy nhiên `phone_sensor.html` vẫn chưa gửi GPS độc lập với cảm biến và chưa có cảnh báo mất tín hiệu tự động. | P1 — tách GPS độc lập trên phone_sensor và thêm cảnh báo mất tín hiệu |
 | Sổ tay chiều cao, bước chân và dẫn đường | Bộ đếm dùng sải chân 0.65m cố định. Không thấy trường chiều cao/đo sải chân, giao diện sổ tay sức khỏe hay lưu route/map theo điểm tham chiếu. Bước chân không đủ để tự dẫn đường an toàn. | P1 — thêm hồ sơ hiệu chuẩn, chỉ dùng hỗ trợ dead reckoning ngắn hạn |
-| Quét thuốc chưa nhận được vỉ thuốc thực tế (kể cả Paracetamol/Panadol) | `medicine_box_classifier.pth` chỉ train 6 lớp (không có lớp `Panadol`/`Paradol` riêng, thiên về ảnh hộp/mẫu); vỉ thuốc bạc phản quang làm PaddleOCR khó đọc tên & HSD; `medicine_checker.py` ép trả `NEEDS_VERIFICATION` nếu thiếu HSD hoặc confidence `< 0.65`; Gatekeeper dùng `edge_density > 0.095` dễ bỏ sót vỉ thuốc. | P0 — bổ sung ảnh vỉ thuốc thật, tách ngưỡng OCR/visual và cải thiện tiền xử lý phản quang |
-| Điều phối đa mô hình chưa tự nhiên như não người | `ContextAwareCoordinator` xử lý từng frame độc lập (stateless `if/elif`), thiếu trí nhớ ngắn hạn (temporal smoothing). Khi chọn `forced_mode="currency"` thì khóa cứng trạng thái; ở Auto mode khi thấy tiền sẽ dừng ở `CURRENCY_SCAN` và bỏ qua kiểm tra vật cản/người phía trước. | P1 — chuyển sang điều phối song song có trọng số ưu tiên & chuyển ngữ cảnh mượt qua nhiều frame |
+| Model tiền VNĐ (tự train) lúc được lúc không & nhận nhầm chân dung Bác Hồ thành người | `currency_recognizer.py` yêu cầu `cnn_conf >= 0.90` và `margin >= 0.40` khi OCR không đọc được chữ số nên dễ bị từ chối khi góc/sáng thay đổi. Đặc biệt, trong `coordinator.py`, YOLOv8 chạy toàn khung hình đã nhận diện **ảnh Bác Hồ trên tờ tiền VNĐ** thành `human face` / `person`, khiến hệ thống báo nhầm là người thay vì tờ tiền. | P0 — bổ sung kiểm tra/loại trừ `human face` nằm trong ROI tờ tiền và cải thiện ngưỡng hợp nhất CNN+OCR |
+| Model thuốc (tự train) không thể chạy / không hoạt động ổn định trên camera | `medicine_box_classifier.pth` (`MobileLiteDW`, tự train 6 lớp) thiếu lớp nền (`background`), kiểm thử trực tiếp cho thấy ảnh nhiễu ngẫu nhiên vẫn ra `Paracetamol 500mg` (`0.87`). Ở chế độ Auto (`coordinator.py`), khi có mặt người trước camera thì bị ép về `NAV_OBSTACLES` nên model thuốc không được gọi; còn khi chạy trực tiếp lại bị nghẽn bởi PaddleOCR và luôn trả `NEEDS_VERIFICATION` khi không đọc được HSD trên vỉ bạc. | P0 — thêm lớp nền/ảnh vỉ thuốc thật, sửa điều kiện gọi trong coordinator và tách báo tên thuốc với HSD |
+| Điều phối đa mô hình chưa tự nhiên như não người (đã cải thiện 1 chút) | Đã có cải thiện bước đầu (có Auto mode, ROI tiền và fallback khi OCR trống), nhưng `ContextAwareCoordinator` vẫn xử lý từng frame độc lập (stateless `if/elif`), thiếu trí nhớ ngắn hạn. Khi chọn `forced_mode="currency"` thì khóa cứng trạng thái; ở Auto mode khi thấy tiền sẽ dừng ở `CURRENCY_SCAN` và bỏ qua kiểm tra vật cản/người phía trước. | P1 — chuyển sang điều phối song song có trọng số ưu tiên & chuyển ngữ cảnh mượt qua nhiều frame |
 
 ## 1. Khoảng cách đo sai
 
@@ -82,7 +83,7 @@
 1. [phone_sensor.html](../web_caregiver/phone_sensor.html#L47) — Kết nối WebSocket dùng `location.host`, nên trang phải được mở đúng từ backend có đường `/ws/sensors`.
 2. [phone_sensor.html](../web_caregiver/phone_sensor.html#L79) — GPS được lấy qua `watchPosition`, nhưng thiếu callback lỗi, hiển thị accuracy/age và xử lý quyền bị từ chối.
 3. [phone_sensor.html](../web_caregiver/phone_sensor.html#L88) — GPS trên trang cảm biến vẫn gửi kèm mẫu gia tốc; nếu không bật sensor, trang này không gửi location độc lập.
-4. [server.py](../code/api/server.py#L815) & [index.html](../web_caregiver/index.html#L190) — Đã bổ sung endpoint `POST /api/v1/location` và nút **"Lấy vị trí hiện tại"** (`btnGetBrowserLocation`) ngay trên Dashboard `index.html`, lưu `accuracy_m`, `source`, `updated_at` và hiển thị lên thẻ `gpsMeta` trong [app.js](../web_caregiver/app.js#L436) mà không cần mở `phone_sensor.html`.
+4. [server.py](../code/api/server.py#L815) & [app.js](../web_caregiver/app.js#L780) — Đã bổ sung endpoint `POST /api/v1/location` và cơ chế **tự động lấy vị trí qua `navigator.geolocation.watchPosition`** ngay khi đăng nhập trên Dashboard `index.html` (có throttle 10s / dịch chuyển > ~11m, không cần bấm nút), lưu `accuracy_m`, `source`, `updated_at` và hiển thị lên `gpsMeta`.
 5. [server.py](../code/api/server.py#L364) — Nhánh nghi té ngã từ `/ws/sensors` vẫn append dict alert kiểu cũ vào `caregiver_state["alerts"]` thay vì đi qua `alert_router.route_alert(...)`.
 
 ### Hướng sửa
@@ -112,34 +113,56 @@
 - Bước chân/IMU chỉ hỗ trợ ước lượng dịch chuyển ngắn hạn; cần kết hợp visual-inertial odometry, landmark/map matching và GPS ngoài trời. Khi confidence giảm hoặc map khác địa điểm, ngừng chỉ dẫn tự động và yêu cầu người dùng/caregiver xác nhận.
 - Làm giao diện phản hồi an toàn: câu lệnh ngắn, một chỉ dẫn mỗi lần, nút SOS rõ ràng và kiểm tra usability với người khiếm thị trước triển khai.
 
-## 6. Quét thuốc chưa nhận được vỉ thuốc thực tế (kể cả thuốc quen thuộc như Paracetamol/Panadol)
+## 6. Model tiền VNĐ (tự train) lúc được lúc không & nhận nhầm chân dung Bác Hồ thành người
 
 ### Các đoạn code liên quan
 
-1. [medicine_box_classifier.pth](../models/medicine_box_classifier.pth) — Model phân loại thị giác local (`mobile_lite_dw`) hiện chỉ có **6 lớp**: `['Amlodipine 5mg', 'Penicillin V', 'Paracetamol 500mg', 'Amoxicillin 500mg', 'Metformin 500mg', 'Vitamin C 500mg']`. Không có lớp riêng cho vỉ `Panadol`/`Paradol`, và tập train chủ yếu là ảnh hộp/mẫu nên khi đưa **vỉ thuốc thật** (mặt bạc phản quang, chữ nhỏ, góc chụp nghiêng) vào thì bị lệch domain.
-2. [medicine_checker.py](../code/medicine_ocr/medicine_checker.py#L361-L383) — Lớp 2 chỉ được chấp nhận khi `confidence >= 0.60`; nếu dưới ngưỡng và External Vision API (Lớp 3) không cấu hình key hợp lệ hoặc lỗi mạng, hệ thống dừng ở `NEEDS_VERIFICATION`.
-3. [medicine_checker.py](../code/medicine_ocr/medicine_checker.py#L469-L476) — Quy tắc an toàn bắt buộc kiểm tra đồng thời `exp_date is not None` và `effective_confidence >= 0.65`. Với vỉ thuốc thật, hạn sử dụng dập nổi/in chìm trên mép vỉ rất khó đọc bằng PaddleOCR nên dù đoán đúng tên thuốc vẫn bị trả về `NEEDS_VERIFICATION`.
-4. [coordinator.py](../code/context_brain/coordinator.py#L167) & [coordinator.py](../code/context_brain/coordinator.py#L322-L343) — Ở chế độ Auto, Gatekeeper chỉ dựa vào `edge_density > 0.095` để chuyển sang `MEDICINE_SCAN`, và nếu phát hiện khuôn mặt người trong khung hình thì ép quay lại `NAV_OBSTACLES`. Vỉ thuốc nền trơn hoặc chụp gần tay/mặt dễ bị bỏ qua không gọi `medicine_checker`.
+1. [currency_recognizer.py](../code/vnd_currency/currency_recognizer.py#L286-L295) — Khi bật OCR nhưng không đọc được chữ số mệnh giá (do nghiêng tờ tiền, tay che số hoặc ánh sáng yếu), code yêu cầu rất gắt: `cnn_conf >= 0.90` và `margin >= 0.40` mới chấp nhận. Vì vậy model tiền tự train hoạt động **lúc được lúc không** tùy frame.
+2. [coordinator.py](../code/context_brain/coordinator.py#L267-L320) — Ở chế độ Auto, `drift_detector.detect_objects` (YOLOv8-OIV7) chạy trên toàn khung hình và nhận diện **chân dung Bác Hồ in trên tờ tiền Việt Nam** là `human face` / `person`.
+3. [coordinator.py](../code/context_brain/coordinator.py#L278-L299) — `candidate_rois` cho chuyên gia tiền chỉ quét bbox của `mobile phone`, `human hand` và vùng dưới-giữa `(0.25w..0.75w, 0.45h..0.96h)`, đồng thời đòi `f_conf >= 0.78` và `f_margin >= 0.28`. Nếu người dùng giơ tờ tiền ở vùng giữa/trên hoặc `predict_fast_visual` không vượt ngưỡng, hệ thống rơi xuống `NAV_OBSTACLES` và đọc nhầm ảnh Bác Hồ trên tờ tiền là **"Khuôn mặt / Người"**.
 
 ### Hướng sửa
 
-- Bổ sung ảnh **vỉ thuốc thực tế** (nhiều góc, ánh sáng lóa, mặt trước/mặt sau) vào tập train phân loại và ánh xạ biệt dược (ví dụ Panadol/Paradol -> Paracetamol) qua taxonomy VAIPE.
-- Tiền xử lý vùng vỉ thuốc trước khi đưa vào PaddleOCR (cân bằng sáng CLAHE, giảm lóa specular, thử xoay 90°/180° khi confidence thấp).
-- Tách rõ kết quả trả về: **"Đã nhận diện tên thuốc (chưa đọc được HSD)"** thay vì gộp chung khiến người dùng tưởng hệ thống không nhận ra thuốc.
+- **Lọc chân dung trên tờ tiền trước khi báo người:** Khi có bbox `human face` kích thước nhỏ hoặc nằm kề/chồng với `human hand` / ROI tờ tiền, chạy kiểm tra nhanh `currency_recognizer.predict_fast_visual` trên vùng mở rộng quanh bbox đó; nếu khớp tờ tiền VNĐ thì **loại bỏ nhãn `human face`/`person` giả** và ưu tiên trả kết quả mệnh giá tiền.
+- Kiểm tra thêm điều kiện hình học/độ sâu (chân dung trên tờ tiền nằm phẳng cùng mặt phẳng với tay cầm, khoảng cách phẳng đều, không có cấu trúc đầu-vai 3D như người thật).
+- Bổ sung lớp `not_currency` (nền, khuôn mặt thật, đồ vật) vào dataset train tiền VNĐ để giảm yêu cầu ngưỡng cắt cứng `0.90` khi OCR không đọc được số.
 
-## 7. Điều phối đa mô hình chưa tự nhiên như cơ chế não người
+## 7. Model thuốc (tự train) không thể chạy / không hoạt động ổn định trên camera
 
 ### Các đoạn code liên quan
 
-1. [coordinator.py](../code/context_brain/coordinator.py#L140-L180) — Gatekeeper Tầng 1 chỉ là hàm ngưỡng tĩnh trên 1 frame đơn lẻ (`Canny edge_density > 0.095`), không có khái niệm theo dõi ngữ cảnh liên tục qua thời gian (temporal memory / hysteresis).
-2. [coordinator.py](../code/context_brain/coordinator.py#L227-L244) — Khi người dùng chọn chế độ cụ thể (`forced_mode="currency"` hoặc `"medicine"`), trạng thái bị **khóa cứng**. Ví dụ đang quét tiền mà tờ tiền ra khỏi khung hình và có người bước vào trước camera, hệ thống vẫn chạy `currency_recognizer` và không tự chuyển sang cảnh báo người/vật cản.
-3. [coordinator.py](../code/context_brain/coordinator.py#L264-L329) — Ngay cả ở chế độ Auto, luồng chạy theo kiểu rẽ nhánh loại trừ lẫn nhau: nếu `predict_fast_visual` khớp tờ tiền trên ROI thì chuyển sang `CURRENCY_SCAN` và **bỏ qua hoàn toàn** nhánh `NAV_OBSTACLES` (không đo khoảng cách, không cảnh báo người đi tới).
+1. [medicine_box_classifier.pth](../models/medicine_box_classifier.pth) — Model phân loại thị giác local (`MobileLiteDW`) tự train hiện có **6 lớp**: `['Amlodipine 5mg', 'Penicillin V', 'Paracetamol 500mg', 'Amoxicillin 500mg', 'Metformin 500mg', 'Vitamin C 500mg']`, **không có lớp nền (`background`/`unknown`)** và không có lớp riêng cho vỉ `Panadol`/`Paradol`. Kiểm thử trực tiếp cho thấy ngay cả ảnh nhiễu ngẫu nhiên (`np.random`) cũng bị dự đoán là `Paracetamol 500mg` với confidence `0.8727`.
+2. [coordinator.py](../code/context_brain/coordinator.py#L167) & [coordinator.py](../code/context_brain/coordinator.py#L322-L343) — Ở chế độ Auto, Gatekeeper chỉ dựa vào `edge_density > 0.095` để chuyển sang `MEDICINE_SCAN`, và nếu phát hiện khuôn mặt người (`human face`/`human head`) trong khung hình thì ép quay lại `NAV_OBSTACLES`. Do đó khi test trước webcam laptop (luôn có mặt người), **nhánh model thuốc gần như không bao giờ được chạy**.
+3. [medicine_checker.py](../code/medicine_ocr/medicine_checker.py#L353-L383) & [medicine_checker.py](../code/medicine_ocr/medicine_checker.py#L469-L476) — Khi gọi trực tiếp chế độ thuốc, PaddleOCR chạy nặng trên CPU trước; mặt vỉ thuốc bạc phản quang làm OCR khó đọc chữ và hạn sử dụng (`exp_date is None`), khiến hàm luôn trả `NEEDS_VERIFICATION`.
 
 ### Hướng sửa
 
-- **Chuyển từ rẽ nhánh cứng sang điều phối song song có trọng số ưu tiên (Priority Arbitration):** Tác vụ an toàn (phát hiện người/vật cản gần `< 1.2m`) luôn chạy ở tầng nền nhẹ hoặc có quyền ngắt (preempt) các tác vụ đọc tiền/thuốc khi có nguy cơ va chạm.
-- **Thêm trí nhớ ngắn hạn (Temporal Window / Hysteresis):** Giữ bộ đếm xác nhận qua 3–5 frame liên tiếp; chỉ chuyển trạng thái (ví dụ từ `CURRENCY_SCAN` sang `NAV_OBSTACLES` khi tiền biến mất và xuất hiện người) sau N frame ổn định, tránh nhảy trạng thái giật cục.
-- **Cho phép Auto-Fallback ngay cả khi chọn chế độ ưu tiên:** Nếu người dùng chọn chế độ Tiền/Thuốc nhưng sau K frame liên tiếp không thấy đối tượng mục tiêu mà thấy người/vật cản tiến gần, tự động chuyển ngữ cảnh sang cảnh báo di chuyển và thông báo ngắn cho người dùng.
+- Thêm lớp `background`/`not_medicine` và bổ sung ảnh **vỉ thuốc thực tế** (nhiều góc, ánh sáng lóa, mặt trước/mặt sau) vào tập train; ánh xạ biệt dược (Panadol/Paradol -> Paracetamol) qua taxonomy VAIPE.
+- Trong `coordinator.py`, không dùng duy nhất điều kiện `has_face` để chặn hoàn toàn `MEDICINE_SCAN` khi người dùng đang giơ vỉ/hộp thuốc sát camera ở vùng trung tâm.
+- Tiền xử lý vùng vỉ thuốc trước khi đưa vào PaddleOCR (CLAHE giảm lóa specular) và tách rõ thông báo **"Đã nhận diện tên thuốc (chưa đọc được HSD)"**.
+
+## 8. Điều phối đa mô hình chưa tự nhiên như cơ chế não người (đã cải thiện một phần)
+
+### Các đoạn code liên quan
+
+1. **Điểm đã cải thiện:** [coordinator.py](../code/context_brain/coordinator.py#L264-L344) đã có bước chạy YOLOv8 trước ở chế độ Auto, quét ROI tiền siêu nhẹ (~3ms) quanh tay cầm/điện thoại và fallback về `NAV_OBSTACLES` khi OCR thuốc không đọc được chữ.
+2. **Hạn chế còn tồn tại:**
+   - [coordinator.py](../code/context_brain/coordinator.py#L140-L180) — Gatekeeper Tầng 1 vẫn là hàm ngưỡng tĩnh trên từng frame đơn lẻ (`Canny edge_density > 0.095`), chưa có trí nhớ ngắn hạn qua nhiều frame (temporal smoothing / hysteresis).
+   - [coordinator.py](../code/context_brain/coordinator.py#L227-L244) — Khi chọn chế độ cụ thể (`forced_mode="currency"` hoặc `"medicine"`), trạng thái bị **khóa cứng**. Ví dụ đang quét tiền mà tờ tiền ra khỏi khung hình và có người bước vào trước camera, hệ thống vẫn chạy `currency_recognizer` và không tự chuyển sang quét người/vật cản.
+   - [coordinator.py](../code/context_brain/coordinator.py#L264-L329) — Ở chế độ Auto, nếu `predict_fast_visual` khớp tờ tiền trên ROI thì chuyển sang `CURRENCY_SCAN` và **bỏ qua hoàn toàn** nhánh `NAV_OBSTACLES` (không đo khoảng cách, không cảnh báo người đi tới).
+
+### Hướng sửa
+
+- **Điều phối song song có trọng số ưu tiên (Priority Arbitration):** Tác vụ an toàn (phát hiện người thật/vật cản gần `< 1.2m`) luôn chạy ở tầng nền nhẹ và có quyền ngắt (preempt) tác vụ đọc tiền/thuốc khi có nguy cơ va chạm.
+- **Trí nhớ ngắn hạn (Temporal Window / Hysteresis):** Giữ bộ đếm xác nhận qua 3–5 frame liên tiếp để chuyển mượt giữa `CURRENCY_SCAN` ↔ `NAV_OBSTACLES` khi tờ tiền rời khung hình và người bước vào, tránh giật cục từng frame.
+- **Auto-Fallback khi mất mục tiêu:** Ngay cả khi chọn chế độ Tiền/Thuốc, nếu sau K frame liên tiếp không thấy mục tiêu mà thấy người/vật cản tiến gần thì tự động chuyển ngữ cảnh sang cảnh báo di chuyển.
+
+## 9. Nguyên tắc kiến trúc bắt buộc rút ra khi khắc phục
+
+1. **Không dùng màu sắc làm điều kiện phân loại chính:** Màu da người đa dạng, vỉ thuốc có nhiều màu (đỏ/xanh/trắng/bạc), tiền VNĐ có các mệnh giá gần tông màu nhau (ví dụ `20.000đ` và `500.000đ` cùng tông xanh). Phân loại phải dựa trên **dataset + đặc trưng hình học (tỷ lệ dài/rộng, cấu trúc) + văn bản OCR**; màu sắc chỉ đóng vai trò đặc trưng phụ.
+2. **Tự động tận dụng phần cứng & giảm render thừa (`code/api/hardware.py`, `code/context_brain/coordinator.py`):** Tự động kiểm tra GPU rời (`CUDA`), `MPS`, `iGPU DirectML` hoặc `CPU` (cấu hình luồng tối ưu); bỏ qua bước chạy `Depth-Anything-V2` khi không phát hiện vật thể (`0 objects`); bỏ qua gửi/render lại khung hình tĩnh không đổi.
+3. **Chống dính khung & chống trễ phiên cũ (`web_caregiver/app.js`):** Giám sát đổi cảnh nhanh (~220ms) bằng thumbnail `32×24`; khi đổi đối tượng hoặc đổi chế độ, lập tức xóa khung cũ (`clearVisionOverlayImmediate`), hủy request cũ (`AbortController`) và chặn phản hồi trễ (`reqSeq !== visionRequestSeq`) để không hiển thị kết quả đối tượng A đè lên đối tượng B.
+4. **Ưu tiên model phù hợp & hệ sinh thái Việt Nam:** Tận dụng PhoWhisper (STT tiếng Việt), VietOCR (chữ tiếng Việt có dấu), taxonomy/dataset VAIPE và dataset tiền/vỉ thuốc Việt Nam để dễ tinh chỉnh.
 
 ## Đề xuất thứ tự xử lý
 

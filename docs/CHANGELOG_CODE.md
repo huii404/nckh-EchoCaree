@@ -1,20 +1,20 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
 ## Ngày 2026-11-23 (Rà soát chất lượng camera)
-- **[Codex] | 2026-11-23 00:00:** Tạo `docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md` để ghi nhận nguyên nhân định tuyến sai task, giới hạn ROI nhận diện tiền, mismatch tỷ lệ capture, overlay thiếu tracking, đường OCR VietOCR chưa thực thi và sai lệch mô tả/data provenance; liên kết báo cáo từ `README.md`.
-- **[Codex] | 2026-11-23 00:00:** Mở rộng báo cáo rà soát camera với các luồng độ sâu fallback, haptic, localizer, map drift, đồng bộ inference FastAPI, cache không giới hạn và xử lý lẫn brain state trong `/ws/camera` (`docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md`).
+- **Ghi chú:** Các mục từng trỏ tới `docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md` được giữ làm lịch sử, nhưng file đó hiện không có trong repo; không dùng các liên kết này làm nguồn hiện hành.
+
 
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
 ## Ngày 2026-11-24 (`feature/ml-core-implementation`)
-- **[Đức Huy / AI] | 2026-11-24 03:22:** Khắc phục triệt để 6 lỗi kiến trúc bổ sung từ báo cáo rà soát (`docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md`):
+- **[Đức Huy / AI] | 2026-11-24 03:22:** Ghi nhận các thay đổi khắc phục một số lỗi kiến trúc được rà soát:
   - **Depth fallback minh bạch (`code/map_vision/depth_estimator.py`, `code/context_brain/coordinator.py`):** Gắn cờ `last_depth_is_fallback` và xuất `depth_status = "FALLBACK_UNAVAILABLE"` khi model độ sâu chưa nạp được, tránh nhầm 2.0m giả là đo thật.
   - **Không chặn Event Loop FastAPI (`code/api/server.py`):** Đưa các lời gọi inference nặng (`process_continuous_frame`, `evaluate_medicine`, `rec.predict`) sang `asyncio.to_thread(...)`.
   - **Bounded LRU Cache (`code/api/server.py`, `code/vnd_currency/currency_recognizer.py`):** Giới hạn 64 phần tử cho `_VISION_MED_CACHE`, `_VISION_CUR_CACHE` (dùng `OrderedDict`) và `_predict_cache` chống memory leak khi stream camera dài.
   - **Sửa `/ws/camera` tạo obstacle giả & thiếu pose cho drift (`code/api/server.py`):** Bỏ dựng obstacle giả từ overlay thuốc/tiền; chỉ chạy haptic/localizer/drift ở `NAV_OBSTACLES` và truyền `user_position` vào `check_drift` (hoặc báo `NOT_EVALUATED` khi thiếu mốc).
 
 ## Ngày 2026-11-23 (`feature/ml-core-implementation`)
-- **[Đức Huy / AI] | 2026-11-23 23:45:** Đối chiếu và khắc phục các lỗi P0/P1 theo báo cáo rà soát camera (`docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md`):
+- **[Đức Huy / AI] | 2026-11-23 23:45:** Đối chiếu và khắc phục các lỗi P0/P1 theo rà soát kỹ thuật:
   - **Capture & Overlay chuẩn hình học (`web_caregiver/app.js`):** Sửa capture giữ đúng tỷ lệ gốc (không bóp méo 16:9 thành 4:3); tính chính xác content rect của `<video object-fit: contain>` để map bbox không bị lệch letterbox; chống nhấp nháy canvas và bổ sung EMA smoothing làm mượt bbox; thống nhất toàn bộ 4 mode kiểm thử qua `/api/v1/brain/process_frame`.
   - **Minh bạch backend OCR & lỗi (`code/medicine_ocr/ocr_engine.py`, `code/context_brain/coordinator.py`):** Báo đúng `backend_used = "paddle"` (bỏ gán nhãn `"vietocr+paddle"` khi chưa gọi VietOCR); log và trả danh sách `errors`, `requested_mode`, `selected_mode` thay vì nuốt exception; tự động fallback `MEDICINE_SCAN -> NAV_OBSTACLES` nếu không đọc được tên thuốc/chữ OCR ở chế độ Auto.
   - **Đồng bộ tài liệu (`train_data/README.md`):** Cập nhật chính xác số lượng 3.732 ảnh thật cho 9 mệnh giá tiền VNĐ (1k–500k).

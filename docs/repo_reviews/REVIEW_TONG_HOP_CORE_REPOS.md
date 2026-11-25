@@ -1,6 +1,6 @@
 # Rà soát & Review các Repository GitHub Core (Định hướng Web – App – Lifestyle)
 
-Toàn bộ danh sách dưới đây đã được kiểm chứng qua GitHub API và tải `README.md` gốc tại [readmes/](./readmes) (cài qua `pip` hoặc clone vào `external/` để tránh phình repo).
+Danh sách dưới đây là ghi nhận tại thời điểm rà soát; số sao, trạng thái hoạt động, giấy phép và yêu cầu cài đặt có thể thay đổi. README tham khảo được lưu tại [readmes/](./readmes). Hãy kiểm tra lại upstream và giấy phép của đúng phiên bản trước khi phân phối hoặc sử dụng thương mại.
 
 ## 1. Các Repo đã LOẠI BỎ (Do đổi định hướng bỏ khám bên trong hoặc không đạt chuẩn)
 
@@ -12,7 +12,7 @@ Toàn bộ danh sách dưới đây đã được kiểm chứng qua GitHub API 
 | `rhasspy/piper` / `OHF-Voice/piper1-gpl` | Bản MIT cũ đã Archived (08/2025); bản mới đổi sang GPL-3.0 (copyleft). |
 | `isl-org/MiDaS`, `ultralytics/ultralytics` | MiDaS đã Archived (2024); Ultralytics dính giấy phép AGPL-3.0. |
 
-## 2. Danh sách 6 Repo CORE ĐẠT CHUẨN (Active + Permissive License)
+## 2. Sáu Repo được tham khảo làm Core
 
 | STT | Repository | Stars | Giấy phép | Cập nhật | Vai trò làm nền/bàn đạp trong dự án | README gốc |
 | :---: | :--- | :---: | :---: | :---: | :--- | :--- |
@@ -23,9 +23,9 @@ Toàn bộ danh sách dưới đây đã được kiểm chứng qua GitHub API 
 | 5 | **`DepthAnything/Depth-Anything-V2`** | 9,179 | **Apache-2.0** | 2026-03-24 | **Đo khoảng cách (mét):** Có bản Small (24.8M params) và nhánh **Metric Depth Indoor** để đọc khoảng cách mét tới đồ vật. | [README](./readmes/DepthAnything_Depth-Anything-V2_README.md) |
 | 6 | **`google-ai-edge/mediapipe`** | 37,747 | **Apache-2.0** | 2026-11-19 | **Nhận diện đồ vật & Bản đồ:** Chạy thời gian thực đa nền tảng, thay thế an toàn cho `ultralytics` (AGPL-3.0). | [README](./readmes/google-ai-edge_mediapipe_README.md) |
 
-## 3. Thư viện bổ trợ & Mô hình ML trong M1–M6 (Permissive Licenses)
+## 3. Thư viện bổ trợ & Mô hình ML được tham khảo
 
-Toàn bộ thư viện runtime và trọng số mô hình sử dụng trong nhánh `feature/ml-core-implementation` đều tuân thủ `quy_tac_lam_viec.md` Mục 8 (giấy phép mở cho phép thương mại hóa: MIT, Apache-2.0, BSD-3-Clause, HPND — không dùng GPL/AGPL):
+Bảng dưới đây ghi nhận giấy phép theo tài liệu tham khảo tại thời điểm lập. Không suy ra rằng mọi thành phần đều được cài, được dùng trong runtime, hoặc phù hợp cho mục đích thương mại; cần kiểm tra giấy phép của phiên bản và artifact thực tế.
 
 | Thành phần | Thư viện / Trọng số | Giấy phép | Vai trò |
 | :--- | :--- | :---: | :--- |

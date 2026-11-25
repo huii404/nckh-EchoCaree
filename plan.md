@@ -1,7 +1,6 @@
 # KẾ HOẠCH PHÂN CÔNG & KIỂM THỬ TOÀN DIỆN (ĐẾM NGƯỢC DEMO 30/11)
 
-> **Cập nhật ngày 23/11/2026:** Đức Huy (Lead) đã hoàn thành toàn bộ khối lượng cốt lõi của hệ thống (~75–80% dự án bao gồm Machine Learning Core, Huấn luyện mô hình Tiền/Thuốc từ dataset thật, Context State Machine, Backend FastAPI/WebSocket, và Tinh gọn Web Dashboard).
-> Kế hoạch từ nay đến ngày 30/11 chuyển trọng tâm sang **Kiểm thử độc lập (Test Code, Test Data, Check Bug) & Hoàn thiện Hồ sơ Báo cáo NCKH** do **Huy Phan** và **Tuấn Anh** phụ trách.
+> Kế hoạch ban đầu cho giai đoạn chuẩn bị demo 30/11/2026. Các mốc ngày bên dưới đã qua; hãy xác nhận lại người phụ trách và công việc còn mở trước khi dùng làm kế hoạch hiện hành.
 
 ---
 
@@ -9,9 +8,9 @@
 
 | Thành viên | Trọng tâm công việc | Trách nhiệm chính | Thư mục & Công cụ phụ trách |
 | :--- | :--- | :--- | :--- |
-| **Đức Huy (Lead)** | **Kiến trúc Hệ thống & Hỗ trợ kỹ thuật cao tầng:** Giám sát tích hợp, sửa lỗi P0/P1 nếu phát sinh, đóng băng mã nguồn (Code Freeze). | *Đã hoàn thành 75-80% khối lượng dự án.* Hỗ trợ kỹ thuật và chốt bản release demo. | Toàn bộ repo (`code/`, `models/`, `configs/`) |
+| **Đức Huy (Lead)** | Kiến trúc hệ thống và hỗ trợ tích hợp | Reviewer; hỗ trợ xử lý lỗi và chuẩn bị bản demo. | Toàn bộ repo (`code/`, `models/`, `configs/`) |
 | **Huy Phan** | **Kiểm thử Phần mềm, Test Code, Check Bug & Giao diện (QA/QC):** Chạy toàn bộ test suites, kiểm thử stress test WebSocket, bắt lỗi UI/UX trên nhiều màn hình, đo đạc độ trễ end-to-end. | Chạy test tự động, giả lập các ca lỗi (rớt mạng, camera lag, ảnh tối/mờ), lập biên bản bug log. | `code/test_*.py`, `web_caregiver/`, test API `/docs` & `/ws/*` |
-| **Tuấn Anh** | **Test Data Mẫu vật, Soạn thảo Báo cáo NCKH & Kịch bản Demo:** Chuẩn bị tiền/thuốc thật để diễn tập, lập map JSON thực tế phòng demo, rà soát 100% tài liệu Word `.docx` và đối chiếu tính mới. | Thu thập hiện vật demo, đối chiếu số liệu báo cáo khớp với code thực tế, diễn tập kịch bản thuyết trình. | `train_data/`, `configs/indoor_map_sample.json`, `docs/`, file `.docx` |
+| **Tuấn Anh** | **Test Data Mẫu vật, Soạn thảo Báo cáo NCKH & Kịch bản Demo:** Chuẩn bị tiền/thuốc thật để diễn tập, lập map JSON thực tế phòng demo, rà soát tài liệu Word `.docx` và đối chiếu tính mới. | Thu thập hiện vật demo, đối chiếu số liệu báo cáo khớp với code thực tế, diễn tập kịch bản thuyết trình. | `train_data/`, `configs/indoor_map_sample.json`, `docs/`, file `.docx` |
 
 ---
 
@@ -30,19 +29,19 @@
 
 ### B. Huy Phan — Phụ trách Test Code, Check Bug & Stress Test Web UI
 
-> **Mục tiêu:** Đảm bảo hệ thống chạy liên tục $\ge 30$ phút không crash, không rò rỉ bộ nhớ, và giao diện phản hồi mượt mà dưới 100ms.
+> **Mục tiêu:** Ghi nhận độ ổn định, lỗi và độ trễ trên cấu hình thử nghiệm; đặt ngưỡng đo cụ thể trước khi kết luận đạt.
 
 #### 1. Chạy & Giám sát Bộ Test tự động:
 - [ ] Chạy kiểm thử toàn bộ test suite định kỳ hàng ngày bằng lệnh:
   ```powershell
   .\.venv\Scripts\python.exe -m unittest discover -s code -p "test_*.py" -v
   ```
-  *(Yêu cầu: Ghi nhận 100% Pass; nếu có test fail, lập tức mở issue hoặc báo Đức Huy fix).*
+  *(Ghi lại số test đạt/không đạt và môi trường chạy; không coi tỷ lệ pass là bằng chứng về độ chính xác thực tế của mô hình.)*
 - [ ] Chạy riêng bộ test kiểm định Thuốc & Tiền VNĐ:
   ```powershell
   .\.venv\Scripts\python.exe -m unittest discover -s code -p "test_medicine_vnd.py" -v
   ```
-- [ ] Chạy script đánh giá benchmark mô hình để lấy số liệu thực tế:
+- [ ] Chạy script benchmark để kiểm tra luồng và ghi rõ phương pháp/nguồn dữ liệu; không trình bày số liệu mô phỏng như kết quả thực tế:
   ```powershell
   .\.venv\Scripts\python.exe code/evaluation/run_benchmarks.py
   ```
@@ -66,7 +65,7 @@
 
 ### C. Tuấn Anh — Phụ trách Test Data Thực tế, Rà soát Tài liệu NCKH & Kịch bản Demo
 
-> **Mục tiêu:** Chuẩn bị đầy đủ mẫu vật lý thực tế phục vụ demo ngày 30/11 và hoàn thiện hồ sơ thuyết minh NCKH chính xác 100% theo code thực tế.
+> **Mục tiêu:** Chuẩn bị mẫu thử và đối chiếu hồ sơ với chức năng, dữ liệu và kết quả đã được xác minh.
 
 #### 1. Chuẩn bị Mẫu vật Demo & Test Data Thực tế:
 - [ ] **Tiền polymer VNĐ thật:** Chuẩn bị đủ 6 mệnh giá tiền mặt sạch đẹp phẳng phiu (10.000đ, 20.000đ, 50.000đ, 100.000đ, 200.000đ, 500.000đ) để đưa trước camera khi ban giám khảo yêu cầu.
@@ -84,11 +83,8 @@
 - [ ] Mở file `y_tuong_vide_coding.docx` và hồ sơ dự thi `Mau1_HoSoMoTa_BangA.docx`:
   - **Sửa lại tên đề tài chuẩn:** Đồng bộ thành **`nckh-EchoCaree`** (tránh tên trùng lặp cũ).
   - **Minh bạch hóa tính mới:** Không viết "tự sáng chế model thị giác AI", mà viết chuẩn theo khoa học: *"Tích hợp và tối ưu mô hình thị giác máy tính gọn nhẹ trên CPU, kết hợp cơ chế cascade an toàn 3 lớp (PaddleOCR + MobileNet + Vision API), cơ chế định vị trong nhà dựa trên bản đồ mốc cố định JSON và bộ não điều phối ưu tiên âm thanh đa mức"*.
-  - **Cập nhật số liệu thực nghiệm chuẩn:**
-    - Tiền VNĐ: Độ chính xác **95.49%**, F1-score **0.9547**, độ trễ **3.08ms/ảnh**.
-    - Bao bì thuốc VAIPE: Độ chính xác **88.33%**, F1-score **0.8800**, độ trễ **4.29ms/ảnh**.
-    - Khoảng cách an toàn cảnh báo rung/bíp: Dưới **1.0 mét** (vùng nguy hiểm).
-- [ ] Rà soát tài liệu [docs/03_du_lieu_va_nguon_train_data.md](file:///g:/Code/nckh-EchoCaree/docs/03_du_lieu_va_nguon_train_data.md) và [docs/evaluation_summary.md](file:///g:/Code/nckh-EchoCaree/docs/evaluation_summary.md) xem có chỗ nào bị lệch số liệu với thực tế hay không.
+  - Chỉ đưa số liệu vào báo cáo khi có tập dữ liệu, cách chia train/validation/test, cấu hình đo và kết quả có thể tái lập; nêu rõ nếu là benchmark mô phỏng hoặc nội bộ.
+- [ ] Đối chiếu tài liệu train data, mã benchmark và kết quả thực có trong repo; cập nhật liên kết tới các file đang tồn tại.
 
 #### 3. Xây dựng Kịch bản Trình bày Demo (Script 7 phút):
 - [ ] Viết kịch bản chi tiết theo từng phút (Minute-by-minute) cho buổi demo 30/11:
@@ -102,11 +98,13 @@
 
 ---
 
-## 3. Lịch Trình Chi Tiết Đếm Ngược Đến Ngày Demo (23/11 – 30/11)
+## 3. Lịch Trình Lịch Sử Đếm Ngược Đến Ngày Demo (23/11 – 30/11/2026)
+
+> Lịch dưới đây lưu kế hoạch ban đầu; không dùng như lịch hiện hành sau ngày demo.
 
 | Ngày | Huy Phan (Test Code & UI Bug) | Tuấn Anh (Test Data, Docx & Demo) | Đức Huy (Lead Review) |
 | :--- | :--- | :--- | :--- |
-| **23/11 (Hôm nay)** | Chạy test suite `test_medicine_vnd.py`, làm quen lệnh khởi động web server. | Chuẩn bị 6 tờ tiền VNĐ thật + 3 hộp thuốc thật; đọc báo cáo đối chiếu mới. | Kiểm tra git, merge code vào main, rà soát hệ thống. |
+| **23/11** | Chạy test suite `test_medicine_vnd.py`, làm quen lệnh khởi động web server. | Chuẩn bị mẫu tiền/thuốc; đọc báo cáo đối chiếu. | Kiểm tra git và rà soát hệ thống. |
 | **24/11 (D-6)** | Test toàn diện các nút trên Web Caregiver; kiểm tra responsive trên mobile. | Khảo sát phòng demo, cập nhật tọa độ mốc vào `indoor_map_sample.json`. | Review các vấn đề UI phát sinh. |
 | **25/11 (D-5)** | Test ca lỗi: ảnh tối đen, ảnh mờ, mất mạng WebSocket; ghi nhận bug tracker. | Rà soát và sửa toàn bộ số liệu kỹ thuật trong file Word `y_tuong_vide_coding.docx`. | Fix các bug P0/P1 nếu phát hiện. |
 | **26/11 (D-4)** | Đo độ trễ thời gian thực (Camera -> TTS -> Dashboard) trên laptop demo. | Soạn bản nháp Kịch bản thuyết trình Demo 7 phút; in hồ sơ NCKH. | Tối ưu độ trễ pipeline nếu cần. |
@@ -134,4 +132,4 @@
 ```
 
 ---
-*Kế hoạch này được áp dụng nghiêm ngặt từ ngày 23/11/2026. Mọi kết quả kiểm thử và lỗi phát hiện phải được cập nhật vào [docs/CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md).*
+*Đây là kế hoạch lịch sử lập cho demo 30/11/2026. Mọi kết quả kiểm thử và lỗi phát hiện cần ghi kèm ngày, môi trường và phạm vi vào [docs/CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md).*

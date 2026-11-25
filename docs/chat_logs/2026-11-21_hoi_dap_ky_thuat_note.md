@@ -1,4 +1,6 @@
-﻿1. đã có sơ đồ triển khai ui cho bên người giám hộ chưa
+> **Ghi chú lịch sử — 21/11/2026:** Các câu trả lời dưới đây phản ánh trạng thái/thiết kế tại thời điểm ghi, không phải mô tả hiện trạng repo. Đối chiếu README, code và sơ đồ mới trước khi sử dụng.
+
+1. đã có sơ đồ triển khai ui cho bên người giám hộ chưa
 người bệnh(thiết bị chạy mô hình(nếu áp dụng thiết bị arduino))--> người giám hộ theo dõi chỉ số
 
 => [Trả lời 1]:

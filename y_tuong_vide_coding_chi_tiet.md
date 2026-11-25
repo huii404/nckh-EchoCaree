@@ -18,19 +18,19 @@ Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an to�
 > Xem chi tiết dữ liệu huấn luyện & nguồn dataset uy tín tại:
 > - [03_du_lieu_va_nguon_train_data.md](./docs/03_du_lieu_va_nguon_train_data.md)
 >
-> **Phạm vi demo 30/11/2026:** Tập trung 4 luồng chính (Vật cản gắn với map nhà JSON, Thuốc & OCR, Tiền VNĐ, Voice TTS/Cảnh báo hai phía). Lifestyle/PyOD là hướng nghiên cứu mở rộng có sẵn code nhưng hoãn khỏi checklist demo.
+> **Phạm vi demo dự kiến 30/11/2026:** Tài liệu phạm vi này được lập cho buổi demo đã lên kế hoạch; cần kiểm tra lại luồng thực sự chạy được trước khi tái sử dụng. Lifestyle/PyOD là hướng mở rộng, không mặc định là tính năng đã được đánh giá thực tế.
 
 ## 2. Đặc tả Các Phân hệ Chức năng Cốt lõi & Bộ não Điều phối
 
-> **Dashboard caregiver:** Màn hình Tổng quan ưu tiên cảnh báo cần chú ý và vị trí gần nhất; nhãn kết nối phân biệt rõ dữ liệu thiết bị thực (`LIVE DEVICE`) với dữ liệu thử nghiệm (`DEMO DATA`). Banner SOS nêu trạng thái xác minh/leo thang và thời điểm bắt đầu. Tab Camera AI tích hợp Telemetry HUD realtime (State, FPS, Latency ms).
+> **Dashboard caregiver:** Giao diện demo có các thành phần trạng thái cảnh báo, kết nối và camera. Mức độ cập nhật và nguồn dữ liệu cần được kiểm tra trên phiên chạy cụ thể; nhãn giao diện không tự chứng minh thiết bị đang gửi dữ liệu thật.
 
 | Phân hệ | Đầu vào (Input) | Logic xử lý & Đầu ra (Output) |
 | :--- | :--- | :--- |
-| **1. Định hướng, Định vị mốc, Đo khoảng cách (mét) & Cảnh báo Rung** | Giọng nói + Camera điện thoại/PC + Sơ đồ nhà (`indoor_map_sample.json`) | `MediaPipe` nhận diện đồ vật + `Depth-Anything-V2-Small` (Metric Indoor) đo khoảng cách mét + `IndoorLandmarkLocalizer` ước lượng vị trí tương đối từ mốc cố định + **Cảnh báo Rung (Haptic) / tiếng bíp dồn dập** khi vật cản `< 1.0–1.5m` → Tự động chuyển State Machine sang `DANGER` để ngắt các câu đọc thường. |
-| **2. Quản lý & Nhận diện thuốc (Hybrid OCR + ML + API)** | Camera chụp hộp/vỉ/đơn thuốc + Lịch uống thuốc | **Lớp 1:** `PaddleOCR` đọc tên thuốc, liều dùng, HSD đầy đủ ngày/tháng/năm & đối chiếu dị ứng. **Lớp 2:** ML phân loại bao bì vỉ/hộp quen thuộc (`medicine_box_classifier.pth`). **Lớp 3:** Fallback Vision API khi cần. **Quy tắc an toàn:** Nếu ảnh mờ, thiếu HSD hoặc xung đột $\rightarrow$ trả `NEEDS_VERIFICATION`, tuyệt đối không tự ý kết luận an toàn. |
-| **3. Nhận diện Mệnh giá Tiền Việt Nam (VNĐ)** | Camera chụp/quét tờ tiền polymer (10k–500k VNĐ) | Phân loại visual qua CNN nhẹ MobileNetV3 kết hợp kiểm chứng chữ số qua PaddleOCR $\rightarrow$ Đọc to mệnh giá tờ tiền và hỗ trợ tính năng cộng tổng nhiều tờ (`sum_notes`). Từ chối khi CNN và OCR mâu thuẫn. |
-| **4. Bộ não Điều phối Ngữ cảnh & Audio TTS Ưu tiên** *(Trọng tâm cốt lõi)* | Frame camera liên tục + Lệnh giọng nói + Khoảng cách vật cản | `ContextAwareCoordinator`: Máy trạng thái 6 pha (`IDLE`, `GUIDANCE`, `MEDICINE`, `MONEY`, `DANGER`, `EMERGENCY_SOS`) tự động bật/tắt module AI theo ngữ cảnh. Hàng đợi âm thanh `Priority Audio Queue` (`EMERGENCY` > `OBSTACLE` > `INFO`) với cơ chế ngắt lời tức thì (Preemption) và Cooldown 3s. |
-| **5. Smart SOS Đa tầng & Xác minh Khẩn cấp** | Từ khóa khẩn cấp (`faster-whisper`) / Nút khẩn cấp / Tín hiệu té ngã | Xác minh **15–30 giây** bằng giọng nói chống báo động giả. Nếu không phản hồi: đóng băng model thị giác, phát còi lớn + đọc to Hồ sơ y tế số tại chỗ, đồng thời đẩy cảnh báo khẩn cấp lên Dashboard Người giám hộ qua WebSocket/Webhook. |
+| **1. Định hướng, Định vị mốc, Đo khoảng cách & Cảnh báo** | Camera + map JSON; voice tùy luồng | Code có thành phần nhận diện, ước lượng độ sâu và tham chiếu map. Sai số khoảng cách/định vị và cảnh báo cần được đo trên thiết bị, môi trường thực tế trước khi khẳng định. |
+| **2. Thuốc (OCR và phân loại ảnh)** | Ảnh hộp/vỉ/đơn thuốc | Có thành phần OCR và phân loại bao bì. Không khẳng định đầy đủ tên/liều/HSD hoặc an toàn dùng thuốc nếu chưa xác minh kết quả; xử lý API ngoài tùy cấu hình. |
+| **3. Nhận diện tiền VNĐ** | Ảnh tờ tiền | Có logic phân loại và cộng tổng; khả năng kiểm chứng OCR và độ chính xác cần đối chiếu triển khai hiện tại và đánh giá trên dữ liệu độc lập. |
+| **4. Điều phối ngữ cảnh & TTS** | Camera, lệnh và trạng thái hệ thống | Coordinator có các trạng thái và mức ưu tiên âm thanh; hành vi thời gian thực cần kiểm tra theo cấu hình chạy. |
+| **5. Smart SOS & xác minh khẩn cấp** | Từ khóa, nút hoặc tín hiệu theo cấu hình | Mô tả luồng dự kiến. Không mặc định đã tích hợp đủ đếm ngược, còi, đọc hồ sơ y tế và gửi thông báo trên mọi đường kích hoạt. |
 | **6. Theo dõi Lối sống bên ngoài (Lifestyle Tracking)** *(Nhánh mở rộng)* | Dữ liệu sinh hoạt CSV 14–30 ngày + Cảm biến gia tốc điện thoại | `StepCounter` đếm bước/km lọc rung tay & phát hiện ngã; `LifestyleMonitor` + `PyOD` (IForest/LOF) học không giám sát phát hiện bất thường sinh hoạt dài hạn. *(Giữ mã nguồn, hoãn khỏi kịch bản demo 30/11).* |
 
 ## 3. Danh sách 6 Repo GitHub Core Đạt Chuẩn (Active + Permissive License)

@@ -167,6 +167,14 @@ class SOSEscalateRequest(BaseModel):
     force: bool = False
 
 
+class LocationUpdateRequest(BaseModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lng: float = Field(..., ge=-180.0, le=180.0)
+    accuracy_m: Optional[float] = Field(default=None, ge=0.0)
+    source: str = Field(default="browser_ui", max_length=60)
+    timestamp: Optional[str] = None
+
+
 class AlertAckRequest(BaseModel):
     actor: str = "Caregiver"
 
@@ -255,6 +263,8 @@ def _mark_device_freshness(source: str) -> None:
         freshness["last_camera_frame_at"] = now_iso
     elif source == "sensor":
         freshness["last_sensor_at"] = now_iso
+    elif source == "gps":
+        freshness["last_location_at"] = now_iso
     freshness["last_data_source"] = source
 
 
@@ -330,7 +340,11 @@ def process_sensor_message(raw_payload: Any) -> Dict[str, Any]:
 
     caregiver_state["is_demo_data"] = False
     if clean["gps"] is not None:
-        caregiver_state["latest_location"] = clean["gps"]
+        gps_payload = dict(clean["gps"])
+        gps_payload.setdefault("source", "phone_sensor")
+        gps_payload.setdefault("updated_at", datetime.now().isoformat())
+        caregiver_state["latest_location"] = gps_payload
+        _mark_device_freshness("gps")
 
     step_state = pipeline.step_counter.process_sample(
         ax=clean["ax"],
@@ -786,6 +800,23 @@ async def log_lifestyle(req: LifestyleLogRequest) -> Dict[str, Any]:
     await broadcast_dashboard_update()
     event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
     return result
+
+
+@app.post("/api/v1/location")
+async def update_location(req: LocationUpdateRequest) -> Dict[str, Any]:
+    loc_data: Dict[str, Any] = {
+        "lat": round(float(req.lat), 6),
+        "lng": round(float(req.lng), 6),
+        "accuracy_m": round(float(req.accuracy_m), 1) if req.accuracy_m is not None else None,
+        "source": req.source,
+        "updated_at": req.timestamp or datetime.now().isoformat(),
+    }
+    caregiver_state["is_demo_data"] = False
+    caregiver_state["latest_location"] = loc_data
+    _mark_device_freshness("gps")
+    await broadcast_dashboard_update()
+    event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+    return {"status": "ok", "latest_location": loc_data}
 
 
 @app.post("/api/v1/sos/trigger")

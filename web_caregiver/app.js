@@ -429,13 +429,25 @@ function renderProfileAndGPS() {
   const loc = currentState.latest_location;
   const gpsCoordsEl = document.getElementById("gpsCoords");
   const gpsLinkEl = document.getElementById("gpsMapLink");
+  const gpsMetaEl = document.getElementById("gpsMeta");
   if (loc && typeof loc.lat === "number" && typeof loc.lng === "number") {
     gpsCoordsEl.textContent = `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`;
     gpsLinkEl.href = `https://maps.google.com/?q=${encodeURIComponent(loc.lat)},${encodeURIComponent(loc.lng)}`;
     gpsLinkEl.classList.remove("hidden");
+    if (gpsMetaEl) {
+      const parts = [];
+      if (typeof loc.accuracy_m === "number") parts.push(`Sai số ±${Math.round(loc.accuracy_m)}m`);
+      if (loc.source) parts.push(`Nguồn: ${loc.source}`);
+      if (loc.updated_at) {
+        const dt = new Date(loc.updated_at);
+        parts.push(`Lúc: ${Number.isNaN(dt.getTime()) ? loc.updated_at : dt.toLocaleTimeString("vi-VN")}`);
+      }
+      gpsMetaEl.textContent = parts.length ? parts.join(" · ") : "Đã nhận tọa độ";
+    }
   } else {
     gpsCoordsEl.textContent = "Chưa có tín hiệu GPS từ thiết bị";
     gpsLinkEl.classList.add("hidden");
+    if (gpsMetaEl) gpsMetaEl.textContent = "Bấm \"Lấy vị trí hiện tại\" để cập nhật trực tiếp từ trình duyệt.";
   }
 
   const contacts = currentState.emergency_contacts_priority || [];
@@ -771,6 +783,45 @@ document.getElementById("btnSosEscalate")?.addEventListener("click", () =>
 document.getElementById("btnRemindMed")?.addEventListener("click", () => {
   const firstMed = currentState?.user_profile?.current_medications?.[0]?.name || "Amlodipine 5mg";
   sendAction("/api/v1/medicine/remind", { medicine_name: firstMed });
+});
+
+document.getElementById("btnGetBrowserLocation")?.addEventListener("click", () => {
+  const btn = document.getElementById("btnGetBrowserLocation");
+  const gpsMetaEl = document.getElementById("gpsMeta");
+  if (!navigator.geolocation) {
+    showToast("Trình duyệt không hỗ trợ định vị Geolocation.", "error");
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (gpsMetaEl) gpsMetaEl.textContent = "Đang lấy vị trí từ trình duyệt...";
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      try {
+        await sendAction("/api/v1/location", {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy_m: pos.coords.accuracy,
+          source: "dashboard_browser",
+          timestamp: new Date(pos.timestamp || Date.now()).toISOString(),
+        });
+        showToast("Đã cập nhật vị trí hiện tại.", "success");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    },
+    (err) => {
+      if (btn) btn.disabled = false;
+      const msgMap = {
+        1: "Trình duyệt từ chối quyền truy cập vị trí.",
+        2: "Không xác định được vị trí thiết bị.",
+        3: "Hết thời gian chờ lấy vị trí GPS.",
+      };
+      const msg = msgMap[err.code] || "Không thể lấy vị trí từ trình duyệt.";
+      if (gpsMetaEl) gpsMetaEl.textContent = msg;
+      showToast(msg, "error");
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+  );
 });
 
 document.getElementById("simAllergyMed")?.addEventListener("click", () => {

@@ -54,6 +54,14 @@ DEFAULT_REFERENCE_WIDTHS_M: Dict[str, float] = {
     "refrigerator": 0.70,
     "bottle": 0.08,
     "cup": 0.09,
+    "human_face": 0.145,
+    "face": 0.145,
+    "human_head": 0.16,
+    "human_body": 0.48,
+    "desk": 1.20,
+    "couch": 1.40,
+    "cell_phone": 0.075,
+    "mobile_phone": 0.075,
 }
 
 DEFAULT_REFERENCE_HEIGHTS_M: Dict[str, float] = {
@@ -77,6 +85,14 @@ DEFAULT_REFERENCE_HEIGHTS_M: Dict[str, float] = {
     "refrigerator": 1.70,
     "bottle": 0.25,
     "cup": 0.12,
+    "human_face": 0.19,
+    "face": 0.19,
+    "human_head": 0.22,
+    "human_body": 1.65,
+    "desk": 0.75,
+    "couch": 0.80,
+    "cell_phone": 0.15,
+    "mobile_phone": 0.15,
 }
 
 
@@ -251,11 +267,18 @@ class MetricDepthEstimator:
         real_height_m: Optional[float] = None,
         label: Optional[str] = None,
         focal_length_px: Optional[float] = None,
+        image_width: Optional[int] = None,
     ) -> Optional[float]:
         x1, y1, x2, y2 = bbox
         bw = max(0, int(x2) - int(x1))
         bh = max(0, int(y2) - int(y1))
-        f_px = float(focal_length_px) if focal_length_px is not None else self.focal_length_px
+        if focal_length_px is not None:
+            f_px = float(focal_length_px)
+        elif image_width is not None and image_width > 0 and self.focal_length_px == 750.0:
+            # Tự ước lượng tiêu cự theo bề rộng ảnh (~60 deg HFOV => f_px ~ 0.88 * w)
+            f_px = 0.88 * float(image_width)
+        else:
+            f_px = self.focal_length_px
         if f_px <= 0.0:
             return None
 
@@ -349,9 +372,16 @@ class MetricDepthEstimator:
                 real_height_m=real_height_m,
                 label=label,
                 focal_length_px=focal_length_px,
+                image_width=w,
             )
             if d_pinhole is not None and math.isfinite(d_pinhole) and d_pinhole > 0.0:
-                blended = 0.7 * metric_dist + 0.3 * d_pinhole
+                if metric_dist <= 0.0:
+                    return float(max(0.05, min(20.0, d_pinhole)))
+                canon = _canonical_label(label) if label else ""
+                if canon in {"human_face", "face", "human_head", "bottle", "cup", "cell_phone", "mobile_phone"}:
+                    blended = 0.20 * metric_dist + 0.80 * d_pinhole
+                else:
+                    blended = 0.30 * metric_dist + 0.70 * d_pinhole
                 return float(max(0.05, min(20.0, blended)))
 
         return float(max(0.0, metric_dist))

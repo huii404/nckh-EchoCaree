@@ -73,7 +73,11 @@ def _to_vi_label(label: Optional[str]) -> str:
     return _LABEL_VI.get(key, str(label))
 
 
-_BODY_ONLY_LABELS = {"person", "man", "woman", "boy", "girl", "human_body", "human body", "human_head", "human head", "human_arm", "human arm"}
+_BODY_ONLY_LABELS = {
+    "person", "man", "woman", "boy", "girl",
+    "human_body", "human body", "human_head", "human head", "human_arm", "human arm",
+    "clothing", "shirt", "jacket", "coat", "outerwear", "top",
+}
 _FACE_LABELS = {"human_face", "human face"}
 
 

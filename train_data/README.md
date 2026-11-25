@@ -28,3 +28,7 @@ Tất cả dữ liệu phục vụ định hướng **Phần mềm Web/App – K
 - `download_vaipe_dataset.py`: Script tự động đồng bộ taxonomy và ảnh mẫu từ bộ dữ liệu VAIPE.
 
 > **Bảo mật:** Theo `.gitignore`, dữ liệu thô cá nhân trong `raw/` và `processed/` không được đẩy lên GitHub công khai. Chỉ commit file cấu hình mẫu `configs/*_sample.json`.
+
+### Bộ CSV lối sống tổng hợp
+- `processed/lifestyle_features/lifestyle_synthetic_30d.csv` là dữ liệu tổng hợp cho demo/kiểm tra pipeline, không phải nhật ký thực hay bằng chứng y tế. Không trộn với baseline của cá nhân và không dùng để kết luận hiệu năng trên người dùng thật.
+- Xem `processed/lifestyle_features/README.md` để biết schema và lệnh kiểm tra.

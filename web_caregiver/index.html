@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>nckh-EchoCaree Caregiver — Dashboard Người Giám Hộ</title>
+  <title>EchoCaree Caregiver — Dashboard Người Giám Hộ</title>
   <link rel="stylesheet" href="./styles.css?v=20261124" />
 </head>
 
@@ -15,7 +15,7 @@
       <div class="auth-header">
         <div class="brand-icon" aria-hidden="true">EC</div>
         <div>
-          <h2 id="authTitle">nckh-EchoCaree Caregiver</h2>
+          <h2 id="authTitle">EchoCaree Caregiver</h2>
           <p class="card-desc">Đăng nhập hoặc tạo tài khoản người giám hộ để quản lý hồ sơ y tế</p>
         </div>
       </div>
@@ -191,7 +191,26 @@
           </div>
           <div class="gps-box">
             <strong id="gpsCoords">Chưa có tín hiệu GPS</strong>
+            <div id="gpsAddress" class="kpi-sub" style="margin-top:4px; font-weight:500;"></div>
             <div id="gpsMeta" class="kpi-sub">Đang chờ tín hiệu vị trí tự động...</div>
+          </div>
+
+          <div class="card-header" style="margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(148,163,184,0.2);">
+            <div>
+              <h3>Cơ sở y tế xung quanh (2–5 km)</h3>
+              <p class="card-desc">Bệnh viện, phòng khám, nhà thuốc gần vị trí hiện tại</p>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <select id="nearbyRadiusSelect" class="form-control form-select" style="width:auto; padding:4px 8px;">
+                <option value="2">2 km</option>
+                <option value="3" selected>3 km</option>
+                <option value="5">5 km</option>
+              </select>
+              <button id="btnFindNearbyMed" class="btn btn-secondary btn-sm" type="button">Dò ngay</button>
+            </div>
+          </div>
+          <div id="nearbyMedicalList" class="list-stack">
+            <div class="list-item">Bấm "Dò ngay" hoặc đợi tín hiệu GPS để tìm cơ sở y tế quanh đây.</div>
           </div>
         </article>
       </div>
@@ -347,8 +366,7 @@
         <article class="card">
           <div class="card-header">
             <div>
-              <h2>Kiểm thử Camera &amp; Thị giác AI</h2>
-              <p class="card-desc">Luồng quét thị giác trực tiếp từ camera (Vật cản, Khoảng cách, Tiền VNĐ, Thuốc)</p>
+              <h2>Camera &amp; Thị giác AI</h2>
             </div>
           </div>
 
@@ -363,26 +381,14 @@
             <button id="btnStopCamera" class="btn btn-secondary" type="button">Tắt camera</button>
           </div>
 
-          <div class="camera-mode-box">
-            <label for="cameraTaskSelect" class="camera-mode-label">Chế độ kiểm thử:</label>
-            <select id="cameraTaskSelect" class="form-control form-select camera-select">
-              <option value="auto">Bộ não tự động (Context Brain Auto - Active Perception)</option>
-              <option value="obstacles">Vật cản &amp; Khoảng cách mét (Obstacles / Depth)</option>
-              <option value="currency">Tiền Polymer VNĐ (Currency)</option>
-              <option value="medicine">Thuốc &amp; Đơn thuốc (Medicine)</option>
-            </select>
-            <div class="camera-checkbox-row">
-              <input type="checkbox" id="chkAutoPerception" class="camera-checkbox" checked />
-              <label for="chkAutoPerception">Nhận diện chủ động liên tục (Active Continuous Loop)</label>
-            </div>
-          </div>
+          <input type="hidden" id="cameraTaskSelect" value="auto" />
+          <input type="checkbox" id="chkAutoPerception" class="hidden" checked />
         </article>
 
         <article class="card">
           <div class="card-header">
             <div>
               <h2>Kết quả Phân tích Thị giác</h2>
-              <p class="card-desc">Phản hồi chi tiết từ ML Core &amp; Trợ lý ảo</p>
             </div>
           </div>
           <div id="cameraResultStatus" class="camera-status-row">

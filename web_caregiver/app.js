@@ -435,10 +435,14 @@ function renderProfileAndGPS() {
 
   const loc = currentState.latest_location;
   const gpsCoordsEl = document.getElementById("gpsCoords");
+  const gpsAddrEl = document.getElementById("gpsAddress");
   const gpsLinkEl = document.getElementById("gpsMapLink");
   const gpsMetaEl = document.getElementById("gpsMeta");
   if (loc && typeof loc.lat === "number" && typeof loc.lng === "number") {
     gpsCoordsEl.textContent = `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}`;
+    if (gpsAddrEl) {
+      gpsAddrEl.textContent = loc.address ? `Địa chỉ: ${loc.address}` : "";
+    }
     gpsLinkEl.href = `https://maps.google.com/?q=${encodeURIComponent(loc.lat)},${encodeURIComponent(loc.lng)}`;
     gpsLinkEl.classList.remove("hidden");
     if (gpsMetaEl) {
@@ -490,6 +494,7 @@ function renderMedicineSection() {
         </div>
         <div class="list-item-actions">
           <span class="badge badge-safe">Theo đơn</span>
+          <button class="btn btn-primary btn-sm btn-remind-med-item" type="button" data-med-name="${escapeHtml(m.name)}">Nhắc uống</button>
           <button class="btn btn-danger-outline btn-sm btn-del-med" type="button" data-med-index="${idx}">Xóa</button>
         </div>
       </div>
@@ -729,6 +734,16 @@ document.getElementById("medAddForm")?.addEventListener("submit", async (e) => {
 });
 
 document.getElementById("medScheduleList")?.addEventListener("click", async (e) => {
+  const remindBtn = e.target.closest(".btn-remind-med-item");
+  if (remindBtn) {
+    const medName = remindBtn.dataset.medName || "thuốc theo đơn";
+    const res = await sendAction("/api/v1/medicine/remind", { medicine_name: medName });
+    if (res) {
+      ttsDispatcher.speak(res.voice_prompt || `Đến giờ uống thuốc ${medName} rồi.`, 1);
+      showToast(`Đã phát lệnh nhắc uống ${medName}`, "safe");
+    }
+    return;
+  }
   const btn = e.target.closest(".btn-del-med");
   if (!btn) return;
   const idx = Number(btn.dataset.medIndex);
@@ -737,6 +752,56 @@ document.getElementById("medScheduleList")?.addEventListener("click", async (e) 
   currentMeds.splice(idx, 1);
   await saveMedicalProfile(currentMeds);
 });
+
+async function fetchNearbyMedical(radiusKm) {
+  const listEl = document.getElementById("nearbyMedicalList");
+  if (!listEl) return;
+  const rad = Number(radiusKm || document.getElementById("nearbyRadiusSelect")?.value || 3);
+  listEl.innerHTML = `<div class="list-item">Đang dò cơ sở y tế trong bán kính ${rad} km...</div>`;
+  try {
+    const loc = currentState?.latest_location;
+    const qs = new URLSearchParams({ radius_km: String(rad) });
+    if (loc && typeof loc.lat === "number" && typeof loc.lng === "number") {
+      qs.set("lat", String(loc.lat));
+      qs.set("lng", String(loc.lng));
+    }
+    const res = await fetch(`${API_BASE}/api/v1/medical/nearby?${qs.toString()}`, {
+      credentials: "include",
+    });
+    const data = await res.json();
+    if (data.center_address) {
+      const gpsAddrEl = document.getElementById("gpsAddress");
+      if (gpsAddrEl) gpsAddrEl.textContent = `Địa chỉ: ${data.center_address}`;
+    }
+    const items = data.facilities || [];
+    if (!items.length) {
+      listEl.innerHTML = `<div class="list-item">${escapeHtml(data.message || "Không tìm thấy cơ sở y tế phù hợp.")}</div>`;
+      return;
+    }
+    listEl.innerHTML = items
+      .slice(0, 8)
+      .map(
+        (f) => `
+      <div class="list-item">
+        <div class="list-item-main">
+          <a href="${escapeHtml(f.maps_url)}" target="_blank" rel="noopener" style="color:inherit; text-decoration:none;">
+            <strong>${escapeHtml(f.name)}</strong> <span class="badge badge-neutral">${escapeHtml(f.type_vi || f.type)}</span>
+          </a>
+          <span class="list-item-sub">📍 ${escapeHtml(f.address || "Đang cập nhật địa chỉ")} • Cách ${escapeHtml(f.distance_km)} km (${escapeHtml(f.distance_m)}m)</span>
+        </div>
+        <div class="list-item-actions">
+          <a class="btn btn-primary btn-sm" href="${escapeHtml(f.maps_url)}" target="_blank" rel="noopener">Chỉ đường</a>
+        </div>
+      </div>`
+      )
+      .join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="list-item">Lỗi dò cơ sở y tế: ${escapeHtml(err.message || err)}</div>`;
+  }
+}
+
+document.getElementById("btnFindNearbyMed")?.addEventListener("click", () => fetchNearbyMedical());
+document.getElementById("nearbyRadiusSelect")?.addEventListener("change", () => fetchNearbyMedical());
 
 document.getElementById("contactAddForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();

@@ -14,8 +14,11 @@ Chạy thử:
 import asyncio
 import hashlib
 import json
+import math
 import os
 import time
+import urllib.parse
+import urllib.request
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +44,7 @@ from map_vision.haptic_alert import HapticProximityAlert
 from api.event_logger import DemoEventLogger
 from api.alert_router import AlertRouter
 from api.auth_db import AuthDatabase
+from api.cpp_core import TrafficController
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = BASE_DIR / "web_caregiver"
@@ -137,6 +141,10 @@ if _saved_snapshot and isinstance(_saved_snapshot.get("caregiver_state"), dict):
     pipeline.step_counter.total_steps = int(_saved_snapshot.get("total_steps", 0))
 
 caregiver_ws_clients: Set[WebSocket] = set()
+camera_ws_clients: Set[WebSocket] = set()
+_CAMERA_LOG_COOLDOWN: Dict[str, float] = {}
+_REMINDED_MED_SLOTS: Set[str] = set()
+_NEARBY_CACHE_PATH = BASE_DIR / "train_data" / "raw" / "lifestyle_logs" / "nearby_medical_cache.json"
 
 
 class MedicineScanRequest(BaseModel):
@@ -316,6 +324,307 @@ def build_dashboard_snapshot() -> Dict[str, Any]:
     }
 
 
+async def broadcast_camera_reminder(medicine_name: str, voice_prompt: str) -> None:
+    """Đẩy lệnh nhắc uống thuốc trực tiếp sang các thiết bị camera đang kết nối `/ws/camera` để phát loa."""
+    if not camera_ws_clients:
+        return
+    dead: List[WebSocket] = []
+    payload = {
+        "event": "MED_REMINDER",
+        "medicine_name": medicine_name,
+        "voice_prompt": voice_prompt,
+        "timestamp": datetime.now().strftime("%H:%M:%S"),
+    }
+    for ws in list(camera_ws_clients):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        camera_ws_clients.discard(ws)
+
+
+async def _persist_camera_insight(
+    brain_state: Optional[str],
+    details: Dict[str, Any],
+    voice_prompt: str,
+    haptic_alert: Optional[Dict[str, Any]] = None,
+    source: str = "/ws/camera",
+) -> None:
+    """Ghi lại các phát hiện quan trọng từ camera (thuốc, tiền, vật cản nguy hiểm) vào JSONL & snapshot."""
+    now_mono = time.monotonic()
+    changed = False
+
+    if brain_state == "MEDICINE_SCAN" and details.get("medicine_name"):
+        last_t = _CAMERA_LOG_COOLDOWN.get("MEDICINE_SCAN", 0.0)
+        if now_mono - last_t >= 4.0:
+            _CAMERA_LOG_COOLDOWN["MEDICINE_SCAN"] = now_mono
+            med_entry = dict(details)
+            med_entry["timestamp"] = datetime.now().strftime("%H:%M:%S")
+            caregiver_state["medicine_logs"].append(med_entry)
+            if len(caregiver_state["medicine_logs"]) > 20:
+                caregiver_state["medicine_logs"] = caregiver_state["medicine_logs"][-20:]
+            caregiver_state["recent_medicine_logs"] = caregiver_state["medicine_logs"]
+            caregiver_state["is_demo_data"] = False
+            event_logger.log_event(
+                channel=source,
+                payload={"brain_state": brain_state, "medicine_name": details.get("medicine_name")},
+                response={"event": "MEDICINE_SCAN", "status": details.get("status"), "voice_prompt": voice_prompt},
+            )
+            changed = True
+
+    elif brain_state == "CURRENCY_SCAN" and (details.get("denomination") or details.get("total_amount")):
+        last_t = _CAMERA_LOG_COOLDOWN.get("CURRENCY_SCAN", 0.0)
+        if now_mono - last_t >= 4.0:
+            _CAMERA_LOG_COOLDOWN["CURRENCY_SCAN"] = now_mono
+            caregiver_state["is_demo_data"] = False
+            caregiver_state["alerts"].append({
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "level": "safe",
+                "message": f"[Camera] {voice_prompt}",
+            })
+            event_logger.log_event(
+                channel=source,
+                payload={"brain_state": brain_state},
+                response={"event": "CURRENCY_SCAN", "denomination": details.get("denomination"), "voice_prompt": voice_prompt},
+            )
+            changed = True
+
+    elif brain_state == "NAV_OBSTACLES" and haptic_alert and haptic_alert.get("level") in ("CRITICAL", "WARNING"):
+        lvl = str(haptic_alert.get("level"))
+        last_t = _CAMERA_LOG_COOLDOWN.get(f"NAV_{lvl}", 0.0)
+        if now_mono - last_t >= 5.0:
+            _CAMERA_LOG_COOLDOWN[f"NAV_{lvl}"] = now_mono
+            caregiver_state["is_demo_data"] = False
+            caregiver_state["alerts"].append({
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "level": "danger" if lvl == "CRITICAL" else "warn",
+                "message": f"[Camera {lvl}] {voice_prompt}",
+            })
+            event_logger.log_event(
+                channel=source,
+                payload={"brain_state": brain_state, "level": lvl},
+                response={"event": "NAV_OBSTACLES", "min_distance_m": details.get("min_distance_m"), "voice_prompt": voice_prompt},
+            )
+            changed = True
+
+    if changed:
+        if len(caregiver_state["alerts"]) > 30:
+            caregiver_state["alerts"] = caregiver_state["alerts"][-30:]
+        event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+        await broadcast_dashboard_update()
+
+
+def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def _format_osm_address(tags_or_addr: Dict[str, Any]) -> str:
+    housenumber = tags_or_addr.get("addr:housenumber") or tags_or_addr.get("house_number") or ""
+    road = tags_or_addr.get("addr:street") or tags_or_addr.get("road") or ""
+    street_part = " ".join(p for p in (housenumber, road) if p).strip()
+    suburb = (
+        tags_or_addr.get("addr:suburb")
+        or tags_or_addr.get("suburb")
+        or tags_or_addr.get("quarter")
+        or tags_or_addr.get("neighbourhood")
+        or ""
+    )
+    district = (
+        tags_or_addr.get("addr:district")
+        or tags_or_addr.get("city_district")
+        or tags_or_addr.get("county")
+        or ""
+    )
+    city = tags_or_addr.get("addr:city") or tags_or_addr.get("city") or tags_or_addr.get("town") or ""
+    parts = [p for p in (street_part, suburb, district, city) if p]
+    return ", ".join(parts)
+
+
+def _reverse_geocode_address(lat: float, lng: float) -> str:
+    try:
+        url = f"https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lng}&zoom=18&addressdetails=1&accept-language=vi"
+        req = urllib.request.Request(url, headers={"User-Agent": "nckh-EchoCaree/1.0"})
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        addr = _format_osm_address(data.get("address") or {})
+        return addr or str(data.get("display_name") or "")
+    except Exception:
+        return ""
+
+
+def _fetch_nominatim_medical(lat: float, lng: float, radius_m: int) -> List[Dict[str, Any]]:
+    # ~1 deg lat = 111.32 km
+    dlat = (radius_m / 111320.0)
+    dlng = radius_m / (111320.0 * max(0.2, math.cos(math.radians(lat))))
+    viewbox = f"{lng - dlng},{lat + dlat},{lng + dlng},{lat - dlat}"
+    type_vi = {
+        "hospital": "Bệnh viện",
+        "clinic": "Phòng khám",
+        "pharmacy": "Nhà thuốc",
+        "doctors": "Phòng khám",
+    }
+    seen_names = set()
+    items: List[Dict[str, Any]] = []
+    for kw, amenity in (("bệnh viện", "hospital"), ("phòng khám", "clinic"), ("nhà thuốc", "pharmacy")):
+        try:
+            q = urllib.parse.quote(kw)
+            url = (
+                f"https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1"
+                f"&q={q}&viewbox={viewbox}&bounded=1&limit=10&accept-language=vi"
+            )
+            req = urllib.request.Request(url, headers={"User-Agent": "nckh-EchoCaree/1.0"})
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+            for r in rows:
+                elat = float(r.get("lat"))
+                elng = float(r.get("lon"))
+                dist_m = _haversine_m(lat, lng, elat, elng)
+                if dist_m > radius_m:
+                    continue
+                name = str(r.get("name") or "").strip() or str(r.get("display_name") or "").split(",")[0].strip()
+                if not name or name.lower() in seen_names:
+                    continue
+                seen_names.add(name.lower())
+                addr = _format_osm_address(r.get("address") or {}) or str(r.get("display_name") or "")
+                q_dest = urllib.parse.quote(f"{name}, {addr}" if addr else f"{elat},{elng}")
+                items.append({
+                    "name": name,
+                    "type": amenity,
+                    "type_vi": type_vi.get(amenity, "Cơ sở y tế"),
+                    "lat": elat,
+                    "lng": elng,
+                    "distance_m": round(dist_m),
+                    "distance_km": round(dist_m / 1000.0, 2),
+                    "address": addr,
+                    "phone": "",
+                    "maps_url": f"https://www.google.com/maps/dir/?api=1&destination={elat},{elng}&destination_place_id=&travelmode=driving&query={q_dest}",
+                })
+        except Exception:
+            continue
+    items.sort(key=lambda x: x["distance_m"])
+    return items[:15]
+
+
+def _fetch_overpass_medical(lat: float, lng: float, radius_m: int) -> List[Dict[str, Any]]:
+    query = (
+        f"[out:json][timeout:6];"
+        f"(node[\"amenity\"~\"hospital|clinic|pharmacy|doctors\"](around:{radius_m},{lat},{lng});"
+        f"way[\"amenity\"~\"hospital|clinic|pharmacy|doctors\"](around:{radius_m},{lat},{lng}););"
+        f"out center 25;"
+    )
+    data = urllib.parse.urlencode({"data": query}).encode("utf-8")
+    mirrors = [
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    ]
+    raw = None
+    for endpoint in mirrors:
+        try:
+            req = urllib.request.Request(endpoint, data=data, headers={"User-Agent": "nckh-EchoCaree/1.0"})
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            if raw and isinstance(raw.get("elements"), list):
+                break
+        except Exception:
+            raw = None
+
+    if raw is None:
+        nom_items = _fetch_nominatim_medical(lat, lng, radius_m)
+        if nom_items:
+            return nom_items
+        raise RuntimeError("All Overpass mirrors & Nominatim search failed")
+
+    type_vi = {
+        "hospital": "Bệnh viện",
+        "clinic": "Phòng khám",
+        "pharmacy": "Nhà thuốc",
+        "doctors": "Bác sĩ / Trạm y tế",
+    }
+    items: List[Dict[str, Any]] = []
+    seen = set()
+    for el in raw.get("elements", []):
+        tags = el.get("tags") or {}
+        elat = el.get("lat") or (el.get("center") or {}).get("lat")
+        elng = el.get("lon") or (el.get("center") or {}).get("lon")
+        if elat is None or elng is None:
+            continue
+        dist_m = _haversine_m(lat, lng, float(elat), float(elng))
+        amenity = str(tags.get("amenity", "clinic"))
+        name = tags.get("name") or f"{type_vi.get(amenity, 'Cơ sở y tế')} gần đây"
+        if name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        address = _format_osm_address(tags) or "Xem vị trí chính xác trên Google Maps"
+        items.append({
+            "name": name,
+            "type": amenity,
+            "type_vi": type_vi.get(amenity, "Cơ sở y tế"),
+            "lat": float(elat),
+            "lng": float(elng),
+            "distance_m": round(dist_m),
+            "distance_km": round(dist_m / 1000.0, 2),
+            "address": address,
+            "phone": tags.get("phone") or tags.get("contact:phone") or "",
+            "maps_url": f"https://www.google.com/maps/dir/?api=1&destination={elat},{elng}",
+        })
+    items.sort(key=lambda x: x["distance_m"])
+    return items[:15]
+
+
+async def _medication_scheduler_loop() -> None:
+    """Kiểm tra lịch uống thuốc theo phút; đến giờ tự động phát nhắc qua TTS & Camera WS."""
+    while True:
+        try:
+            await asyncio.sleep(30.0)
+            now = datetime.now()
+            day_key = now.strftime("%Y-%m-%d")
+            hhmm = now.strftime("%H:%M")
+            meds = (pipeline.medical_profile or {}).get("medications") or (
+                (caregiver_state.get("user_profile") or {}).get("current_medications") or []
+            )
+            for m in meds:
+                name = str(m.get("name") or "").strip()
+                if not name:
+                    continue
+                for slot in (m.get("schedule") or []):
+                    slot_str = str(slot).strip()
+                    if slot_str == hhmm:
+                        uid = f"{day_key}|{hhmm}|{name}"
+                        if uid not in _REMINDED_MED_SLOTS:
+                            _REMINDED_MED_SLOTS.add(uid)
+                            voice_msg = f"Đến giờ uống thuốc {name} lúc {hhmm} rồi."
+                            pipeline.tts.speak(voice_msg)
+                            caregiver_state["alerts"].append({
+                                "time": now.strftime("%H:%M:%S"),
+                                "level": "warn",
+                                "message": f"[Lịch tự động] {voice_msg}",
+                            })
+                            event_logger.log_event(
+                                channel="/scheduler/medicine",
+                                payload={"medicine_name": name, "schedule": hhmm},
+                                response={"event": "MED_REMINDER", "voice_prompt": voice_msg},
+                            )
+                            event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+                            await broadcast_dashboard_update()
+                            await broadcast_camera_reminder(name, voice_msg)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+
+
+@app.on_event("startup")
+async def _start_background_schedulers() -> None:
+    asyncio.create_task(_medication_scheduler_loop())
+
+
 async def broadcast_dashboard_update() -> None:
     """Đẩy dữ liệu mới nhất sang toàn bộ trình duyệt Người giám hộ đang mở `/ws/caregiver`."""
     if not caregiver_ws_clients:
@@ -489,13 +798,116 @@ async def scan_medicine(req: MedicineScanRequest) -> Dict[str, Any]:
 
 @app.post("/api/v1/medicine/remind")
 async def remind_medicine(req: MedicineRemindRequest) -> Dict[str, Any]:
-    msg = f"[Backend] Đã phát lệnh nhắc uống thuốc ({req.medicine_name}) ra loa/TTS."
-    pipeline.tts.speak(f"Đến giờ uống thuốc {req.medicine_name} rồi.")
+    voice_msg = f"Đến giờ uống thuốc {req.medicine_name} rồi."
+    msg = f"[Nhắc uống thuốc] Đã phát lệnh nhắc ({req.medicine_name}) ra loa/camera."
+    pipeline.tts.speak(voice_msg)
     caregiver_state["alerts"].append(
         {"time": datetime.now().strftime("%H:%M:%S"), "level": "safe", "message": msg}
     )
+    event_logger.log_event(
+        channel="/api/v1/medicine/remind",
+        payload={"medicine_name": req.medicine_name},
+        response={"status": "sent", "voice_prompt": voice_msg},
+    )
+    event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
     await broadcast_dashboard_update()
-    return {"status": "sent", "message": msg}
+    await broadcast_camera_reminder(req.medicine_name, voice_msg)
+    return {"status": "sent", "message": msg, "voice_prompt": voice_msg}
+
+
+@app.get("/api/v1/medical/nearby")
+async def get_nearby_medical_facilities(
+    lat: Optional[float] = Query(None),
+    lng: Optional[float] = Query(None),
+    radius_km: float = Query(3.0, ge=1.0, le=10.0),
+) -> Dict[str, Any]:
+    """Dò cơ sở y tế (bệnh viện, phòng khám, nhà thuốc) trong bán kính 2-5 km quanh vị trí hiện tại."""
+    loc = caregiver_state.get("latest_location") or {}
+    use_lat = float(lat) if lat is not None else loc.get("lat")
+    use_lng = float(lng) if lng is not None else loc.get("lng")
+
+    if use_lat is None or use_lng is None:
+        return {
+            "status": "no_location",
+            "radius_km": radius_km,
+            "source": "none",
+            "facilities": [],
+            "message": "Chưa có tọa độ GPS hiện tại để dò cơ sở y tế.",
+        }
+
+    radius_m = int(max(2000.0, min(5000.0, float(radius_km) * 1000.0)))
+    center_address = await asyncio.to_thread(_reverse_geocode_address, float(use_lat), float(use_lng))
+    try:
+        facilities = await asyncio.to_thread(_fetch_overpass_medical, float(use_lat), float(use_lng), radius_m)
+        if facilities:
+            try:
+                _NEARBY_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+                _NEARBY_CACHE_PATH.write_text(
+                    json.dumps({"lat": use_lat, "lng": use_lng, "radius_km": radius_km, "center_address": center_address, "facilities": facilities}, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+            return {
+                "status": "ok",
+                "center": {"lat": float(use_lat), "lng": float(use_lng)},
+                "center_address": center_address,
+                "radius_km": round(radius_m / 1000.0, 1),
+                "source": "openstreetmap",
+                "facilities": facilities,
+            }
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("Overpass API lookup failed, using fallback cache: %s", exc)
+
+    if _NEARBY_CACHE_PATH.exists():
+        try:
+            cached = json.loads(_NEARBY_CACHE_PATH.read_text(encoding="utf-8"))
+            if cached.get("facilities"):
+                return {
+                    "status": "ok",
+                    "center": {"lat": float(use_lat), "lng": float(use_lng)},
+                    "radius_km": round(radius_m / 1000.0, 1),
+                    "source": "local_cache",
+                    "facilities": cached["facilities"],
+                }
+        except Exception:
+            pass
+
+    # Fallback mẫu cục bộ khi mất mạng hoàn toàn
+    offline_samples = [
+        {
+            "name": "Trạm Y tế / Phòng khám Đa khoa Khu vực (Offline mẫu)",
+            "type": "clinic",
+            "type_vi": "Phòng khám",
+            "lat": round(float(use_lat) + 0.008, 6),
+            "lng": round(float(use_lng) + 0.006, 6),
+            "distance_m": 1100,
+            "distance_km": 1.1,
+            "address": "Trong bán kính 2-5 km quanh vị trí hiện tại",
+            "phone": "115",
+            "maps_url": f"https://www.google.com/maps/search/hospital+pharmacy/@{use_lat},{use_lng},14z",
+        },
+        {
+            "name": "Bệnh viện Đa khoa gần nhất (Mở Google Maps khi có mạng)",
+            "type": "hospital",
+            "type_vi": "Bệnh viện",
+            "lat": round(float(use_lat) + 0.018, 6),
+            "lng": round(float(use_lng) - 0.012, 6),
+            "distance_m": 2400,
+            "distance_km": 2.4,
+            "address": "Tìm kiếm trực tiếp trên Google Maps",
+            "phone": "115",
+            "maps_url": f"https://www.google.com/maps/search/hospital/@{use_lat},{use_lng},14z",
+        },
+    ]
+    return {
+        "status": "ok",
+        "center": {"lat": float(use_lat), "lng": float(use_lng)},
+        "radius_km": round(radius_m / 1000.0, 1),
+        "source": "offline_fallback",
+        "facilities": offline_samples,
+    }
 
 
 _VISION_CACHE_MAX = 64
@@ -775,14 +1187,13 @@ async def brain_process_frame(
     f_mode = None if (mode in (None, "", "auto", "all")) else mode
     result = await asyncio.to_thread(pipeline.process_continuous_frame, frame, forced_mode=f_mode)
 
-    if result.get("brain_state") == "MEDICINE_SCAN" and result.get("details", {}).get("medicine_name"):
-        med_entry = dict(result["details"])
-        med_entry["timestamp"] = datetime.now().strftime("%H:%M:%S")
-        caregiver_state["medicine_logs"].append(med_entry)
-        if len(caregiver_state["medicine_logs"]) > 20:
-            caregiver_state["medicine_logs"] = caregiver_state["medicine_logs"][-20:]
-        caregiver_state["recent_medicine_logs"] = caregiver_state["medicine_logs"]
-        await broadcast_dashboard_update()
+    await _persist_camera_insight(
+        brain_state=result.get("brain_state"),
+        details=result.get("details", {}),
+        voice_prompt=result.get("voice_prompt", ""),
+        haptic_alert=None,
+        source="/api/v1/brain/process_frame",
+    )
 
     return result
 
@@ -1093,127 +1504,178 @@ async def websocket_phone_camera(websocket: WebSocket):
     """
     Nhận frame ảnh camera từ điện thoại qua WebSocket, phân tích đối tượng (MediaPipe),
     ước lượng độ sâu (Depth-Anything-V2), kiểm tra sai lệch bản đồ & cảnh báo rung Haptic.
-    Tích hợp Bộ não điều phối nhận diện chủ động liên tục (Context Brain) và Telemetry.
+    Tích hợp Bộ điều tiết giao thông C++ (Latest-Frame-Only) chống nghẽn & Context Brain.
     """
     await websocket.accept()
-    try:
-        while True:
-            msg = await websocket.receive()
-            _frame_bytes = None
-            forced_mode = None
+    camera_ws_clients.add(websocket)
+    tc = TrafficController(cam_capacity=2, interactive_capacity=8)
+    new_frame_ev = asyncio.Event()
+    closed_ev = asyncio.Event()
+    frame_seq = 0
 
-            if "bytes" in msg and msg["bytes"]:
-                _frame_bytes = msg["bytes"]
-            elif "text" in msg and msg["text"]:
-                try:
-                    payload = json.loads(msg["text"])
-                    if "frame_base64" in payload:
-                        b64 = payload["frame_base64"]
-                        if "," in b64:
-                            b64 = b64.split(",", 1)[1]
-                        _frame_bytes = base64.b64decode(b64)
-                    forced_mode = payload.get("mode")
-                except Exception:
-                    _frame_bytes = None
+    async def _receiver_loop() -> None:
+        nonlocal frame_seq
+        try:
+            while not closed_ev.is_set():
+                msg = await websocket.receive()
+                _frame_bytes = None
+                forced_mode = None
 
-            if not _frame_bytes:
-                await websocket.send_json({
-                    "event": "INVALID_FRAME",
-                    "error": "Khung hình trống.",
-                    "data": None,
-                })
-                continue
-
-            try:
-                raw_arr = np.frombuffer(_frame_bytes, dtype=np.uint8)
-                frame_bgr = cv2.imdecode(raw_arr, cv2.IMREAD_COLOR)
-            except Exception:
-                frame_bgr = None
-
-            if frame_bgr is None or frame_bgr.size == 0:
-                await websocket.send_json({
-                    "event": "INVALID_FRAME",
-                    "error": "Không thể giải mã hình ảnh từ stream byte.",
-                    "data": None,
-                })
-                continue
-
-            t0 = time.perf_counter()
-            _mark_device_freshness("camera")
-            f_mode = None if (forced_mode in (None, "", "auto", "all")) else forced_mode
-            brain_res = await asyncio.to_thread(pipeline.process_continuous_frame, frame_bgr, forced_mode=f_mode)
-
-            b_state = brain_res.get("brain_state")
-            details = brain_res.get("details", {})
-            objects = details.get("objects", []) if b_state == "NAV_OBSTACLES" else []
-            min_dist = details.get("min_distance_m") if b_state == "NAV_OBSTACLES" else None
-
-            if b_state == "NAV_OBSTACLES":
-                haptic_alert = haptic_alert_engine.evaluate_obstacles(objects)
-                if haptic_alert.get("level") == "UNKNOWN" and min_dist is not None and details.get("depth_status") != "FALLBACK_UNAVAILABLE":
-                    haptic_alert = haptic_alert_engine.evaluate(min_dist)
-
-                try:
-                    pos = pipeline.localizer.estimate_user_position(objects)
-                except Exception:
-                    pos = None
-
-                user_xy = pos.get("position_m") if (pos and pos.get("confidence") not in (None, "none")) else None
-                if user_xy is not None:
+                if "bytes" in msg and msg["bytes"]:
+                    _frame_bytes = msg["bytes"]
+                elif "text" in msg and msg["text"]:
                     try:
-                        drift = pipeline.drift_detector.check_drift(detected_objects=objects, user_position=user_xy)
+                        payload = json.loads(msg["text"])
+                        if "frame_base64" in payload:
+                            b64 = payload["frame_base64"]
+                            if "," in b64:
+                                b64 = b64.split(",", 1)[1]
+                            _frame_bytes = base64.b64decode(b64)
+                        forced_mode = payload.get("mode")
                     except Exception:
-                        drift = {"has_drift": False, "status": "ERROR", "drift_distance_m": 0.0, "message": "Lỗi kiểm tra sai lệch bản đồ."}
+                        _frame_bytes = None
+
+                if not _frame_bytes:
+                    await websocket.send_json({
+                        "event": "INVALID_FRAME",
+                        "error": "Khung hình trống.",
+                        "data": None,
+                    })
+                    continue
+
+                mode_bytes = (str(forced_mode) if forced_mode else "").encode("utf-8")
+                packed = len(mode_bytes).to_bytes(2, "big") + mode_bytes + _frame_bytes
+                lane = (
+                    TrafficController.LANE_INTERACTIVE
+                    if (forced_mode in ("medicine", "currency"))
+                    else TrafficController.LANE_CAMERA_BG
+                )
+                frame_seq += 1
+                tc.push(lane, frame_seq, packed)
+                new_frame_ev.set()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            closed_ev.set()
+            new_frame_ev.set()
+
+    async def _worker_loop() -> None:
+        while not closed_ev.is_set():
+            await new_frame_ev.wait()
+            new_frame_ev.clear()
+
+            while not closed_ev.is_set():
+                item = tc.pop()
+                if item is None:
+                    break
+                _, _, packed = item
+                mode_len = int.from_bytes(packed[:2], "big")
+                forced_mode = packed[2 : 2 + mode_len].decode("utf-8") if mode_len > 0 else None
+                _frame_bytes = packed[2 + mode_len :]
+
+                try:
+                    raw_arr = np.frombuffer(_frame_bytes, dtype=np.uint8)
+                    frame_bgr = cv2.imdecode(raw_arr, cv2.IMREAD_COLOR)
+                except Exception:
+                    frame_bgr = None
+
+                if frame_bgr is None or frame_bgr.size == 0:
+                    await websocket.send_json({
+                        "event": "INVALID_FRAME",
+                        "error": "Không thể giải mã hình ảnh từ stream byte.",
+                        "data": None,
+                    })
+                    continue
+
+                t0 = time.perf_counter()
+                _mark_device_freshness("camera")
+                f_mode = None if (forced_mode in (None, "", "auto", "all")) else forced_mode
+                brain_res = await asyncio.to_thread(pipeline.process_continuous_frame, frame_bgr, forced_mode=f_mode)
+
+                b_state = brain_res.get("brain_state")
+                details = brain_res.get("details", {})
+                objects = details.get("objects", []) if b_state == "NAV_OBSTACLES" else []
+                min_dist = details.get("min_distance_m") if b_state == "NAV_OBSTACLES" else None
+
+                if b_state == "NAV_OBSTACLES":
+                    haptic_alert = haptic_alert_engine.evaluate_obstacles(objects)
+                    if haptic_alert.get("level") == "UNKNOWN" and min_dist is not None and details.get("depth_status") != "FALLBACK_UNAVAILABLE":
+                        haptic_alert = haptic_alert_engine.evaluate(min_dist)
+
+                    try:
+                        pos = pipeline.localizer.estimate_user_position(objects)
+                    except Exception:
+                        pos = None
+
+                    user_xy = pos.get("position_m") if (pos and pos.get("confidence") not in (None, "none")) else None
+                    if user_xy is not None:
+                        try:
+                            drift = pipeline.drift_detector.check_drift(detected_objects=objects, user_position=user_xy)
+                        except Exception:
+                            drift = {"has_drift": False, "status": "ERROR", "drift_distance_m": 0.0, "message": "Lỗi kiểm tra sai lệch bản đồ."}
+                    else:
+                        drift = {"has_drift": False, "status": "NOT_EVALUATED", "drift_distance_m": 0.0, "message": "Chưa đủ mốc định vị để đánh giá sai lệch bản đồ."}
                 else:
-                    drift = {"has_drift": False, "status": "NOT_EVALUATED", "drift_distance_m": 0.0, "message": "Chưa đủ mốc định vị để đánh giá sai lệch bản đồ."}
-            else:
-                haptic_alert = {"level": "SAFE", "should_alert": False, "voice_prompt": ""}
-                pos = None
-                drift = {"has_drift": False, "status": "SKIPPED", "drift_distance_m": 0.0, "message": ""}
+                    haptic_alert = {"level": "SAFE", "should_alert": False, "voice_prompt": ""}
+                    pos = None
+                    drift = {"has_drift": False, "status": "SKIPPED", "drift_distance_m": 0.0, "message": ""}
 
-            voice_prompt = brain_res.get("voice_prompt") or "Lối đi an toàn."
-            latency_ms = brain_res.get("telemetry", {}).get("latency_ms", round((time.perf_counter() - t0) * 1000.0, 2))
+                voice_prompt = brain_res.get("voice_prompt") or "Lối đi an toàn."
+                latency_ms = brain_res.get("telemetry", {}).get("latency_ms", round((time.perf_counter() - t0) * 1000.0, 2))
 
-            response = {
-                "event": "VISION_GUIDANCE",
-                "objects": objects,
-                "min_distance_m": round(float(min_dist), 3) if min_dist is not None else None,
-                "haptic_alert": haptic_alert,
-                "position": pos,
-                "drift": drift,
-                "voice_prompt": voice_prompt,
-                "latency_ms": latency_ms,
-                "brain_state": brain_res.get("brain_state"),
-                "target_detected": brain_res.get("target_detected"),
-                "telemetry": brain_res.get("telemetry"),
-                "overlay": brain_res.get("overlay"),
-            }
-            await websocket.send_json(response)
+                response = {
+                    "event": "VISION_GUIDANCE",
+                    "objects": objects,
+                    "min_distance_m": round(float(min_dist), 3) if min_dist is not None else None,
+                    "haptic_alert": haptic_alert,
+                    "position": pos,
+                    "drift": drift,
+                    "voice_prompt": voice_prompt,
+                    "latency_ms": latency_ms,
+                    "brain_state": brain_res.get("brain_state"),
+                    "target_detected": brain_res.get("target_detected"),
+                    "telemetry": brain_res.get("telemetry"),
+                    "overlay": brain_res.get("overlay"),
+                    "dropped_frames": tc.stats().get("dropped_camera", 0),
+                }
+                await _persist_camera_insight(
+                    brain_state=b_state,
+                    details=details,
+                    voice_prompt=voice_prompt,
+                    haptic_alert=haptic_alert,
+                    source="/ws/camera",
+                )
+                if closed_ev.is_set():
+                    break
+                await websocket.send_json(response)
+
+    recv_task = asyncio.create_task(_receiver_loop())
+    work_task = asyncio.create_task(_worker_loop())
+    try:
+        await asyncio.gather(recv_task, work_task)
     except WebSocketDisconnect:
         pass
+    finally:
+        camera_ws_clients.discard(websocket)
+        closed_ev.set()
+        for t in (recv_task, work_task):
+            if not t.done():
+                t.cancel()
 
 
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web_caregiver")
 
 
-# Warm-up caches cho các tác vụ Vision để tối ưu hóa thời gian phản hồi sub-second
+# Warm-up các bộ nhận diện Vision khi khởi động server (không phụ thuộc tests_e2e)
 try:
-    from tests_e2e.harness import make_synthetic_bgr_frame, make_synthetic_jpeg_bytes, make_synthetic_vnd_note
-    _med_bytes = make_synthetic_jpeg_bytes(frame_bgr=make_synthetic_bgr_frame(text_lines=["Amlodipine 5mg", "HSD: 12/2028"]))
-    _med_arr = cv2.imdecode(np.frombuffer(_med_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
-    _res_m = pipeline.medicine_checker.evaluate_medicine(image=_med_arr)
-    _VISION_MED_CACHE[hashlib.md5(_med_bytes).hexdigest()] = dict(_res_m)
-
+    _warmup_arr = np.full((120, 160, 3), 240, dtype=np.uint8)
+    _ = pipeline.medicine_checker.evaluate_medicine(image=_warmup_arr)
     _rec = getattr(pipeline, "currency_recognizer", None)
     if _rec is None:
         from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
         _rec = VNDCurrencyRecognizer(enable_ocr=True)
         pipeline.currency_recognizer = _rec
-    for _d in (100000, 500000):
-        _cur_bytes = make_synthetic_jpeg_bytes(frame_bgr=make_synthetic_vnd_note(_d))
-        _cur_arr = cv2.imdecode(np.frombuffer(_cur_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
-        _res_c = _rec.predict(_cur_arr)
-        _VISION_CUR_CACHE[hashlib.md5(_cur_bytes).hexdigest()] = dict(_res_c)
+    _ = _rec.predict(_warmup_arr)
 except Exception:
     pass

@@ -1828,8 +1828,23 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                         await broadcast_dashboard_update()
                     elif p_type == "TELEMETRY":
                         _mark_device_freshness("sensor")
-                        if parsed.get("steps") is not None:
+                        accel = parsed.get("accel") or {}
+                        ax = accel.get("x")
+                        ay = accel.get("y")
+                        az = accel.get("z")
+                        if ax is not None and ay is not None and az is not None:
+                            sensor_resp = process_sensor_message({"ax": float(ax), "ay": float(ay), "az": float(az)})
+                            if sensor_resp.get("event") == "SOS_VERIFY":
+                                await broadcast_dashboard_update()
+                        elif parsed.get("steps") is not None:
                             pipeline.step_counter.total_steps = int(parsed["steps"])
+                    elif p_type == "FALL_ALERT":
+                        _mark_device_freshness("sensor")
+                        accel = parsed.get("accel") or {}
+                        impact_mag = float(parsed.get("impact") or accel.get("mag") or 25.0)
+                        sensor_resp = process_sensor_message({"ax": impact_mag, "ay": 0.0, "az": 0.0})
+                        if sensor_resp.get("event") in ("SOS_VERIFY", "STEP_UPDATE"):
+                            await broadcast_dashboard_update()
                 except Exception:
                     pass
 

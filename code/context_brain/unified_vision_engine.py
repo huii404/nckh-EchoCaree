@@ -533,7 +533,10 @@ class UnifiedVisionEngine:
             avoid_boxes = [
                 o["bbox"]
                 for o in obstacles
-                if any(k in o.get("label", "") for k in ("keyboard", "laptop", "monitor", "mouse"))
+                if any(
+                    k in o.get("label", "")
+                    for k in ("keyboard", "laptop", "monitor", "mouse", "human face", "human head")
+                )
             ]
             box_rois = [
                 o["bbox"]

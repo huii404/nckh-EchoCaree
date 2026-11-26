@@ -11,7 +11,8 @@
   - Tạo `code/api/geo_search.py` (`FastSpatialMedicalSearch` L1 RAM + L2 SQLite) và chuyển `vietnam_medical_places.sqlite` vào `train_data/raw/lifestyle_logs/`.
   - Tạo `code/context_brain/unified_vision_engine.py` (`UnifiedVisionEngine` hợp nhất YOLOv8-OIV7, Tiền VNĐ, Thuốc/Vỉ thuốc, Temporal Stabilization, Voice Search Pinning & Anchor).
   - Nâng cấp `code/api/server.py`: tích hợp `/ws/phone_stream`, `/ws/dashboard_feed`, `_phone_ai_worker_loop`, `/phone`, `/api/v1/fast_medical_nearby` & `/api/v1/medical/nearby` siêu tốc.
-  - Nâng cấp `web_caregiver/index.html`, `web_caregiver/app.js`, `web_caregiver/phone_client.html`: xóa hoàn toàn `getUserMedia` / `cameraVideo` / `btnStartCamera` trên PC, ghép 100% camera, GPS & telemetry từ điện thoại truyền về.
+  - Nâng cấp `web_caregiver/index.html`, `web_caregiver/app.js`, `web_caregiver/phone_client.html`: xóa hoàn toàn `getUserMedia` / `cameraVideo` / `btnStartCamera` trên giao diện Dashboard PC (các endpoint cũ `/ws/camera`, `/ws/sensors` vẫn giữ để tương thích ngược), ghép 100% camera, GPS & telemetry từ điện thoại truyền về.
+  - Nối `TELEMETRY` (`ax, ay, az`) và `FALL_ALERT` trên `/ws/phone_stream` vào `process_sensor_message()` để chạy đếm bước & phát hiện nghi ngã thật ở backend; bổ sung `human face`/`human head` vào `avoid_boxes` trong `UnifiedVisionEngine`.
   - Tạo `code/evaluation/test_merged_logic.py` (unit/regression test cho Geo Search, Temporal Stabilization, Priority Arbiter, Voice Search và API endpoints); xóa các file thử nghiệm trùng lặp đã gộp trong `test/`.
   - Bổ sung `configs/medical_places_sample.json` để tự động seed SQLite khi clone mới, sửa ước lượng cự ly tiền/thuốc theo bbox trong `unified_vision_engine.py`, và đồng bộ link bản đồ GPS trên `web_caregiver/app.js`.
 

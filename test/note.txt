@@ -1,0 +1,14 @@
+1. đọc đoạn code lấy vị trí từ code chính(vị trí chuẩn đưa vô đây)
+2. kết nối model quét thuốc,tiền,người để test trong test/
+model lấy từ các thư mục ngoài cùng cấp test/
+
+-------
+model xử lý:
+1. không thể để web trên điện thoại gánh model để xử lý(nặng)
+2 kiến trúc nào để có thể nhận diện người,tiền,thuốc 
+3. nên nhớ là model nằm trên máy
+web mobile to web pc (pc chứa model) làm sao xử lý video stream ?
+4. hiện tại chưa chạy
+5. mọi đoạn code mới hiện tại đang nằm trong phạm vi test/ nên cứ nghiên cứu thoải mái không sợ ảnh hưởng đến code chính
+tạo tài liệu sơ đồ,.... để giải quyết vấn đề ngày
+6. xóa logic data giả ở dashboard camera trên điện thoại nhé,dùng cảm biến,model test cho chân thực

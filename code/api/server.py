@@ -45,6 +45,8 @@ from api.event_logger import DemoEventLogger
 from api.alert_router import AlertRouter
 from api.auth_db import AuthDatabase
 from api.cpp_core import TrafficController
+from api.geo_search import FastSpatialMedicalSearch
+from context_brain.unified_vision_engine import UnifiedVisionEngine
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = BASE_DIR / "web_caregiver"
@@ -59,6 +61,13 @@ pipeline = BlindAssistPipeline(
 haptic_alert_engine = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
 event_logger = DemoEventLogger(log_dir=LOG_DIR)
 alert_router = AlertRouter(dedupe_window_sec=5.0)
+geo_engine = FastSpatialMedicalSearch()
+unified_ai = UnifiedVisionEngine(
+    load_models=True,
+    currency_recognizer=getattr(pipeline, "currency_recognizer", None),
+    medicine_checker=getattr(pipeline, "medicine_checker", None),
+    blister_detector=getattr(pipeline, "blister_detector", None),
+)
 auth_db = AuthDatabase(
     db_path=LOG_DIR / "echocaree.db",
     default_profile_path=BASE_DIR / "configs" / "medical_profile_sample.json",
@@ -142,6 +151,14 @@ if _saved_snapshot and isinstance(_saved_snapshot.get("caregiver_state"), dict):
 
 caregiver_ws_clients: Set[WebSocket] = set()
 camera_ws_clients: Set[WebSocket] = set()
+phone_stream_sockets: Set[WebSocket] = set()
+dashboard_feed_sockets: Set[WebSocket] = set()
+_phone_ai_mode: str = "auto"
+_active_search_target: Optional[str] = None
+_search_session_id: int = 0
+_latest_phone_frame: Optional[bytes] = None
+_last_phone_ai_time: float = 0.0
+_phone_ai_worker_task: Optional[asyncio.Task] = None
 _CAMERA_LOG_COOLDOWN: Dict[str, float] = {}
 _REMINDED_MED_SLOTS: Set[str] = set()
 _NEARBY_CACHE_PATH = BASE_DIR / "train_data" / "raw" / "lifestyle_logs" / "nearby_medical_cache.json"
@@ -622,7 +639,10 @@ async def _medication_scheduler_loop() -> None:
 
 @app.on_event("startup")
 async def _start_background_schedulers() -> None:
+    global _phone_ai_worker_task
     asyncio.create_task(_medication_scheduler_loop())
+    if _phone_ai_worker_task is None:
+        _phone_ai_worker_task = asyncio.create_task(_phone_ai_worker_loop())
 
 
 async def broadcast_dashboard_update() -> None:
@@ -815,13 +835,14 @@ async def remind_medicine(req: MedicineRemindRequest) -> Dict[str, Any]:
     return {"status": "sent", "message": msg, "voice_prompt": voice_msg}
 
 
+@app.get("/api/v1/fast_medical_nearby")
 @app.get("/api/v1/medical/nearby")
 async def get_nearby_medical_facilities(
     lat: Optional[float] = Query(None),
     lng: Optional[float] = Query(None),
     radius_km: float = Query(3.0, ge=1.0, le=10.0),
 ) -> Dict[str, Any]:
-    """Dò cơ sở y tế (bệnh viện, phòng khám, nhà thuốc) trong bán kính 2-5 km quanh vị trí hiện tại."""
+    """Dò cơ sở y tế (bệnh viện, phòng khám, nhà thuốc) siêu tốc qua L1 RAM + L2 SQLite (< 2ms)."""
     loc = caregiver_state.get("latest_location") or {}
     use_lat = float(lat) if lat is not None else loc.get("lat")
     use_lng = float(lng) if lng is not None else loc.get("lng")
@@ -835,19 +856,15 @@ async def get_nearby_medical_facilities(
             "message": "Chưa có tọa độ GPS hiện tại để dò cơ sở y tế.",
         }
 
-    radius_m = int(max(2000.0, min(5000.0, float(radius_km) * 1000.0)))
+    fast_res = await asyncio.to_thread(geo_engine.search_nearby_fast, float(use_lat), float(use_lng), float(radius_km))
+    if fast_res.get("facilities"):
+        return fast_res
+
+    radius_m = int(max(1000.0, min(10000.0, float(radius_km) * 1000.0)))
     center_address = await asyncio.to_thread(_reverse_geocode_address, float(use_lat), float(use_lng))
     try:
         facilities = await asyncio.to_thread(_fetch_overpass_medical, float(use_lat), float(use_lng), radius_m)
         if facilities:
-            try:
-                _NEARBY_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-                _NEARBY_CACHE_PATH.write_text(
-                    json.dumps({"lat": use_lat, "lng": use_lng, "radius_km": radius_km, "center_address": center_address, "facilities": facilities}, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
-            except Exception:
-                pass
             return {
                 "status": "ok",
                 "center": {"lat": float(use_lat), "lng": float(use_lng)},
@@ -856,58 +873,10 @@ async def get_nearby_medical_facilities(
                 "source": "openstreetmap",
                 "facilities": facilities,
             }
-    except Exception as exc:
-        import logging
-        logging.getLogger(__name__).warning("Overpass API lookup failed, using fallback cache: %s", exc)
+    except Exception:
+        pass
 
-    if _NEARBY_CACHE_PATH.exists():
-        try:
-            cached = json.loads(_NEARBY_CACHE_PATH.read_text(encoding="utf-8"))
-            if cached.get("facilities"):
-                return {
-                    "status": "ok",
-                    "center": {"lat": float(use_lat), "lng": float(use_lng)},
-                    "radius_km": round(radius_m / 1000.0, 1),
-                    "source": "local_cache",
-                    "facilities": cached["facilities"],
-                }
-        except Exception:
-            pass
-
-    # Fallback mẫu cục bộ khi mất mạng hoàn toàn
-    offline_samples = [
-        {
-            "name": "Trạm Y tế / Phòng khám Đa khoa Khu vực (Offline mẫu)",
-            "type": "clinic",
-            "type_vi": "Phòng khám",
-            "lat": round(float(use_lat) + 0.008, 6),
-            "lng": round(float(use_lng) + 0.006, 6),
-            "distance_m": 1100,
-            "distance_km": 1.1,
-            "address": "Trong bán kính 2-5 km quanh vị trí hiện tại",
-            "phone": "115",
-            "maps_url": f"https://www.google.com/maps/search/hospital+pharmacy/@{use_lat},{use_lng},14z",
-        },
-        {
-            "name": "Bệnh viện Đa khoa gần nhất (Mở Google Maps khi có mạng)",
-            "type": "hospital",
-            "type_vi": "Bệnh viện",
-            "lat": round(float(use_lat) + 0.018, 6),
-            "lng": round(float(use_lng) - 0.012, 6),
-            "distance_m": 2400,
-            "distance_km": 2.4,
-            "address": "Tìm kiếm trực tiếp trên Google Maps",
-            "phone": "115",
-            "maps_url": f"https://www.google.com/maps/search/hospital/@{use_lat},{use_lng},14z",
-        },
-    ]
-    return {
-        "status": "ok",
-        "center": {"lat": float(use_lat), "lng": float(use_lng)},
-        "radius_km": round(radius_m / 1000.0, 1),
-        "source": "offline_fallback",
-        "facilities": offline_samples,
-    }
+    return fast_res
 
 
 _VISION_CACHE_MAX = 64
@@ -1661,6 +1630,293 @@ async def websocket_phone_camera(websocket: WebSocket):
         for t in (recv_task, work_task):
             if not t.done():
                 t.cancel()
+
+
+async def _broadcast_phone_dashboard(payload: dict) -> None:
+    """Gửi thông điệp đồng bộ tới cả Phone stream và Dashboard feed."""
+    txt = json.dumps(payload, ensure_ascii=False)
+    for sock_set in (phone_stream_sockets, dashboard_feed_sockets):
+        dead = set()
+        for ws_conn in list(sock_set):
+            try:
+                await ws_conn.send_text(txt)
+            except Exception:
+                dead.add(ws_conn)
+        sock_set.difference_update(dead)
+
+
+async def _phone_ai_worker_loop() -> None:
+    """Chạy UnifiedVisionEngine ở background cho luồng camera điện thoại mà không chặn WebSocket."""
+    global _last_phone_ai_time, _latest_phone_frame
+    while True:
+        await asyncio.sleep(0.03)
+        if _latest_phone_frame is None or len(phone_stream_sockets) == 0:
+            continue
+        now = time.perf_counter()
+        if now - _last_phone_ai_time < 0.20:
+            continue
+
+        frame_bytes = _latest_phone_frame
+        _latest_phone_frame = None
+        _last_phone_ai_time = now
+
+        req_mode = _phone_ai_mode
+        req_target = _active_search_target
+        req_sess_id = _search_session_id
+
+        try:
+            def _infer(b: bytes, mode: str, target: Optional[str]):
+                arr = np.frombuffer(b, dtype=np.uint8)
+                img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                if img is None:
+                    return None, None
+                ai_r = unified_ai.process_frame_auto(img, forced_mode=mode if mode != "auto" else None)
+                raw_obs = ai_r.pop("_raw_obstacles", None)
+                search_r = None
+                if target:
+                    search_r = unified_ai.search_target_object(
+                        img,
+                        target,
+                        precomputed_obstacles=raw_obs if mode == "auto" else None,
+                    )
+                return ai_r, search_r
+
+            ai_res, search_res = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target)
+            if not ai_res or len(phone_stream_sockets) == 0:
+                continue
+
+            _mark_device_freshness("camera")
+            session_still_valid = req_sess_id == _search_session_id
+            valid_search = bool(search_res and _active_search_target and session_still_valid)
+            if valid_search:
+                search_res["search_id"] = req_sess_id
+                ai_res["search_result"] = search_res
+            else:
+                ai_res.pop("search_result", None)
+                search_res = None
+
+            ai_payload = json.dumps({"type": "AI_DETECTION", "data": ai_res}, ensure_ascii=False)
+            dead_ai = set()
+            for db in list(dashboard_feed_sockets):
+                try:
+                    await db.send_text(ai_payload)
+                except Exception:
+                    dead_ai.add(db)
+            dashboard_feed_sockets.difference_update(dead_ai)
+
+            if valid_search and search_res:
+                s_payload = json.dumps(
+                    {
+                        "type": "OBJECT_FOUND" if search_res["status"] == "FOUND" else "SEARCH_STATUS",
+                        "search_id": req_sess_id,
+                        "target": _active_search_target,
+                        "direction": search_res.get("direction"),
+                        "distance": search_res.get("distance_m"),
+                        "earcon": search_res.get("earcon"),
+                        "text": search_res.get("speech_text"),
+                    },
+                    ensure_ascii=False,
+                )
+                for p in list(phone_stream_sockets):
+                    try:
+                        await p.send_text(s_payload)
+                    except Exception:
+                        pass
+            elif session_still_valid and not _active_search_target and ai_res.get("danger_proximity"):
+                prox_payload = json.dumps(
+                    {
+                        "type": "PROXIMITY_ALERT",
+                        "text": ai_res.get("primary_announcement", "Chú ý: Có vật cản rất gần!"),
+                    },
+                    ensure_ascii=False,
+                )
+                for p in list(phone_stream_sockets):
+                    try:
+                        await p.send_text(prox_payload)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+
+@app.get("/phone")
+async def get_phone_client_page():
+    """Phục vụ giao diện Mobile Phone Client cho người khiếm thị."""
+    from fastapi.responses import HTMLResponse
+
+    phone_path = WEB_DIR / "phone_client.html"
+    if phone_path.exists():
+        return HTMLResponse(phone_path.read_text(encoding="utf-8"))
+    return HTMLResponse("<h1>Chưa tìm thấy web_caregiver/phone_client.html</h1>", status_code=404)
+
+
+@app.websocket("/ws/phone_stream")
+async def ws_phone_stream_endpoint(websocket: WebSocket):
+    """Kênh nhận luồng video + telemetry + GPS từ điện thoại và chuyển tiếp sang Dashboard."""
+    global _phone_ai_mode, _active_search_target, _search_session_id, _latest_phone_frame
+    await websocket.accept()
+    phone_stream_sockets.add(websocket)
+
+    st_msg = json.dumps({"type": "PHONE_STATUS", "connected": True, "count": len(phone_stream_sockets)})
+    for db in list(dashboard_feed_sockets):
+        try:
+            await db.send_text(st_msg)
+        except Exception:
+            pass
+
+    try:
+        if _active_search_target:
+            await websocket.send_text(
+                json.dumps({"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}, ensure_ascii=False)
+            )
+        else:
+            await websocket.send_text(json.dumps({"type": "SEARCH_CANCELLED", "search_id": _search_session_id}))
+    except Exception:
+        pass
+
+    try:
+        while True:
+            msg = await websocket.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+
+            if "bytes" in msg and msg["bytes"]:
+                raw_bytes = msg["bytes"]
+                _latest_phone_frame = raw_bytes
+                _mark_device_freshness("camera")
+                dead = set()
+                for db in list(dashboard_feed_sockets):
+                    try:
+                        await db.send_bytes(raw_bytes)
+                    except Exception:
+                        dead.add(db)
+                dashboard_feed_sockets.difference_update(dead)
+
+            elif "text" in msg and msg["text"]:
+                text_data = msg["text"]
+                handled_search = False
+                try:
+                    parsed = json.loads(text_data)
+                    p_type = parsed.get("type")
+                    if p_type == "SET_MODE":
+                        _phone_ai_mode = parsed.get("mode", "auto")
+                    elif p_type == "VOICE_SEARCH_OBJECT":
+                        _active_search_target = parsed.get("target")
+                        _search_session_id += 1
+                        handled_search = True
+                        await _broadcast_phone_dashboard(
+                            {"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}
+                        )
+                    elif p_type == "CANCEL_SEARCH":
+                        _active_search_target = None
+                        _search_session_id += 1
+                        handled_search = True
+                        await _broadcast_phone_dashboard({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
+                    elif p_type in ("GPS", "REAL_ADDRESS") and parsed.get("lat") is not None and parsed.get("lng") is not None:
+                        caregiver_state["is_demo_data"] = False
+                        caregiver_state["latest_location"] = {
+                            "lat": round(float(parsed["lat"]), 6),
+                            "lng": round(float(parsed["lng"]), 6),
+                            "accuracy_m": parsed.get("accuracy"),
+                            "address": parsed.get("address"),
+                            "source": "phone_hardware_gps",
+                            "updated_at": datetime.now().isoformat(),
+                        }
+                        _mark_device_freshness("gps")
+                        await broadcast_dashboard_update()
+                    elif p_type == "TELEMETRY":
+                        _mark_device_freshness("sensor")
+                        if parsed.get("steps") is not None:
+                            pipeline.step_counter.total_steps = int(parsed["steps"])
+                except Exception:
+                    pass
+
+                if not handled_search:
+                    dead = set()
+                    for db in list(dashboard_feed_sockets):
+                        try:
+                            await db.send_text(text_data)
+                        except Exception:
+                            dead.add(db)
+                    dashboard_feed_sockets.difference_update(dead)
+
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
+        phone_stream_sockets.discard(websocket)
+        if len(phone_stream_sockets) == 0:
+            _latest_phone_frame = None
+            _active_search_target = None
+            _phone_ai_mode = "auto"
+            _search_session_id += 1
+        st_disc = json.dumps({"type": "PHONE_STATUS", "connected": len(phone_stream_sockets) > 0, "count": len(phone_stream_sockets)})
+        cancel_msg = json.dumps({"type": "SEARCH_CANCELLED", "search_id": _search_session_id}) if len(phone_stream_sockets) == 0 else None
+        for db in list(dashboard_feed_sockets):
+            try:
+                await db.send_text(st_disc)
+                if cancel_msg:
+                    await db.send_text(cancel_msg)
+            except Exception:
+                pass
+
+
+@app.websocket("/ws/dashboard_feed")
+async def ws_dashboard_feed_endpoint(websocket: WebSocket):
+    """Kênh phát trực tiếp video + AI HUD + telemetry từ điện thoại sang Dashboard Người giám hộ."""
+    global _phone_ai_mode, _active_search_target, _search_session_id
+    await websocket.accept()
+    dashboard_feed_sockets.add(websocket)
+
+    init_st = json.dumps({"type": "PHONE_STATUS", "connected": len(phone_stream_sockets) > 0, "count": len(phone_stream_sockets)})
+    try:
+        await websocket.send_text(init_st)
+        if _active_search_target:
+            await websocket.send_text(
+                json.dumps({"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}, ensure_ascii=False)
+            )
+        else:
+            await websocket.send_text(json.dumps({"type": "SEARCH_CANCELLED", "search_id": _search_session_id}))
+    except Exception:
+        pass
+
+    try:
+        while True:
+            data = await websocket.receive_text()
+            try:
+                cmd = json.loads(data)
+                c_type = cmd.get("type")
+                if c_type == "SET_MODE":
+                    _phone_ai_mode = cmd.get("mode", "auto")
+                    continue
+                if c_type == "VOICE_SEARCH_OBJECT":
+                    _active_search_target = cmd.get("target")
+                    _search_session_id += 1
+                    await _broadcast_phone_dashboard(
+                        {"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}
+                    )
+                    continue
+                if c_type == "CANCEL_SEARCH":
+                    _active_search_target = None
+                    _search_session_id += 1
+                    await _broadcast_phone_dashboard({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
+                    continue
+
+                dead = set()
+                for p in list(phone_stream_sockets):
+                    try:
+                        if c_type == "CMD_VIBRATE":
+                            await p.send_text(json.dumps({"type": "HAPTIC_VIBRATE", "pattern": cmd.get("pattern", [200, 100, 200])}))
+                        elif c_type == "CMD_VOICE":
+                            await p.send_text(json.dumps({"type": "VOICE_PROMPT", "text": cmd.get("text", "")}))
+                    except Exception:
+                        dead.add(p)
+                phone_stream_sockets.difference_update(dead)
+            except Exception:
+                pass
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
+        dashboard_feed_sockets.discard(websocket)
 
 
 if WEB_DIR.exists():

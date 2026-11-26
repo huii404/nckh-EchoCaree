@@ -112,7 +112,7 @@ async function checkAuthSession() {
   if (currentUser) {
     await fetchDashboard();
     connectCaregiverWebSocket();
-    startAutoBrowserLocation();
+    connectPhoneDashboardFeed();
   }
 }
 
@@ -139,7 +139,7 @@ document.getElementById("loginForm")?.addEventListener("submit", async (e) => {
     showToast(`Chào mừng ${currentUser.full_name}!`, "safe");
     await fetchDashboard();
     connectCaregiverWebSocket();
-    startAutoBrowserLocation();
+    connectPhoneDashboardFeed();
   } catch {
     showAuthError("Không kết nối được tới máy chủ FastAPI.");
   }
@@ -181,7 +181,7 @@ document.getElementById("registerForm")?.addEventListener("submit", async (e) =>
     showToast("Tạo tài khoản thành công! Đã liên kết thông tin người thân.", "safe");
     await fetchDashboard();
     connectCaregiverWebSocket();
-    startAutoBrowserLocation();
+    connectPhoneDashboardFeed();
   } catch {
     showAuthError("Không kết nối được tới máy chủ FastAPI.");
   }
@@ -196,8 +196,7 @@ document.getElementById("btnLogout")?.addEventListener("click", async () => {
   currentUser = null;
   currentState = null;
   profileFormDirty = false;
-  stopCamera();
-  stopAutoBrowserLocation();
+  disconnectPhoneDashboardFeed();
   if (wsReconnectTimer) {
     clearTimeout(wsReconnectTimer);
     wsReconnectTimer = null;
@@ -858,64 +857,11 @@ document.getElementById("btnRemindMed")?.addEventListener("click", () => {
 });
 
 function stopAutoBrowserLocation() {
-  if (geoWatchId !== null && navigator.geolocation) {
-    navigator.geolocation.clearWatch(geoWatchId);
-    geoWatchId = null;
-  }
+  // Đã chuyển sang nhận GPS trực tiếp từ điện thoại qua /ws/phone_stream
 }
 
 function startAutoBrowserLocation() {
-  const gpsMetaEl = document.getElementById("gpsMeta");
-  if (!navigator.geolocation) {
-    if (gpsMetaEl) gpsMetaEl.textContent = "Trình duyệt không hỗ trợ định vị Geolocation.";
-    return;
-  }
-  if (geoWatchId !== null) return;
-
-  if (gpsMetaEl && !currentState?.latest_location) {
-    gpsMetaEl.textContent = "Đang tự động lấy vị trí từ trình duyệt...";
-  }
-
-  geoWatchId = navigator.geolocation.watchPosition(
-    async (pos) => {
-      const now = Date.now();
-      const lat = pos.coords.latitude;
-      const lng = pos.coords.longitude;
-      const movedEnough =
-        !lastAutoGeoCoords ||
-        Math.abs(lat - lastAutoGeoCoords.lat) > 0.0001 ||
-        Math.abs(lng - lastAutoGeoCoords.lng) > 0.0001;
-
-      if (lastAutoGeoSentAt && now - lastAutoGeoSentAt < 10000 && !movedEnough) {
-        return;
-      }
-
-      lastAutoGeoSentAt = now;
-      lastAutoGeoCoords = { lat, lng };
-      try {
-        await sendAction("/api/v1/location", {
-          lat,
-          lng,
-          accuracy_m: pos.coords.accuracy,
-          source: "dashboard_browser_auto",
-          timestamp: new Date(pos.timestamp || now).toISOString(),
-        });
-      } catch {
-        // Ignore transient network errors during background GPS sync
-      }
-    },
-    (err) => {
-      const msgMap = {
-        1: "Trình duyệt từ chối quyền truy cập vị trí.",
-        2: "Không xác định được vị trí thiết bị.",
-        3: "Hết thời gian chờ lấy vị trí GPS tự động.",
-      };
-      if (gpsMetaEl && !currentState?.latest_location) {
-        gpsMetaEl.textContent = msgMap[err.code] || "Không thể tự động lấy vị trí.";
-      }
-    },
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
-  );
+  // Đã bỏ lấy GPS trình duyệt PC làm nguồn chính; chờ GPS từ điện thoại (/phone)
 }
 
 document.getElementById("simAllergyMed")?.addEventListener("click", () => {
@@ -1026,532 +972,369 @@ class SmartSpeechDispatcher {
 
 const ttsDispatcher = new SmartSpeechDispatcher();
 
-// --- Camera AI & Vision Test Handler ---
-let cameraStream = null;
-let autoPerceptionTimer = null;
-let sceneMonitorTimer = null;
-let isAnalyzingFrame = false;
-let visionRequestSeq = 0;
-let activeVisionAbortController = null;
-let lastSentThumb = null;
-let lastVisionResultAt = 0;
-const _miniThumbCanvas = document.createElement("canvas");
-_miniThumbCanvas.width = 32;
-_miniThumbCanvas.height = 24;
-const _miniThumbCtx = _miniThumbCanvas.getContext("2d", { willReadFrequently: true });
+// --- Luồng Camera, Telemetry & GPS trực tiếp từ Điện thoại (/ws/dashboard_feed) ---
+let phoneFeedSocket = null;
+let phoneFeedReconnectTimer = null;
+let currentPhoneAiData = null;
+let lastPhoneAiAt = 0;
+let lastPhoneBlobUrl = null;
+let isDashSearching = false;
+let activeDashSearchId = 0;
+let _audioCtx = null;
+let _lastVoiceSpeakAt = 0;
+const _dashTtsAudio = new Audio();
 
-function _captureMiniThumb() {
-  if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight || !_miniThumbCtx) return null;
-  _miniThumbCtx.drawImage(videoEl, 0, 0, 32, 24);
-  const rgba = _miniThumbCtx.getImageData(0, 0, 32, 24).data;
-  const gray = new Uint8Array(32 * 24);
-  for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
-    gray[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+function disconnectPhoneDashboardFeed() {
+  if (phoneFeedReconnectTimer) {
+    clearTimeout(phoneFeedReconnectTimer);
+    phoneFeedReconnectTimer = null;
   }
-  return gray;
-}
-
-function _frameDiffMad(a, b) {
-  if (!a || !b || a.length !== b.length) return 255;
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
-  return sum / a.length;
-}
-
-function clearVisionOverlayImmediate() {
-  _prevOverlayBoxes = [];
-  if (overlayCanvasEl) {
-    const ctx = overlayCanvasEl.getContext("2d");
-    ctx.clearRect(0, 0, overlayCanvasEl.width, overlayCanvasEl.height);
+  if (phoneFeedSocket) {
+    phoneFeedSocket.onclose = null;
+    phoneFeedSocket.close();
+    phoneFeedSocket = null;
   }
 }
 
-function cancelInFlightVision(reasonClear = true) {
-  visionRequestSeq += 1;
-  if (activeVisionAbortController) {
-    try {
-      activeVisionAbortController.abort();
-    } catch {
-      // Ignore abort errors
+function connectPhoneDashboardFeed() {
+  if (!window.location.protocol.startsWith("http")) return;
+  if (phoneFeedSocket && phoneFeedSocket.readyState <= WebSocket.OPEN) return;
+  const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${wsProto}//${window.location.host}/ws/dashboard_feed`;
+  phoneFeedSocket = new WebSocket(wsUrl);
+  phoneFeedSocket.binaryType = "blob";
+
+  const phoneBadge = document.getElementById("phoneStatusBadge");
+  const liveFeed = document.getElementById("liveFeed");
+  if (liveFeed && !liveFeed.dataset.hudBound) {
+    liveFeed.dataset.hudBound = "1";
+    liveFeed.onload = () => drawPhoneAiHud();
+  }
+
+  phoneFeedSocket.onopen = () => {
+    if (phoneBadge) {
+      phoneBadge.textContent = "Đang chờ điện thoại (/phone)";
+      phoneBadge.className = "badge badge-neutral";
     }
-    activeVisionAbortController = null;
-  }
-  isAnalyzingFrame = false;
-  if (reasonClear) clearVisionOverlayImmediate();
-}
+  };
 
-const videoEl = document.getElementById("cameraVideo");
-const canvasEl = document.getElementById("cameraCanvas");
-const overlayCanvasEl = document.getElementById("cameraOverlayCanvas");
-const taskSelectEl = document.getElementById("cameraTaskSelect");
-const statusBadgeEl = document.getElementById("cameraStatusBadge");
-const resultBoxEl = document.getElementById("cameraResultBox");
-
-function getVisionEndpoint(mode) {
-  const m = (mode || taskSelectEl?.value || "auto").toLowerCase();
-  if (m === "auto" || m.includes("tự động")) {
-    return `${API_BASE}/api/v1/brain/process_frame?mode=auto`;
-  }
-  if (m.includes("obstacle") || m.includes("vật cản") || m.includes("depth")) {
-    return `${API_BASE}/api/v1/brain/process_frame?mode=obstacles`;
-  }
-  if (m.includes("currency") || m.includes("tiền") || m.includes("vnd")) {
-    return `${API_BASE}/api/v1/brain/process_frame?mode=currency`;
-  }
-  return `${API_BASE}/api/v1/brain/process_frame?mode=medicine`;
-}
-
-function updateTelemetryHud(telemetry, brainState) {
-  if (telemetry) {
-    const fpsEl = document.getElementById("telemetryFps");
-    if (fpsEl) fpsEl.textContent = `${Number(telemetry.fps || 0).toFixed(1)} FPS`;
-
-    const b = telemetry.breakdown || {};
-    const gEl = document.getElementById("latGate");
-    if (gEl) gEl.textContent = b.gatekeeper_ms ?? "--";
-    const vEl = document.getElementById("latVis");
-    if (vEl) vEl.textContent = b.vision_ms ?? "--";
-    const dEl = document.getElementById("latDep");
-    if (dEl) dEl.textContent = b.depth_ms ?? "--";
-    const oEl = document.getElementById("latOcr");
-    if (oEl) oEl.textContent = b.ocr_ms ?? "--";
-    const tEl = document.getElementById("latTot");
-    if (tEl) tEl.textContent = b.total_ms ?? telemetry.latency_ms ?? "--";
-  }
-  const stateEl = document.getElementById("telemetryBrainState");
-  if (stateEl && brainState) {
-    stateEl.textContent = brainState;
-    if (brainState.includes("EMERGENCY") || brainState.includes("SOS")) {
-      stateEl.className = "badge badge-danger";
-    } else if (brainState.includes("CURRENCY")) {
-      stateEl.className = "badge badge-warn";
-    } else {
-      stateEl.className = "badge badge-safe";
+  phoneFeedSocket.onclose = () => {
+    if (phoneBadge) {
+      phoneBadge.textContent = "Mất kết nối luồng điện thoại";
+      phoneBadge.className = "badge badge-warn";
     }
-  }
-}
-
-let _prevOverlayBoxes = [];
-
-function _getVideoContentRect(stageW, stageH) {
-  const vw = videoEl?.videoWidth || 0;
-  const vh = videoEl?.videoHeight || 0;
-  if (!vw || !vh || !stageW || !stageH) {
-    return { ox: 0, oy: 0, rw: stageW, rh: stageH };
-  }
-  const videoRatio = vw / vh;
-  const stageRatio = stageW / stageH;
-  if (videoRatio > stageRatio) {
-    const rw = stageW;
-    const rh = stageW / videoRatio;
-    return { ox: 0, oy: (stageH - rh) / 2, rw, rh };
-  }
-  const rh = stageH;
-  const rw = stageH * videoRatio;
-  return { ox: (stageW - rw) / 2, oy: 0, rw, rh };
-}
-
-function _smoothBoxes(boxes) {
-  if (!boxes || !boxes.length) {
-    _prevOverlayBoxes = [];
-    return [];
-  }
-  const alpha = 0.65;
-  const smoothed = boxes.map((box) => {
-    const baseLabel = String(box.label || "").split(":")[0].trim();
-    const prev = _prevOverlayBoxes.find((p) => String(p.label || "").split(":")[0].trim() === baseLabel);
-    if (!prev) return box;
-    return {
-      ...box,
-      x: prev.x * (1 - alpha) + (box.x ?? 0.2) * alpha,
-      y: prev.y * (1 - alpha) + (box.y ?? 0.2) * alpha,
-      w: prev.w * (1 - alpha) + (box.w ?? 0.6) * alpha,
-      h: prev.h * (1 - alpha) + (box.h ?? 0.6) * alpha,
-    };
-  });
-  _prevOverlayBoxes = smoothed;
-  return smoothed;
-}
-
-function drawOverlayBoxes(boxes) {
-  if (!overlayCanvasEl) return;
-  const ctx = overlayCanvasEl.getContext("2d");
-  const cw = overlayCanvasEl.clientWidth || 320;
-  const ch = overlayCanvasEl.clientHeight || 240;
-  if (overlayCanvasEl.width !== cw) overlayCanvasEl.width = cw;
-  if (overlayCanvasEl.height !== ch) overlayCanvasEl.height = ch;
-  ctx.clearRect(0, 0, cw, ch);
-
-  const smoothList = _smoothBoxes(boxes);
-  if (!smoothList.length) return;
-
-  const { ox, oy, rw, rh } = _getVideoContentRect(cw, ch);
-
-  smoothList.forEach((box) => {
-    const bx = ox + (box.x ?? 0.2) * rw;
-    const by = oy + (box.y ?? 0.2) * rh;
-    const bw = (box.w ?? 0.6) * rw;
-    const bh = (box.h ?? 0.6) * rh;
-    const col = box.color || "#10b981";
-
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(bx, by, bw, bh);
-
-    if (box.label) {
-      ctx.font = "bold 13px sans-serif";
-      const text = box.label;
-      const textWidth = ctx.measureText(text).width;
-      ctx.fillStyle = col;
-      ctx.fillRect(bx, Math.max(0, by - 22), textWidth + 8, 20);
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(text, bx + 4, Math.max(14, by - 7));
+    if (currentUser && !phoneFeedReconnectTimer) {
+      phoneFeedReconnectTimer = setTimeout(() => {
+        phoneFeedReconnectTimer = null;
+        connectPhoneDashboardFeed();
+      }, 2500);
     }
-  });
-}
+  };
 
-function startAutoPerceptionLoop() {
-  if (autoPerceptionTimer) clearInterval(autoPerceptionTimer);
-  if (sceneMonitorTimer) clearInterval(sceneMonitorTimer);
-
-  // Giám sát đổi cảnh nhanh (~220ms): nếu vật thể/cảnh thay đổi đột ngột, lập tức xóa khung cũ & hủy phiên trễ
-  sceneMonitorTimer = setInterval(() => {
-    if (!cameraStream || !videoEl || !videoEl.videoWidth || !lastSentThumb) return;
-    const nowThumb = _captureMiniThumb();
-    const mad = _frameDiffMad(nowThumb, lastSentThumb);
-    if (mad >= 18) {
-      lastSentThumb = null;
-      lastVisionResultAt = 0;
-      cancelInFlightVision(true);
-    }
-  }, 220);
-
-  autoPerceptionTimer = setInterval(async () => {
-    const chk = document.getElementById("chkAutoPerception");
-    if (!chk || !chk.checked || !cameraStream || !videoEl || isAnalyzingFrame) return;
-    if (!videoEl.videoWidth || !videoEl.videoHeight) return;
-
-    const curThumb = _captureMiniThumb();
-    // Giảm render/gửi thừa khi khung hình tĩnh chưa đổi (< 2.2) và vừa có kết quả < 3.5s
-    if (lastSentThumb && curThumb && _frameDiffMad(curThumb, lastSentThumb) < 2.2 && Date.now() - lastVisionResultAt < 3500) {
+  phoneFeedSocket.onmessage = async (event) => {
+    if (event.data instanceof Blob) {
+      if (lastPhoneBlobUrl) URL.revokeObjectURL(lastPhoneBlobUrl);
+      lastPhoneBlobUrl = URL.createObjectURL(event.data);
+      if (liveFeed) liveFeed.src = lastPhoneBlobUrl;
+      drawPhoneAiHud();
       return;
     }
 
-    isAnalyzingFrame = true;
-    lastSentThumb = curThumb;
     try {
-      const vw = videoEl.videoWidth || 640;
-      const vh = videoEl.videoHeight || 480;
-      const scale = Math.min(1, 640 / vw, 640 / vh);
-      const w = Math.max(1, Math.round(vw * scale));
-      const h = Math.max(1, Math.round(vh * scale));
-      canvasEl.width = w;
-      canvasEl.height = h;
-      const ctx = canvasEl.getContext("2d");
-      ctx.drawImage(videoEl, 0, 0, w, h);
-
-      canvasEl.toBlob(
-        async (blob) => {
-          if (blob) {
-            try {
-              await sendVisionImage(blob, true);
-            } finally {
-              isAnalyzingFrame = false;
-            }
+      const msg = JSON.parse(event.data);
+      if (msg.type === "TELEMETRY") {
+        handlePhoneTelemetry(msg);
+      } else if (msg.type === "AI_DETECTION") {
+        currentPhoneAiData = msg.data;
+        lastPhoneAiAt = Date.now();
+        renderPhoneAiResult(currentPhoneAiData);
+        drawPhoneAiHud();
+      } else if (msg.type === "VOICE_SEARCH_OBJECT" || msg.type === "SEARCH_STARTED") {
+        if (msg.search_id) activeDashSearchId = msg.search_id;
+        if (msg.target) showDashSearchGuide(msg.target);
+      } else if (msg.type === "CANCEL_SEARCH" || msg.type === "SEARCH_CANCELLED") {
+        if (msg.search_id) activeDashSearchId = msg.search_id;
+        resetDashSearchUI();
+      } else if (msg.type === "PHONE_STATUS") {
+        if (phoneBadge) {
+          if (msg.connected) {
+            phoneBadge.textContent = `Đã kết nối điện thoại (${msg.count || 1})`;
+            phoneBadge.className = "badge badge-safe";
           } else {
-            isAnalyzingFrame = false;
+            phoneBadge.textContent = "Đang chờ điện thoại kết nối...";
+            phoneBadge.className = "badge badge-neutral";
           }
-        },
-        "image/jpeg",
-        0.8
-      );
+        }
+      } else if (msg.type === "GPS" || msg.type === "REAL_ADDRESS") {
+        if (msg.lat != null && msg.lng != null) {
+          const coordsEl = document.getElementById("gpsCoords");
+          const addrEl = document.getElementById("gpsAddress");
+          const metaEl = document.getElementById("gpsMeta");
+          if (coordsEl) coordsEl.textContent = `${Number(msg.lat).toFixed(5)}, ${Number(msg.lng).toFixed(5)}`;
+          if (addrEl && msg.address) addrEl.textContent = `Địa chỉ: ${msg.address}`;
+          if (metaEl) metaEl.textContent = `GPS Điện thoại thật (±${msg.accuracy || 5}m)`;
+        }
+      } else if (msg.type === "FALL_ALERT") {
+        const fallEl = document.getElementById("dispFallState");
+        if (fallEl) {
+          fallEl.textContent = "CẢNH BÁO TÉ NGÃ KHẨN CẤP!";
+          fallEl.style.color = "#ef4444";
+        }
+        fetchNearbyMedical(5);
+      }
     } catch {
-      isAnalyzingFrame = false;
+      // Ignore malformed WS message
     }
-  }, 900);
+  };
 }
 
-function stopAutoPerceptionLoop() {
-  if (autoPerceptionTimer) {
-    clearInterval(autoPerceptionTimer);
-    autoPerceptionTimer = null;
-  }
-  if (sceneMonitorTimer) {
-    clearInterval(sceneMonitorTimer);
-    sceneMonitorTimer = null;
-  }
-  lastSentThumb = null;
-  lastVisionResultAt = 0;
-  cancelInFlightVision(true);
-}
+function handlePhoneTelemetry(t) {
+  const stepsEl = document.getElementById("dispSteps");
+  const cadEl = document.getElementById("dispCadence");
+  const accelEl = document.getElementById("dispAccel");
+  const fallEl = document.getElementById("dispFallState");
+  const pitchEl = document.getElementById("dispPitch");
+  const orientEl = document.getElementById("dispOrientation");
 
-async function startCamera() {
-  try {
-    if (cameraStream) {
-      cameraStream.getVideoTracks().forEach((t) => t.stop());
+  if (t.steps !== undefined && stepsEl) {
+    stepsEl.textContent = t.steps;
+    if (cadEl) cadEl.textContent = t.simMode === "walk" ? "Nhịp: ~105 bước/phút" : "Nhịp: Bình thường";
+  }
+  if (t.accel && accelEl) {
+    accelEl.textContent = `${Number(t.accel.mag || 9.81).toFixed(2)} m/s²`;
+    if (Number(t.accel.mag) > 24.0 && fallEl) {
+      fallEl.textContent = "CẢNH BÁO TÉ NGÃ!";
+      fallEl.style.color = "#ef4444";
     }
-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
-    if (videoEl) {
-      videoEl.style.display = "block";
-      videoEl.srcObject = cameraStream;
-      await videoEl.play().catch(() => {});
-    }
-    if (statusBadgeEl) {
-      statusBadgeEl.textContent = "Camera đang bật";
-      statusBadgeEl.className = "badge badge-safe";
-    }
-    startAutoPerceptionLoop();
-  } catch (err) {
-    if (statusBadgeEl) {
-      statusBadgeEl.textContent = "Không thể mở camera";
-      statusBadgeEl.className = "badge badge-danger";
-    }
-    if (resultBoxEl) {
-      resultBoxEl.textContent = "Lỗi truy cập camera: " + (err.message || err);
-    }
+  }
+  if (t.orientation && pitchEl) {
+    const p = t.orientation.pitch ?? 0;
+    const r = t.orientation.roll ?? 0;
+    const h = t.orientation.heading ?? 0;
+    let posture = "Thẳng đứng";
+    if (p > 25) posture = "Cúi về trước";
+    else if (p < -15) posture = "Ngửa ra sau";
+    else if (r > 20) posture = "Nghiêng phải";
+    else if (r < -20) posture = "Nghiêng trái";
+    pitchEl.textContent = `${posture} (${p}°)`;
+    if (orientEl) orientEl.textContent = `Roll: ${r}° | Hướng: ${h}°`;
   }
 }
 
-function stopCamera() {
-  stopAutoPerceptionLoop();
-  if (cameraStream) {
-    cameraStream.getVideoTracks().forEach((t) => t.stop());
-    cameraStream = null;
-  }
-  if (videoEl) {
-    videoEl.srcObject = null;
-  }
-  if (statusBadgeEl) {
-    statusBadgeEl.textContent = "Camera đã tắt";
-    statusBadgeEl.className = "badge badge-neutral";
-  }
-}
+function renderPhoneAiResult(aiData) {
+  if (!aiData) return;
+  const meta = document.getElementById("hudMetaTag");
+  const statusBadge = document.getElementById("cameraStatusBadge");
+  const fpsBadge = document.getElementById("telemetryFps");
+  const resultBox = document.getElementById("cameraResultBox");
 
-async function sendVisionImage(fileOrBlob, isAuto = false) {
-  if (!fileOrBlob) {
-    if (resultBoxEl) resultBoxEl.textContent = "Vui lòng chọn ảnh hoặc bật camera để chụp.";
-    return;
+  const latMs = Number(aiData.latency_ms || 0);
+  if (meta) {
+    meta.textContent = `AI: ${aiData.primary_announcement || "Đang quan sát"} • ${latMs}ms • Mode: ${(aiData.mode || "auto").toUpperCase()}`;
   }
-  const mode = taskSelectEl?.value || "auto";
-  const url = getVisionEndpoint(mode);
-  const reqSeq = ++visionRequestSeq;
-  if (activeVisionAbortController) {
-    try {
-      activeVisionAbortController.abort();
-    } catch {
-      // Ignore abort errors
-    }
+  if (fpsBadge && latMs > 0) {
+    fpsBadge.textContent = `${(1000 / Math.max(1, latMs)).toFixed(1)} FPS`;
   }
-  const controller = new AbortController();
-  activeVisionAbortController = controller;
-
-  if (!isAuto && statusBadgeEl) {
-    statusBadgeEl.textContent = "Đang phân tích...";
-    statusBadgeEl.className = "badge badge-neutral";
+  if (statusBadge) {
+    const cnt = (aiData.boxes || []).length;
+    statusBadge.textContent = aiData.danger_proximity
+      ? "CẢNH BÁO VẬT CẢN GẦN"
+      : `Phát hiện ${cnt} đối tượng`;
+    statusBadge.className = aiData.danger_proximity ? "badge badge-danger" : "badge badge-safe";
   }
-
-  const formData = new FormData();
-  formData.append("file", fileOrBlob, fileOrBlob.name || "capture.jpg");
-
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      credentials: "include",
-      body: formData,
-      signal: controller.signal,
+  if (resultBox) {
+    const lines = [aiData.primary_announcement || "Lối đi thông thoáng"];
+    (aiData.boxes || []).forEach((b, i) => {
+      const lbl = b.label_vi || b.text_vi || b.label || "Vật thể";
+      const dist = b.distance_m != null ? ` (${b.distance_m}m)` : "";
+      lines.push(`${i + 1}. ${lbl}${dist}`);
     });
-    if (reqSeq !== visionRequestSeq) return;
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      if (statusBadgeEl) {
-        statusBadgeEl.textContent = `Lỗi HTTP ${res.status}`;
-        statusBadgeEl.className = "badge badge-danger";
-      }
-      if (resultBoxEl) {
-        resultBoxEl.textContent = `Không thể xử lý ảnh (Mã lỗi ${res.status}): ${errText}`;
-      }
-      return;
-    }
-    const data = await res.json();
-    if (reqSeq !== visionRequestSeq) return;
-    lastVisionResultAt = Date.now();
-    renderVisionResult(data, mode);
+    resultBox.textContent = lines.join("\n");
+  }
 
-    if (data.telemetry) {
-      updateTelemetryHud(data.telemetry, data.brain_state);
-    } else {
-      const fallbackState =
-        mode === "currency" ? "CURRENCY_SCAN" : mode === "medicine" ? "MEDICINE_SCAN" : "NAV_OBSTACLES";
-      updateTelemetryHud(
-        {
-          fps: 0,
-          latency_ms: data.latency_ms ?? "--",
-          breakdown: {
-            gatekeeper_ms: 0,
-            vision_ms: data.latency_ms ?? "--",
-            depth_ms: 0,
-            ocr_ms: 0,
-            total_ms: data.latency_ms ?? "--",
-          },
-        },
-        data.brain_state || fallbackState
-      );
-    }
+  const sr = aiData.search_result;
+  if (sr && isDashSearching && (sr.search_id === undefined || sr.search_id >= activeDashSearchId)) {
+    updateDashSearchGuide(sr);
+  }
 
-    if (data.overlay?.boxes) {
-      drawOverlayBoxes(data.overlay.boxes);
-    } else if (data.objects) {
-      const mapped = data.objects.map((o) => {
-        const bbox = o.bbox || [0.2, 0.2, 0.5, 0.5];
-        return {
-          x: bbox[1],
-          y: bbox[0],
-          w: bbox[3] - bbox[1],
-          h: bbox[2] - bbox[0],
-          label: `${o.label_vi || o.label || "Vật thể"}: ${Number(o.distance_m || 2).toFixed(1)}m`,
-          color: o.distance_m && o.distance_m < 1.0 ? "#ef4444" : "#10b981",
-        };
-      });
-      drawOverlayBoxes(mapped);
-    } else {
-      drawOverlayBoxes([]);
-    }
-
-    if (data.voice_prompt) {
-      const isDanger =
-        data.status === "DANGER_ALLERGY" ||
-        data.status === "EXPIRED" ||
-        (data.min_distance_m && data.min_distance_m < 0.8);
-      ttsDispatcher.speak(data.voice_prompt, isDanger ? "danger" : "info");
-    }
-
-    if (mode === "medicine" || data.brain_state === "MEDICINE_SCAN") {
-      fetchDashboard().catch(() => {});
-    }
-  } catch (err) {
-    if (err?.name === "AbortError" || reqSeq !== visionRequestSeq) return;
-    if (!isAuto && statusBadgeEl) {
-      statusBadgeEl.textContent = "Lỗi kết nối";
-      statusBadgeEl.className = "badge badge-danger";
-    }
-    if (!isAuto && resultBoxEl) {
-      resultBoxEl.textContent = "Lỗi kết nối server: " + (err.message || err);
-    }
+  if (aiData.danger_proximity) {
+    playProximityBeep();
+    speakVoiceVi(aiData.primary_announcement);
   }
 }
 
-function renderVisionResult(data, mode) {
-  if (!resultBoxEl) return;
+function drawPhoneAiHud() {
+  const liveFeed = document.getElementById("liveFeed");
+  const hudCanvas = document.getElementById("hudCanvas");
+  if (!liveFeed || !hudCanvas) return;
+  const hudCtx = hudCanvas.getContext("2d");
+  hudCanvas.width = liveFeed.clientWidth || 480;
+  hudCanvas.height = liveFeed.clientHeight || 360;
+  const w = hudCanvas.width;
+  const h = hudCanvas.height;
+  hudCtx.clearRect(0, 0, w, h);
 
-  const isMed = data.brain_state === "MEDICINE_SCAN" || mode === "medicine";
-  const isCur = data.brain_state === "CURRENCY_SCAN" || mode === "currency";
-  const lines = [];
+  const isFresh =
+    currentPhoneAiData &&
+    currentPhoneAiData.boxes &&
+    currentPhoneAiData.boxes.length > 0 &&
+    Date.now() - lastPhoneAiAt < 1400;
 
-  if (isMed) {
-    const d = data.details && Object.keys(data.details).length ? data.details : data;
-    const medName = d.medicine_name || data.target_detected || "Chưa xác định rõ";
-    const st = d.status || data.status || "NEEDS_VERIFICATION";
-    const stMap = {
-      SAFE: "AN TOÀN (Khớp hồ sơ)",
-      DANGER_ALLERGY: "NGUY HIỂM — CẢNH BÁO DỊ ỨNG!",
-      EXPIRED: "NGUY HIỂM — THUỐC ĐÃ HẾT HẠN!",
-      NEEDS_VERIFICATION: "CẦN XÁC MINH LẠI (Ảnh mờ / thiếu thông tin)",
-    };
-    lines.push(`Thuốc nhận diện: ${medName}`);
-    lines.push(`Trạng thái: ${stMap[st] || st}`);
-    if (d.dosage) lines.push(`Hàm lượng: ${d.dosage}`);
-    if (d.expiry_date) lines.push(`Hạn dùng: ${d.expiry_date}`);
-    if (data.voice_prompt || d.voice_prompt) {
-      lines.push("");
-      lines.push(`Trợ lý ảo: ${data.voice_prompt || d.voice_prompt}`);
+  if (!isFresh) return;
+
+  const scaleX = w / 480.0;
+  const scaleY = h / 360.0;
+  currentPhoneAiData.boxes.forEach((box) => {
+    const b = box.bbox || [0, 0, 0, 0];
+    const bx1 = b[0] * scaleX;
+    const by1 = b[1] * scaleY;
+    const bw = (b[2] - b[0]) * scaleX;
+    const bh = (b[3] - b[1]) * scaleY;
+    const color = box.color || "#38bdf8";
+
+    hudCtx.strokeStyle = color;
+    hudCtx.lineWidth = 3;
+    hudCtx.strokeRect(bx1, by1, bw, bh);
+    hudCtx.fillStyle = color + "26";
+    hudCtx.fillRect(bx1, by1, bw, bh);
+
+    const tagTitle = box.label_vi || box.text_vi || box.label || "Vật thể";
+    const confStr = box.confidence ? ` (${Math.round(box.confidence * 100)}%)` : "";
+    const fullLabel = `${tagTitle}${confStr}`;
+    hudCtx.font = "bold 12px sans-serif";
+    const tw = hudCtx.measureText(fullLabel).width;
+    const tagY = Math.max(18, by1);
+    hudCtx.fillStyle = color;
+    hudCtx.fillRect(bx1, tagY - 18, tw + 10, 18);
+    hudCtx.fillStyle = "#ffffff";
+    hudCtx.fillText(fullLabel, bx1 + 5, tagY - 4);
+  });
+}
+
+function showDashSearchGuide(target) {
+  isDashSearching = true;
+  const inp = document.getElementById("dashSearchInput");
+  if (inp) inp.value = target;
+  const badge = document.getElementById("dashSearchBadge");
+  if (badge) {
+    badge.textContent = "Đang tìm: " + target;
+    badge.className = "badge badge-safe";
+  }
+  const guide = document.getElementById("dashSearchGuide");
+  if (guide) guide.style.display = "block";
+  const titleEl = document.getElementById("dashTargetTitle");
+  if (titleEl) titleEl.textContent = "MỤC TIÊU: " + target.toUpperCase();
+}
+
+function updateDashSearchGuide(sr) {
+  const gBox = document.getElementById("dashSearchGuide");
+  const titleEl = document.getElementById("dashTargetTitle");
+  const arrowEl = document.getElementById("dashDirectionArrow");
+  const distEl = document.getElementById("dashGuideDist");
+  const subEl = document.getElementById("dashGuideSub");
+  if (gBox) gBox.style.display = "block";
+  if (titleEl && sr.target_query) titleEl.textContent = "MỤC TIÊU: " + sr.target_query.toUpperCase();
+  if (sr.status === "FOUND") {
+    if (arrowEl) {
+      if (sr.arrived) arrowEl.textContent = "🎯 ĐÃ ĐẾN NƠI (NGAY TRƯỚC TAY)";
+      else if (sr.direction === "left") arrowEl.textContent = "⬅️ QUAY SANG TRÁI";
+      else if (sr.direction === "right") arrowEl.textContent = "➡️ QUAY SANG PHẢI";
+      else arrowEl.textContent = "⬆️ ĐI THẲNG PHÍA TRƯỚC";
     }
-  } else if (isCur) {
-    const d = data.details && Object.keys(data.details).length ? data.details : data;
-    const denom = d.denomination_vnd;
-    if (denom) {
-      const confPct = Math.round(Number(d.confidence || 0) * 100);
-      lines.push(`Mệnh giá tiền: ${Number(denom).toLocaleString("vi-VN")} VNĐ (Độ tin cậy: ${confPct}%)`);
-      if (d.ocr_digits) {
-        lines.push(
-          `Kiểm chứng chữ số OCR: ${d.agreement ? "Khớp" : "Không khớp"} (${Number(d.ocr_digits).toLocaleString("vi-VN")} đ)`
-        );
-      } else {
-        lines.push("Kiểm chứng chữ số OCR: Chưa đọc được số mệnh giá rõ");
-      }
-    } else {
-      lines.push("Kết quả nhận diện tiền: Chưa nhận diện được tờ tiền hợp lệ");
-    }
-    if (data.voice_prompt || d.voice_prompt) {
-      lines.push("");
-      lines.push(`Trợ lý ảo: ${data.voice_prompt || d.voice_prompt}`);
+    if (distEl) {
+      distEl.textContent = sr.distance_m != null ? `Khoảng cách: ${sr.distance_m} mét` : "Đang định vị...";
     }
   } else {
-    const objs = data.objects || data.details?.objects || [];
-    const dist = data.min_distance_m ?? data.details?.min_distance_m;
-    const personCount = objs.filter((o) => String(o.label || "").toLowerCase() === "person").length;
-
-    if (objs.length === 0) {
-      lines.push("Lối đi thông thoáng, chưa phát hiện vật cản phía trước.");
-    } else {
-      let summary = `Phát hiện: ${objs.length} vật thể`;
-      if (personCount > 0) summary += ` (trong đó có ${personCount} người)`;
-      if (dist != null) summary += ` — Gần nhất: ${Number(dist).toFixed(2)} m`;
-      lines.push(summary);
-      lines.push("");
-      objs.forEach((o, idx) => {
-        const name = o.label_vi || o.label || "Vật thể";
-        const dir = o.direction || "Giữa";
-        const dVal = Number(o.distance_m ?? 2.0).toFixed(1);
-        const warn = Number(dVal) < 1.0 ? " [NGUY HIỂM]" : Number(dVal) < 1.8 ? " [Chú ý]" : "";
-        lines.push(`${idx + 1}. ${name} — Vị trí: ${dir} | Khoảng cách: ${dVal} m${warn}`);
-      });
-    }
-    if (data.voice_prompt) {
-      lines.push("");
-      lines.push(`Trợ lý ảo: ${data.voice_prompt}`);
-    }
+    if (arrowEl) arrowEl.textContent = "🔄 ĐANG DÒ TÌM... LIA CAMERA";
+    if (distEl) distEl.textContent = "Lia nhẹ camera để định vị";
   }
+  if (subEl && sr.speech_text) subEl.textContent = sr.speech_text;
+}
 
-  resultBoxEl.textContent = lines.join("\n");
+function resetDashSearchUI() {
+  isDashSearching = false;
+  const inp = document.getElementById("dashSearchInput");
+  if (inp) inp.value = "";
+  const badge = document.getElementById("dashSearchBadge");
+  if (badge) {
+    badge.textContent = "Sẵn sàng";
+    badge.className = "badge badge-neutral";
+  }
+  const guide = document.getElementById("dashSearchGuide");
+  if (guide) guide.style.display = "none";
+  if (currentPhoneAiData) currentPhoneAiData.search_result = null;
+  drawPhoneAiHud();
+}
 
-  if (statusBadgeEl) {
-    if (isMed) {
-      const medName = data.medicine_name || data.target_detected || data.details?.medicine_name;
-      const st = data.status || data.details?.status;
-      if (st === "SAFE") {
-        statusBadgeEl.textContent = `An toàn: ${medName || ""}`;
-        statusBadgeEl.className = "badge badge-safe";
-      } else if (st === "DANGER_ALLERGY" || st === "EXPIRED") {
-        statusBadgeEl.textContent = `Nguy hiểm: ${st}`;
-        statusBadgeEl.className = "badge badge-danger";
-      } else {
-        statusBadgeEl.textContent = `Phát hiện thuốc: ${medName || st || "Cần quét kỹ"}`;
-        statusBadgeEl.className = "badge badge-warn";
-      }
-    } else if (isCur) {
-      const denom = data.denomination_vnd || data.details?.denomination_vnd;
-      if (denom) {
-        statusBadgeEl.textContent = `Tiền VNĐ: ${Number(denom).toLocaleString("vi-VN")} đ`;
-        statusBadgeEl.className = "badge badge-safe";
-      } else {
-        statusBadgeEl.textContent = "Không nhận diện được tờ tiền";
-        statusBadgeEl.className = "badge badge-warn";
-      }
-    } else {
-      const objs = data.objects || data.details?.objects || [];
-      const dist = data.min_distance_m ?? data.details?.min_distance_m;
-      statusBadgeEl.textContent = `Phát hiện ${objs.length} vật thể (Gần nhất: ${dist ?? "--"}m)`;
-      statusBadgeEl.className = dist && dist < 1.0 ? "badge badge-danger" : "badge badge-safe";
-    }
+function dashSearch(target) {
+  if (!target) return;
+  showDashSearchGuide(target);
+  if (phoneFeedSocket && phoneFeedSocket.readyState === WebSocket.OPEN) {
+    phoneFeedSocket.send(JSON.stringify({ type: "VOICE_SEARCH_OBJECT", target }));
   }
 }
 
-document.getElementById("btnStartCamera")?.addEventListener("click", startCamera);
-document.getElementById("btnStopCamera")?.addEventListener("click", stopCamera);
-taskSelectEl?.addEventListener("change", () => {
-  lastSentThumb = null;
-  lastVisionResultAt = 0;
-  cancelInFlightVision(true);
+document.getElementById("btnDashSearchGo")?.addEventListener("click", () => {
+  const val = document.getElementById("dashSearchInput")?.value.trim();
+  if (val) dashSearch(val);
 });
+
+document.getElementById("btnDashSearchCancel")?.addEventListener("click", () => {
+  resetDashSearchUI();
+  if (phoneFeedSocket && phoneFeedSocket.readyState === WebSocket.OPEN) {
+    phoneFeedSocket.send(JSON.stringify({ type: "CANCEL_SEARCH" }));
+  }
+});
+
+document.getElementById("btnDashSearchMic")?.addEventListener("click", () => {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRecognition) {
+    const rec = new SpeechRecognition();
+    rec.lang = "vi-VN";
+    rec.start();
+    rec.onresult = (e) => {
+      const txt = e.results[0][0].transcript;
+      dashSearch(txt);
+    };
+  } else {
+    const val = prompt("Nhập đồ vật muốn tìm (laptop, chuột, thuốc, tiền...):", "laptop");
+    if (val) dashSearch(val);
+  }
+});
+
+function playProximityBeep() {
+  try {
+    if (!_audioCtx) _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (_audioCtx.state === "suspended") _audioCtx.resume();
+    const osc = _audioCtx.createOscillator();
+    const gain = _audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(920, _audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.35, _audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.01, _audioCtx.currentTime + 0.16);
+    osc.connect(gain);
+    gain.connect(_audioCtx.destination);
+    osc.start();
+    osc.stop(_audioCtx.currentTime + 0.16);
+  } catch {}
+}
+
+async function speakVoiceVi(text) {
+  if (!text) return;
+  const now = performance.now();
+  if (now - _lastVoiceSpeakAt < 2800) return;
+  _lastVoiceSpeakAt = now;
+  try {
+    const res = await fetch(`/api/v1/tts?text=${encodeURIComponent(text)}`);
+    if (res.ok && res.status === 200) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      _dashTtsAudio.pause();
+      _dashTtsAudio.src = url;
+      _dashTtsAudio.onended = () => URL.revokeObjectURL(url);
+      await _dashTtsAudio.play();
+    }
+  } catch {}
+}
 
 checkAuthSession();

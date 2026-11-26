@@ -360,35 +360,49 @@
       </div>
     </section>
 
-    <!-- TAB 3: CAMERA AI & KIỂM THỬ THỊ GIÁC -->
+    <!-- TAB 3: CAMERA AI TRỰC TIẾP TỪ ĐIỆN THOẠI -->
     <section id="tab-camera" class="tab-panel">
       <div class="two-col">
         <article class="card">
           <div class="card-header">
             <div>
-              <h2>Camera &amp; Thị giác AI</h2>
+              <h2>Luồng Camera Trực Tiếp từ Điện Thoại (AI HUD)</h2>
+              <p class="card-desc">Nhận video &amp; dữ liệu trực tiếp qua <code>/ws/dashboard_feed</code> (đã bỏ camera PC)</p>
+            </div>
+            <span id="phoneStatusBadge" class="badge badge-neutral">Đang chờ điện thoại...</span>
+          </div>
+
+          <div class="camera-stage" style="position:relative; background:#020617; border-radius:10px; overflow:hidden;">
+            <img id="liveFeed" class="camera-video" alt="Đang chờ tín hiệu camera từ điện thoại" style="width:100%; height:100%; object-fit:cover; display:block;" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='480'><rect width='100%25' height='100%25' fill='%23020617'/><text x='50%25' y='50%25' font-family='sans-serif' font-size='16' fill='%2394a3b8' text-anchor='middle'>Đang đợi luồng video từ điện thoại (/phone)...</text></svg>" />
+            <canvas id="hudCanvas" class="camera-overlay" style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none;"></canvas>
+            <div id="hudMetaTag" style="position:absolute; bottom:8px; left:8px; background:rgba(15,23,42,0.78); color:#38bdf8; padding:4px 10px; border-radius:6px; font-size:0.75rem; font-family:monospace;">Độ trễ: 0 ms • AI Brain: Auto Nav</div>
+          </div>
+
+          <!-- TÌM ĐỒ VẬT BẰNG GIỌNG NÓI & DẪN HƯỚNG KHÔNG GIAN -->
+          <div style="margin-top:12px; background:#0f172a; border-radius:8px; padding:10px; border:1px solid #38bdf8; color:#f8fafc;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span style="font-size:0.85rem; font-weight:bold; color:#38bdf8;">Tìm Đồ Vật Bằng Giọng Nói (Chỉ hướng &amp; mét)</span>
+              <span id="dashSearchBadge" class="badge badge-neutral">Sẵn sàng</span>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <input id="dashSearchInput" class="form-control form-input" type="text" placeholder="Nhập hoặc nói: laptop, chuột, bàn phím, bút, thuốc, tiền..." style="flex:1;" />
+              <button id="btnDashSearchMic" class="btn btn-primary btn-sm" type="button">🎤 Nói</button>
+              <button id="btnDashSearchGo" class="btn btn-secondary btn-sm" type="button">Tìm</button>
+              <button id="btnDashSearchCancel" class="btn btn-danger-outline btn-sm" type="button">Hủy</button>
+            </div>
+            <div id="dashSearchGuide" style="display:none; margin-top:8px; background:#020617; border-radius:8px; padding:10px; border:1px solid #38bdf8; text-align:center;">
+              <div id="dashTargetTitle" style="font-size:0.8rem; color:#94a3b8; text-transform:uppercase;">MỤC TIÊU: --</div>
+              <div id="dashDirectionArrow" style="font-size:1.3rem; font-weight:bold; color:#38bdf8; margin:4px 0;">🔄 ĐANG QUÉT CAMERA...</div>
+              <div id="dashGuideDist" style="font-size:0.95rem; font-weight:600; color:#f8fafc;">Hãy bảo người dùng lia nhẹ camera</div>
+              <div id="dashGuideSub" style="font-size:0.75rem; color:#a5f3fc; margin-top:2px;">Đang đồng bộ chỉ dẫn âm thanh &amp; giọng nói về điện thoại</div>
             </div>
           </div>
-
-          <div class="camera-stage">
-            <video id="cameraVideo" class="camera-video" autoplay playsinline muted></video>
-            <canvas id="cameraOverlayCanvas" class="camera-overlay"></canvas>
-            <canvas id="cameraCanvas" class="hidden"></canvas>
-          </div>
-
-          <div class="camera-controls">
-            <button id="btnStartCamera" class="btn btn-primary" type="button">Bật camera</button>
-            <button id="btnStopCamera" class="btn btn-secondary" type="button">Tắt camera</button>
-          </div>
-
-          <input type="hidden" id="cameraTaskSelect" value="auto" />
-          <input type="checkbox" id="chkAutoPerception" class="hidden" checked />
         </article>
 
         <article class="card">
           <div class="card-header">
             <div>
-              <h2>Kết quả Phân tích Thị giác</h2>
+              <h2>Sinh Trắc Học &amp; Phân Tích Thị Giác Từ Điện Thoại</h2>
             </div>
           </div>
           <div id="cameraResultStatus" class="camera-status-row">
@@ -396,20 +410,30 @@
             <span id="telemetryFps" class="badge badge-safe">0.0 FPS</span>
           </div>
 
-          <div id="telemetryHud" class="telemetry-hud">
-            <div class="telemetry-hud-head">
-              <span class="telemetry-title">Realtime Telemetry HUD</span>
-              <span id="telemetryBrainState" class="badge badge-safe">IDLE</span>
+          <div class="kpi-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top:10px;">
+            <div class="card kpi-card">
+              <span class="kpi-label">Tổng số bước chân</span>
+              <strong id="dispSteps" class="kpi-value">0</strong>
+              <span id="dispCadence" class="kpi-sub">Nhịp: Đứng yên</span>
             </div>
-            <div class="telemetry-metrics">
-              <span>Gate: <strong id="latGate" class="t-blue">--</strong> ms</span>
-              <span>Vision: <strong id="latVis" class="t-green">--</strong> ms</span>
-              <span>Depth: <strong id="latDep" class="t-amber">--</strong> ms</span>
-              <span>OCR: <strong id="latOcr" class="t-red">--</strong> ms</span>
-              <span>Total: <strong id="latTot" class="t-purple">--</strong> ms</span>
+            <div class="card kpi-card">
+              <span class="kpi-label">Gia tốc tổng |a|</span>
+              <strong id="dispAccel" class="kpi-value">9.81 m/s²</strong>
+              <span id="dispFallState" class="kpi-sub">Trạng thái: An toàn</span>
+            </div>
+            <div class="card kpi-card">
+              <span class="kpi-label">Tư thế / Góc nghiêng</span>
+              <strong id="dispPitch" class="kpi-value">Thẳng đứng (0°)</strong>
+              <span id="dispOrientation" class="kpi-sub">Heading: 0°</span>
+            </div>
+            <div class="card kpi-card">
+              <span class="kpi-label">Mở giao diện Điện thoại</span>
+              <a href="/phone" target="_blank" rel="noopener" class="btn btn-primary btn-sm" style="margin-top:6px;">Mở /phone</a>
+              <span class="kpi-sub">Truyền Camera, GPS &amp; Cảm biến</span>
             </div>
           </div>
-          <div id="cameraResultBox" class="camera-result-box scroll-box">Chưa bật camera. Chọn chế độ rồi bấm [Bật camera] để hệ thống quét chủ động liên tục theo thời gian thực.</div>
+
+          <div id="cameraResultBox" class="camera-result-box scroll-box" style="margin-top:12px;">Đang chờ luồng camera &amp; dữ liệu từ điện thoại (/phone)...</div>
         </article>
       </div>
     </section>

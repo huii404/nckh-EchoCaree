@@ -121,7 +121,5 @@ THỬ NGHIỆM TRÊN ẢNH media_1795644222843_b3ee4ecf.jpg
 2. **Khắc phục lỗi nhận nhầm tiền (Background Bias)**:
    - Trước đây model tiền bị nhận nhầm mặt bàn gỗ/nền phòng thành tờ tiền 5.000 VNĐ.
    - Đã bổ sung bộ lọc kiểm tra độ lệch chuẩn điểm ảnh và chỉ cho phép quét tiền với ngưỡng khắt khe (hoặc khi bật nút Chế độ Quét Tiền).
-3. **Thêm thanh chuyển đổi chế độ AI Model trực tiếp trên Dashboard & Phone**:
-   - Nút **🚶 Dẫn Đường (Người / Vật cản)**
-   - Nút **💊 Quét Thuốc (Vỉ / Hộp)**
-   - Nút **💵 Quét Tiền VNĐ**
+3. **Nhận diện tự động đa nhiệm & giao diện tinh gọn**:
+   - Dashboard PC và Phone mặc định chạy chế độ `auto` (tự động kết hợp nhận diện Người/Vật cản, Thuốc, Tiền VNĐ), bỏ các nút chuyển mode thủ công và các nút điều khiển test thủ công trên Dashboard PC.

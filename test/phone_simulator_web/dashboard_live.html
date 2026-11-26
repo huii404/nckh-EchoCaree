@@ -49,14 +49,6 @@
     .poi-name { font-weight: bold; color: #e2e8f0; }
     .poi-sub { font-size: 0.75rem; color: #94a3b8; margin-top: 2px; }
     .poi-badge { font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; background: #0369a1; color: #fff; }
-
-    .chip-dash { background: #1e293b; color: #38bdf8; border: 1px solid #334155; padding: 4px 10px; font-size: 0.75rem; border-radius: 999px; cursor: pointer; }
-    .chip-dash:hover { background: #38bdf8; color: #0f172a; }
-
-    /* Controls to Phone */
-    .ctrl-row { display: flex; gap: 8px; }
-    .btn-vibrate { background: #d97706; }
-    .btn-alert { background: #b91c1c; }
   </style>
 </head>
 <body>
@@ -85,15 +77,7 @@
         <div class="video-tag" id="hudMetaTag">Độ trễ: 0 ms • AI Brain: Auto Nav</div>
       </div>
 
-      <!-- Điều khiển ngược về điện thoại & Chuyển đổi Model AI -->
-      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; background:#0f172a; padding:6px 10px; border-radius:8px; border:1px solid #334155; margin-bottom:8px;">
-        <span style="font-size:0.8rem; color:#94a3b8; font-weight:600;">🧠 AI Model PC:</span>
-        <button id="btnAiAuto" class="btn-mode" style="background:#0284c7; color:#fff;" onclick="setAiMode('auto')">🚶 Dẫn Đường (Người/Vật cản)</button>
-        <button id="btnAiMed" class="btn-mode" style="background:#1e293b; color:#cbd5e1;" onclick="setAiMode('medicine')">💊 Quét Thuốc (Vỉ/Hộp)</button>
-        <button id="btnAiCurrency" class="btn-mode" style="background:#1e293b; color:#cbd5e1;" onclick="setAiMode('currency')">💵 Quét Tiền VNĐ</button>
-      </div>
-
-      <!-- TÌM ĐỒ VẬT BẰNG GIỌNG NÓI & DẪN HƯỚNG KHÔNG GIAN (MỚI) -->
+      <!-- TÌM ĐỒ VẬT BẰNG GIỌNG NÓI & DẪN HƯỚNG KHÔNG GIAN -->
       <div style="background:#0f172a; border-radius:8px; padding:10px; border:1px solid #38bdf8; margin-bottom:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
           <span style="font-size:0.82rem; font-weight:bold; color:#38bdf8;">🔍 Tìm Đồ Vật Bằng Giọng Nói (Chỉ hướng & mét)</span>
@@ -105,24 +89,12 @@
           <button id="btnDashSearchGo" style="background:#059669; color:#fff; border:none; border-radius:6px; padding:6px 12px; cursor:pointer; font-weight:bold;">Tìm</button>
           <button id="btnDashSearchCancel" style="background:#475569; color:#fff; border:none; border-radius:6px; padding:6px 10px; cursor:pointer;">Hủy</button>
         </div>
-        <div style="display:flex; gap:4px; margin-top:6px; flex-wrap:wrap;">
-          <button class="chip-dash" onclick="dashSearch('laptop')">💻 Laptop</button>
-          <button class="chip-dash" onclick="dashSearch('chuột')">🖱️ Chuột</button>
-          <button class="chip-dash" onclick="dashSearch('bàn phím')">⌨️ Phím</button>
-          <button class="chip-dash" onclick="dashSearch('bút')">🖊️ Bút</button>
-          <button class="chip-dash" onclick="dashSearch('thuốc')">💊 Thuốc</button>
-          <button class="chip-dash" onclick="dashSearch('tiền')">💵 Tiền</button>
+        <div id="dashSearchGuide" style="display:none; margin-top:8px; background:#020617; border-radius:8px; padding:10px; border:1px solid #38bdf8; text-align:center;">
+          <div id="dashTargetTitle" style="font-size:0.8rem; color:#94a3b8; text-transform:uppercase;">MỤC TIÊU: --</div>
+          <div id="dashDirectionArrow" style="font-size:1.45rem; font-weight:bold; color:#38bdf8; margin:4px 0;">🔄 ĐANG QUÉT CAMERA...</div>
+          <div id="dashGuideDist" style="font-size:0.95rem; font-weight:600; color:#f8fafc;">Hãy bảo người dùng lia nhẹ camera</div>
+          <div id="dashGuideSub" style="font-size:0.75rem; color:#a5f3fc; margin-top:2px;">Đang đồng bộ chỉ dẫn âm thanh &amp; giọng nói về điện thoại</div>
         </div>
-        <div id="dashSearchGuide" style="display:none; margin-top:6px; background:#020617; border-radius:6px; padding:8px; border:1px solid #38bdf8; text-align:center;">
-          <div id="dashGuideText" style="font-size:0.88rem; font-weight:bold; color:#38bdf8;">⬆️ ĐI THẲNG PHÍA TRƯỚC • CÁCH 2.5m</div>
-          <div id="dashGuideSub" style="font-size:0.75rem; color:#94a3b8;">Đã phát tín hiệu âm thanh Earcon và khẩu lệnh tiếng Việt về máy điện thoại</div>
-        </div>
-      </div>
-
-      <div class="ctrl-row">
-        <button id="btnSendVibrate" class="btn-vibrate">📳 Rung cảnh báo điện thoại (Haptic)</button>
-        <button id="btnVoiceSay" class="btn-primary">🔊 Phát giọng nói: "Chú ý vật cản"</button>
-        <button id="btnClearAlert" style="background:#334155;">Đóng báo động</button>
       </div>
     </div>
 
@@ -233,23 +205,14 @@
               }
               drawAiHud();
 
-              // Cập nhật bảng chỉ dẫn tìm kiếm đồ vật nếu đang có kết quả
-              if (currentAiData.search_result) {
-                const sr = currentAiData.search_result;
-                const gBox = document.getElementById("dashSearchGuide");
-                const gText = document.getElementById("dashGuideText");
-                if (gBox) gBox.style.display = "block";
-                if (gText) {
-                  if (sr.status === "FOUND") {
-                    const arrow = sr.direction === "left" ? "⬅️ Ở BÊN TRÁI" : (sr.direction === "right" ? "➡️ Ở BÊN PHẢI" : "⬆️ ĐI THẲNG PHÍA TRƯỚC");
-                    gText.textContent = `${arrow} • CÁCH ${sr.distance_m}m (${sr.speech_text})`;
-                    gText.style.color = sr.arrived ? "#ec4899" : "#10b981";
-                  } else {
-                    gText.textContent = `🔄 ĐANG TÌM: ${sr.speech_text}`;
-                    gText.style.color = "#38bdf8";
-                  }
-                }
+              // Cập nhật bảng chỉ dẫn tìm kiếm đồ vật nếu đang tìm và khớp search_id
+              const sr = currentAiData.search_result;
+              if (sr && isDashSearching && (sr.search_id === undefined || sr.search_id >= activeDashSearchId)) {
+                updateDashSearchGuide(sr);
+              } else {
+                currentAiData.search_result = null;
               }
+              drawAiHud();
 
               // CẢNH BÁO ÂM THANH TÚT & VOICE TIẾNG VIỆT KHI VẬT CẢN NGƯỠNG <= 1.0M
               if (currentAiData.danger_proximity) {
@@ -263,6 +226,14 @@
                 }
               }
             }
+          } else if (msg.type === "VOICE_SEARCH_OBJECT" || msg.type === "SEARCH_STARTED") {
+            if (msg.search_id) activeDashSearchId = msg.search_id;
+            if (msg.target) {
+              showDashSearchGuide(msg.target);
+            }
+          } else if (msg.type === "CANCEL_SEARCH" || msg.type === "SEARCH_CANCELLED") {
+            if (msg.search_id) activeDashSearchId = msg.search_id;
+            resetDashSearchUI();
           } else if (msg.type === "PHONE_STATUS") {
             if (msg.connected) {
               phoneBadge.textContent = "🟢 ĐÃ KẾT NỐI VỚI ĐIỆN THOẠI (" + (msg.count || 1) + ")";
@@ -359,12 +330,6 @@
       fetchNearbyFast(5.0);
     }
 
-    document.getElementById("btnClearAlert").addEventListener("click", () => {
-      sosBanner.style.display = "none";
-      document.getElementById("dispFallState").textContent = "Trạng thái: An toàn";
-      document.getElementById("dispFallState").style.color = "#10b981";
-    });
-
     // 2. VẼ AI HUD (BOUNDING BOX & RADAR KHOẢNG CÁCH)
     function drawAiHud() {
       hudCanvas.width = liveFeed.clientWidth || 480;
@@ -454,13 +419,80 @@
     }
 
     // Điều khiển Tìm đồ vật từ Dashboard người giám hộ
+    let isDashSearching = false;
+    let activeDashSearchId = 0;
+
+    function showDashSearchGuide(target) {
+      isDashSearching = true;
+      document.getElementById("dashSearchInput").value = target;
+      const badge = document.getElementById("dashSearchBadge");
+      badge.textContent = "Đang tìm: " + target;
+      badge.style.background = "#0284c7";
+      badge.style.color = "#fff";
+      document.getElementById("dashSearchGuide").style.display = "block";
+      document.getElementById("dashTargetTitle").textContent = "MỤC TIÊU: " + target.toUpperCase();
+      document.getElementById("dashDirectionArrow").textContent = "🔄 ĐANG QUÉT CAMERA...";
+      document.getElementById("dashDirectionArrow").style.color = "#38bdf8";
+      document.getElementById("dashGuideDist").textContent = "Hãy bảo người dùng lia nhẹ camera quanh phòng";
+      document.getElementById("dashGuideSub").textContent = "Đang đồng bộ chỉ dẫn âm thanh & giọng nói về điện thoại";
+    }
+
+    function updateDashSearchGuide(sr) {
+      const gBox = document.getElementById("dashSearchGuide");
+      const titleEl = document.getElementById("dashTargetTitle");
+      const arrowEl = document.getElementById("dashDirectionArrow");
+      const distEl = document.getElementById("dashGuideDist");
+      const subEl = document.getElementById("dashGuideSub");
+      const badge = document.getElementById("dashSearchBadge");
+      if (gBox) gBox.style.display = "block";
+      if (titleEl && sr.target_query) titleEl.textContent = "MỤC TIÊU: " + sr.target_query.toUpperCase();
+      if (badge && sr.target_query) {
+        badge.textContent = "Đang tìm: " + sr.target_query;
+        badge.style.background = "#0284c7";
+        badge.style.color = "#fff";
+      }
+      if (sr.status === "FOUND") {
+        if (arrowEl) {
+          if (sr.arrived) {
+            arrowEl.textContent = "🎯 ĐÃ ĐẾN NƠI (NGAY TRƯỚC TAY)";
+            arrowEl.style.color = "#ec4899";
+          } else if (sr.direction === "left") {
+            arrowEl.textContent = "⬅️ QUAY SANG TRÁI";
+            arrowEl.style.color = "#38bdf8";
+          } else if (sr.direction === "right") {
+            arrowEl.textContent = "➡️ QUAY SANG PHẢI";
+            arrowEl.style.color = "#38bdf8";
+          } else {
+            arrowEl.textContent = "⬆️ ĐI THẲNG PHÍA TRƯỚC";
+            arrowEl.style.color = "#10b981";
+          }
+        }
+        if (distEl) distEl.textContent = sr.distance_m ? `Khoảng cách: ${sr.distance_m} mét` : "Đang định vị...";
+      } else {
+        if (arrowEl) {
+          arrowEl.textContent = "🔄 ĐANG DÒ TÌM... LIA CAMERA";
+          arrowEl.style.color = "#94a3b8";
+        }
+        if (distEl) distEl.textContent = "Lia nhẹ camera để định vị";
+      }
+      if (subEl && sr.speech_text) subEl.textContent = sr.speech_text;
+    }
+
+    function resetDashSearchUI() {
+      isDashSearching = false;
+      document.getElementById("dashSearchInput").value = "";
+      const badge = document.getElementById("dashSearchBadge");
+      badge.textContent = "Sẵn sàng";
+      badge.style.background = "#1e293b";
+      badge.style.color = "#94a3b8";
+      document.getElementById("dashSearchGuide").style.display = "none";
+      if (currentAiData) currentAiData.search_result = null;
+      drawAiHud();
+    }
+
     function dashSearch(target) {
       if (!target) return;
-      document.getElementById("dashSearchInput").value = target;
-      document.getElementById("dashSearchBadge").textContent = "Đang tìm: " + target;
-      document.getElementById("dashSearchBadge").style.color = "#38bdf8";
-      document.getElementById("dashSearchGuide").style.display = "block";
-      document.getElementById("dashGuideText").textContent = `🔄 ĐANG TÌM "${target.toUpperCase()}"... HÃY BẢO NGƯỜI DÙNG LIA CAMERA`;
+      showDashSearchGuide(target);
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "VOICE_SEARCH_OBJECT", target: target }));
       }
@@ -472,10 +504,7 @@
     });
 
     document.getElementById("btnDashSearchCancel")?.addEventListener("click", () => {
-      document.getElementById("dashSearchInput").value = "";
-      document.getElementById("dashSearchBadge").textContent = "Sẵn sàng";
-      document.getElementById("dashSearchBadge").style.color = "#94a3b8";
-      document.getElementById("dashSearchGuide").style.display = "none";
+      resetDashSearchUI();
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "CANCEL_SEARCH" }));
       }
@@ -503,18 +532,6 @@
         if (val) dashSearch(val);
       }
     });
-
-    function setAiMode(mode) {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "SET_MODE", mode: mode }));
-      }
-      document.getElementById("btnAiAuto").style.background = mode === "auto" ? "#0284c7" : "#1e293b";
-      document.getElementById("btnAiAuto").style.color = mode === "auto" ? "#fff" : "#cbd5e1";
-      document.getElementById("btnAiMed").style.background = mode === "medicine" ? "#a855f7" : "#1e293b";
-      document.getElementById("btnAiMed").style.color = mode === "medicine" ? "#fff" : "#cbd5e1";
-      document.getElementById("btnAiCurrency").style.background = mode === "currency" ? "#d97706" : "#1e293b";
-      document.getElementById("btnAiCurrency").style.color = mode === "currency" ? "#fff" : "#cbd5e1";
-    }
 
     // Bộ phát âm thanh TÚT cảnh báo cự ly gần <= 1.0m (Web Audio API không cần file MP3)
     let audioCtx = null;
@@ -601,19 +618,6 @@
 
     // Lần đầu load mẫu 5km cho Đà Nẵng
     fetchNearbyFast(5.0);
-
-    // Gửi phản hồi Haptic ngược về điện thoại
-    document.getElementById("btnSendVibrate").addEventListener("click", () => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "CMD_VIBRATE", pattern: [200, 100, 200] }));
-      }
-    });
-
-    document.getElementById("btnVoiceSay").addEventListener("click", () => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "CMD_VOICE", text: "Chú ý vật cản phía trước cách 1 mét rưỡi." }));
-      }
-    });
   </script>
 </body>
 </html>

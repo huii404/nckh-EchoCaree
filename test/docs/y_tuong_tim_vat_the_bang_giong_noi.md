@@ -56,13 +56,13 @@ Khi người khiếm thị cầm điện thoại xoay vòng quanh phòng:
   Giả sử khung ảnh có chiều rộng $W = 480\text{px}$, tâm vật thể có hoành độ $x_c = \frac{x_1 + x_2}{2W}$.
   - **Lệch Trái ($x_c < 0.35$):**
     - *Ký hiệu âm thanh:* Âm lướt tần số giảm dần $750\text{ Hz} \to 500\text{ Hz}$.
-    - *Khẩu lệnh:* *"Quay nhẹ sang trái"*.
+    - *Khẩu lệnh:* *"Quay sang trái một chút. [Tên đồ vật] ở chếch bên trái, cách khoảng X mét."*
   - **Chính Giữa ($0.35 \le x_c \le 0.65$):**
     - *Ký hiệu âm thanh:* Âm **TING** thanh thót ($1046\text{ Hz} \to 1318\text{ Hz}$).
-    - *Khẩu lệnh:* *"Đi thẳng"*.
+    - *Khẩu lệnh:* *"Đi thẳng phía trước. [Tên đồ vật] ở ngay phía trước, cách khoảng X mét."*
   - **Lệch Phải ($x_c > 0.65$):**
     - *Ký hiệu âm thanh:* Âm lướt tần số tăng dần $500\text{ Hz} \to 750\text{ Hz}$.
-    - *Khẩu lệnh:* *"Quay nhẹ sang phải"*.
+    - *Khẩu lệnh:* *"Quay sang phải một chút. [Tên đồ vật] ở chếch bên phải, cách khoảng X mét."*
 - **Kết hợp La bàn điện thoại (Compass / Gyro Heading):**
   Nếu vật thể chưa lọt vào khung hình, hệ thống hướng dẫn xoay người theo góc la bàn: *"Tiếp tục xoay phải để tìm..."*.
 
@@ -105,9 +105,9 @@ Tính năng đã được lập trình hoàn thiện và tích hợp vào hệ t
    - Tự động chia 3 vùng không gian: Trái ($< 35\%$), Thẳng ($35\% - 65\%$), Phải ($> 65\%$).
    - Nhận diện trạng thái chạm đích ($d \le 0.8\text{m}$).
 2. **WebSocket Bridge Luồng Kép (`test/phone_simulator_web/phone_server_bridge.py`):**
-   - Tiếp nhận lệnh `VOICE_SEARCH_OBJECT` và `CANCEL_SEARCH`.
-   - Điều phối kết quả tìm kiếm và gửi các ký hiệu âm thanh Earcon về điện thoại.
+   - Tiếp nhận lệnh `VOICE_SEARCH_OBJECT` và `CANCEL_SEARCH`, đồng bộ 2 chiều qua `SEARCH_STARTED` / `SEARCH_CANCELLED` kèm `search_id` chống frame cũ ghi đè sau khi hủy.
+   - Chạy AI ở worker nền (`_ai_worker_loop`) để không chặn vòng lặp nhận WebSocket; cung cấp endpoint `/api/v1/tts` (`edge-tts` `vi-VN-HoaiMyNeural`) phát giọng nói tiếng Việt ổn định trên điện thoại.
 3. **Giao Diện Điện Thoại & Dashboard (`phone.html` & `dashboard_live.html`):**
-   - Tích hợp nút micro `🎤 Nói: "Tìm laptop / thuốc / tiền..."` (Web Speech API tiếng Việt) + 6 phím tắt nhanh (`Laptop`, `Chuột`, `Phím`, `Bút`, `Thuốc`, `Tiền`).
-   - Bảng chỉ dẫn mũi tên lớn (`⬆️ ĐI THẲNG`, `⬅️ QUAY TRÁI`, `➡️ QUAY PHẢI`, `🎯 ĐÃ ĐẾN NƠI`).
-   - Bộ phát ký hiệu âm thanh Earcon Web Audio API (Ting, Sonar Ping, Chime 3 nốt) + Giọng nói tiếng Việt tự nhiên.
+   - Tích hợp nút micro `🎤 Nói: "Tìm laptop / thuốc / tiền..."` (Web Speech API tiếng Việt) trên điện thoại và ô tìm kiếm + micro trên Dashboard PC (không dùng nút chọn nhanh).
+   - Khung chỉ dẫn điều hướng mũi tên lớn (`⬆️ ĐI THẲNG PHÍA TRƯỚC`, `⬅️ QUAY SANG TRÁI`, `➡️ QUAY SANG PHẢI`, `🎯 ĐÃ ĐẾN NƠI`) hiển thị đồng bộ trên cả điện thoại và Dashboard PC (chỉ hiện khi đang tìm kiếm), kèm nút `Hủy` dừng ngay phiên tìm kiếm.
+   - Kết hợp bộ phát ký hiệu âm thanh Earcon Web Audio API (có cooldown chống spam tiếng tút) + Giọng nói tiếng Việt qua `/api/v1/tts` (fallback Web Speech API).

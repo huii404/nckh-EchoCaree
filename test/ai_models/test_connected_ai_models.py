@@ -575,14 +575,17 @@ class UnifiedBlindAssistAI:
             if xc < 0.35:
                 direction = "left"
                 dir_vi = "ở chếch bên trái"
+                dir_cmd = "Quay sang trái một chút"
                 earcon = "TURN_LEFT"
             elif xc > 0.65:
                 direction = "right"
                 dir_vi = "ở chếch bên phải"
+                dir_cmd = "Quay sang phải một chút"
                 earcon = "TURN_RIGHT"
             else:
                 direction = "straight"
                 dir_vi = "ở ngay phía trước"
+                dir_cmd = "Đi thẳng phía trước"
                 earcon = "OBJECT_FOUND"
 
             # Kiểm tra xem đã đến nơi chưa (cự ly <= 0.8m)
@@ -591,7 +594,7 @@ class UnifiedBlindAssistAI:
                 earcon = "CHIME_ARRIVED"
                 speech_text = f"Đã đến nơi! {name_vi} ngay trước mặt bạn!"
             else:
-                speech_text = f"{name_vi} {dir_vi}, cách khoảng {dist} mét."
+                speech_text = f"{dir_cmd}. {name_vi} {dir_vi}, cách khoảng {dist} mét."
 
             return {
                 "status": "FOUND",

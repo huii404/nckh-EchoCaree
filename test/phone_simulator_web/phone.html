@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>EchoCaree - Thiết Bị Người Khiếm Thị (Phone Client)</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #334155;
+    }
+
+    .header h1 {
+      font-size: 1.1rem;
+      color: #38bdf8;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .badge {
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: bold;
+    }
+
+    .badge-online {
+      background: #059669;
+      color: #ecfdf5;
+    }
+
+    .badge-offline {
+      background: #dc2626;
+      color: #fef2f2;
+    }
+
+    .camera-card {
+      background: #1e293b;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid #334155;
+      position: relative;
+    }
+
+    video {
+      width: 100%;
+      height: 210px;
+      object-fit: cover;
+      background: #000;
+      display: block;
+    }
+
+    canvas {
+      display: none;
+    }
+
+    .camera-overlay {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: rgba(0, 0, 0, 0.65);
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      color: #38bdf8;
+    }
+
+    .hud-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .hud-box {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 10px;
+    }
+
+    .hud-title {
+      font-size: 0.75rem;
+      color: #94a3b8;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    .hud-val {
+      font-size: 1.3rem;
+      font-weight: bold;
+      color: #f8fafc;
+    }
+
+    .hud-sub {
+      font-size: 0.7rem;
+      color: #64748b;
+    }
+
+    .sim-card {
+      background: #1e293b;
+      border-radius: 12px;
+      padding: 12px;
+      border: 1px solid #334155;
+    }
+
+    .sim-card h3 {
+      font-size: 0.9rem;
+      margin-bottom: 10px;
+      color: #e2e8f0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .sim-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    button {
+      padding: 10px 8px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      transition: 0.15s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .chip-btn {
+      background: #0f172a;
+      color: #38bdf8;
+      border: 1px solid #334155;
+      padding: 6px 10px;
+      font-size: 0.75rem;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .chip-btn:active {
+      background: #38bdf8;
+      color: #0f172a;
+    }
+
+    .btn-walk {
+      background: #2563eb;
+      color: #fff;
+    }
+
+    .btn-stop {
+      background: #475569;
+      color: #fff;
+    }
+
+    .btn-fall {
+      background: #dc2626;
+      color: #fff;
+      grid-column: span 2;
+      padding: 12px;
+      font-size: 1rem;
+    }
+
+    .btn-money {
+      background: #d97706;
+      color: #fff;
+    }
+
+    .btn-med {
+      background: #059669;
+      color: #fff;
+    }
+
+    .btn-cam {
+      background: #0284c7;
+      color: #fff;
+      margin-top: 4px;
+      width: 100%;
+    }
+
+    .btn-action {
+      background: #3b82f6;
+      color: #fff;
+      padding: 8px 10px;
+      font-size: 0.8rem;
+    }
+
+    .log-box {
+      background: #020617;
+      border-radius: 8px;
+      padding: 8px;
+      font-size: 0.75rem;
+      font-family: monospace;
+      color: #a5f3fc;
+      height: 75px;
+      overflow-y: auto;
+      border: 1px solid #1e293b;
+    }
+
+    .alert-banner {
+      display: none;
+      background: #dc2626;
+      color: #fff;
+      padding: 10px;
+      border-radius: 8px;
+      text-align: center;
+      font-weight: bold;
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0% {
+        opacity: 1;
+      }
+
+      50% {
+        opacity: 0.6;
+      }
+
+      100% {
+        opacity: 1;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="header">
+    <h1>👁️ EchoCaree Mobile</h1>
+    <span id="connBadge" class="badge badge-offline">Đang kết nối...</span>
+  </div>
+
+  <div id="fallAlertBanner" class="alert-banner">
+    ⚠️ CẢNH BÁO TÉ NGÃ KHẨN CẤP! ĐÃ GỬI TÍN HIỆU SOS!
+  </div>
+
+  <!-- Vùng Camera điện thoại -->
+  <div class="camera-card">
+    <video id="phoneVideo" autoplay playsinline muted></video>
+    <canvas id="captureCanvas"></canvas>
+    <div class="camera-overlay">
+      <span id="streamFps">FPS: 0</span> • <span id="cameraState">Camera Tắt</span>
+    </div>
+  </div>
+  <button id="btnToggleCam" class="btn-cam">📸 Bật Camera Điện Thoại (Sau)</button>
+
+  <!-- TÌM ĐỒ VẬT BẰNG GIỌNG NÓI & DẪN HƯỚNG KHÔNG GIAN -->
+  <div style="background:#1e293b; border-radius:12px; padding:12px; border:1px solid #38bdf8;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <h3 style="font-size:0.95rem; color:#38bdf8; display:flex; align-items:center; gap:6px;">
+        🔍 Tìm Đồ Vật Bằng Giọng Nói
+      </h3>
+      <span id="searchBadge" style="font-size:0.75rem; background:#0f172a; padding:2px 8px; border-radius:999px; color:#94a3b8;">Đang chờ</span>
+    </div>
+
+    <div style="display:flex; gap:6px; margin-bottom:8px;">
+      <button id="btnVoiceSearch" style="flex:1; background:#0284c7; color:#fff; font-size:0.9rem; padding:10px;">
+        🎤 Nói: "Tìm laptop / thuốc / tiền..."
+      </button>
+      <button id="btnCancelSearch" style="background:#475569; color:#fff; font-size:0.85rem; padding:10px;">
+        ❌ Hủy
+      </button>
+    </div>
+
+    <!-- Phím tắt nhanh cho người khiếm thị -->
+    <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px;">
+      <button class="chip-btn" onclick="startSearch('laptop')">💻 Laptop</button>
+      <button class="chip-btn" onclick="startSearch('chuột')">🖱️ Chuột</button>
+      <button class="chip-btn" onclick="startSearch('bàn phím')">⌨️ Phím</button>
+      <button class="chip-btn" onclick="startSearch('bút')">🖊️ Bút</button>
+      <button class="chip-btn" onclick="startSearch('thuốc')">💊 Thuốc</button>
+      <button class="chip-btn" onclick="startSearch('tiền')">💵 Tiền</button>
+    </div>
+
+    <!-- Bảng chỉ dẫn điều hướng không gian hiển thị lớn -->
+    <div id="searchGuideBox" style="display:none; background:#020617; border-radius:8px; padding:10px; border:1px solid #38bdf8; text-align:center;">
+      <div id="searchTargetTitle" style="font-size:0.8rem; color:#94a3b8; text-transform:uppercase;">MỤC TIÊU: LAPTOP</div>
+      <div id="searchDirectionArrow" style="font-size:1.8rem; font-weight:bold; color:#38bdf8; margin:4px 0;">⬆️ ĐI THẲNG</div>
+      <div id="searchGuideDist" style="font-size:1rem; font-weight:600; color:#f8fafc;">Khoảng cách: 2.5 mét</div>
+      <div id="searchGuideHint" style="font-size:0.75rem; color:#a5f3fc; margin-top:2px;">(Nghe ký hiệu âm Ting và tiếng nói để đến gần)</div>
+    </div>
+  </div>
+
+  <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px;">
+    <button id="btnEnableSensors" class="btn-action" style="background:#059669;">🧭 Kích Hoạt Cảm Biến Góc Nghiêng</button>
+    <button id="btnForceGps" class="btn-action" style="background:#2563eb;">📍 Lấy Tọa Độ GPS Thật</button>
+  </div>
+
+  <!-- Bảng số liệu cảm biến trực tiếp từ phần cứng điện thoại -->
+  <div class="hud-grid">
+    <div class="hud-box">
+      <div class="hud-title">👟 Số bước chân (Thật)</div>
+      <div id="valSteps" class="hud-val">0</div>
+      <div id="valCadence" class="hud-sub">Nhịp: Cảm biến bước chân</div>
+    </div>
+    <div class="hud-box">
+      <div class="hud-title">⚡ Gia tốc tổng |a|</div>
+      <div id="valAccel" class="hud-val">9.81 m/s²</div>
+      <div id="valAccelAxes" class="hud-sub">x:0 y:9.8 z:0</div>
+    </div>
+    <div class="hud-box">
+      <div class="hud-title">🧭 Hướng & Góc nghiêng</div>
+      <div id="valOrientation" class="hud-val">Thẳng đứng (0°)</div>
+      <div id="valRoll" class="hud-sub">Roll: 0° | Heading: 0°</div>
+    </div>
+    <div class="hud-box">
+      <div class="hud-title">📍 Vị trí GPS Thực Tế</div>
+      <div id="valGps" class="hud-val">Đang dò GPS...</div>
+      <div id="valGpsSub" class="hud-sub">Wifi / Vệ Tinh Trực Tiếp</div>
+    </div>
+  </div>
+
+  <div class="log-box" id="logBox">
+    [EchoCaree] Khởi tạo thiết bị cảm biến phần cứng thật...
+  </div>
+
+  <script>
+    const logBox = document.getElementById("logBox");
+    function log(msg) {
+      const line = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      logBox.innerHTML = line + "<br>" + logBox.innerHTML;
+    }
+
+    // 1. CẤU HÌNH WEBSOCKET KẾT NỐI SERVER
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${protocol}//${location.host}/ws/phone_stream`;
+    let ws = null;
+    const connBadge = document.getElementById("connBadge");
+
+    function connectWs() {
+      ws = new WebSocket(wsUrl);
+      ws.binaryType = "arraybuffer";
+
+      ws.onopen = () => {
+        connBadge.textContent = "🟢 ĐÃ KẾT NỐI DASHBOARD";
+        connBadge.className = "badge badge-online";
+        log("WebSocket đã kết nối máy chủ EchoCaree.");
+      };
+
+      ws.onclose = () => {
+        connBadge.textContent = "🔴 MẤT KẾT NỐI (Đang thử lại)";
+        connBadge.className = "badge badge-offline";
+        setTimeout(connectWs, 2000);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "HAPTIC_VIBRATE") {
+            log(`⚡ Rung Haptic phản hồi: ${msg.pattern}`);
+            if (navigator.vibrate) navigator.vibrate(msg.pattern || [150, 80, 150]);
+          } else if (msg.type === "VOICE_PROMPT") {
+            log(`🔊 Giọng nói: ${msg.text}`);
+            speakPhoneVi(msg.text);
+          } else if (msg.type === "PROXIMITY_ALERT") {
+            log(`⚠️ CẢNH BÁO GẦN: ${msg.text}`);
+            playAudioEarcon('PROXIMITY_DANGER');
+            if (navigator.vibrate) navigator.vibrate([250, 80, 250]);
+            speakPhoneVi(msg.text);
+          } else if (msg.type === "OBJECT_FOUND" || msg.type === "SEARCH_STATUS") {
+            log(`🔔 [TÌM ĐỒ] ${msg.text || ''}`);
+            const guideBox = document.getElementById("searchGuideBox");
+            if (guideBox) guideBox.style.display = "block";
+            const targetBadge = document.getElementById("searchBadge");
+            if (targetBadge && msg.target) targetBadge.textContent = "Đang tìm: " + msg.target;
+            const arrowEl = document.getElementById("searchDirectionArrow");
+            const distEl = document.getElementById("searchGuideDist");
+
+            if (msg.direction === "left") {
+              if (arrowEl) { arrowEl.textContent = "⬅️ QUAY SANG TRÁI"; arrowEl.style.color = "#38bdf8"; }
+            } else if (msg.direction === "right") {
+              if (arrowEl) { arrowEl.textContent = "➡️ QUAY SANG PHẢI"; arrowEl.style.color = "#38bdf8"; }
+            } else if (msg.direction === "straight") {
+              if (arrowEl) { arrowEl.textContent = "⬆️ ĐI THẲNG PHÍA TRƯỚC"; arrowEl.style.color = "#10b981"; }
+            } else {
+              if (arrowEl) { arrowEl.textContent = "🔄 ĐANG DÒ TÌM... LIA CAMERA"; arrowEl.style.color = "#94a3b8"; }
+            }
+
+            if (distEl) {
+              if (msg.distance) {
+                distEl.textContent = `Khoảng cách: ${msg.distance} mét`;
+                if (msg.distance <= 0.8 && arrowEl) {
+                  arrowEl.textContent = "🎯 ĐÃ ĐẾN NƠI (NGAY TRƯỚC TAY)";
+                  arrowEl.style.color = "#ec4899";
+                }
+              } else {
+                distEl.textContent = "Lia nhẹ camera để định vị";
+              }
+            }
+
+            playAudioEarcon(msg.earcon || 'OBJECT_FOUND');
+            if (msg.earcon === 'CHIME_ARRIVED') {
+              if (navigator.vibrate) navigator.vibrate([200, 100, 300]);
+            } else if (msg.earcon === 'OBJECT_FOUND') {
+              if (navigator.vibrate) navigator.vibrate([100, 50, 150]);
+            }
+            if (msg.text) speakPhoneVi(msg.text);
+          } else if (msg.type === "DIRECTION_GUIDE") {
+            playAudioEarcon(msg.direction === 'left' ? 'TURN_LEFT' : 'TURN_RIGHT');
+            if (msg.text) speakPhoneVi(msg.text);
+          }
+        } catch (e) { }
+      };
+    }
+    connectWs();
+
+    // =========================================================================
+    // HỆ THỐNG KÝ HIỆU ÂM THANH (AUDIO EARCONS SYNTHESIZER - WEB AUDIO API)
+    // Tự sinh tần số sóng trực tiếp, phản xạ tức thì 0ms, không tải file mp3 nặng
+    // =========================================================================
+    let phoneAudioCtx = null;
+    function getAudioCtx() {
+      if (!phoneAudioCtx) {
+        phoneAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (phoneAudioCtx.state === 'suspended') {
+        phoneAudioCtx.resume();
+      }
+      return phoneAudioCtx;
+    }
+
+    function playAudioEarcon(type) {
+      try {
+        const ctx = getAudioCtx();
+        const now = ctx.currentTime;
+
+        if (type === 'PROXIMITY_DANGER') {
+          // 🚨 Tiếng TÚT TÚT dồn dập cảnh báo nguy hiểm gần (<= 1m)
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(960, now);
+          osc.frequency.setValueAtTime(1100, now + 0.08);
+          gain.gain.setValueAtTime(0.4, now);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.18);
+
+        } else if (type === 'OBJECT_FOUND') {
+          // 🔔 Tiếng TING / CHIME 2 nốt cao thanh thót (C6 -> E6: 1046Hz -> 1318Hz)
+          // Báo hiệu đã bắt trúng đồ vật người khiếm thị đang tìm kiếm
+          const osc1 = ctx.createOscillator();
+          const osc2 = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc1.type = "triangle";
+          osc2.type = "sine";
+          osc1.frequency.setValueAtTime(1046.5, now); // C6
+          osc2.frequency.setValueAtTime(1318.5, now + 0.1); // E6
+          gain.gain.setValueAtTime(0.35, now);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.35);
+          osc1.connect(gain);
+          osc2.connect(gain);
+          gain.connect(ctx.destination);
+          osc1.start(now);
+          osc1.stop(now + 0.15);
+          osc2.start(now + 0.1);
+          osc2.stop(now + 0.35);
+
+        } else if (type === 'RADAR_PING') {
+          // 🧭 Tiếng RADAR SONAR êm dịu khi xoay camera quét tìm đồ
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(440, now);
+          gain.gain.setValueAtTime(0.2, now);
+          gain.gain.exponentialRampToValueAtTime(0.005, now + 0.12);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.12);
+
+        } else if (type === 'TURN_LEFT' || type === 'TURN_RIGHT') {
+          // ↔️ Âm điều hướng rẽ (Tone trượt)
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sawtooth";
+          if (type === 'TURN_RIGHT') {
+            osc.frequency.setValueAtTime(500, now);
+            osc.frequency.linearRampToValueAtTime(750, now + 0.14); // Cao dần = sang phải
+          } else {
+            osc.frequency.setValueAtTime(750, now);
+            osc.frequency.linearRampToValueAtTime(500, now + 0.14); // Trầm dần = sang trái
+          }
+          gain.gain.setValueAtTime(0.15, now);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + 0.16);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.16);
+
+        } else if (type === 'CHIME_ARRIVED') {
+          // 🎉 Âm CHIME 3 nốt ngân vang (C6 - E6 - G6) khi đã tới sát đích (<= 0.8m)
+          const notes = [1046.5, 1318.5, 1567.98];
+          notes.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "triangle";
+            osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+            gain.gain.setValueAtTime(0.3, now + idx * 0.09);
+            gain.gain.exponentialRampToValueAtTime(0.005, now + idx * 0.09 + 0.3);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + idx * 0.09);
+            osc.stop(now + idx * 0.09 + 0.3);
+          });
+        }
+      } catch (e) {
+        console.warn("Earcon error:", e);
+      }
+    }
+
+    // =========================================================================
+    // ĐIỀU KHIỂN TÌM ĐỒ VẬT BẰNG GIỌNG NÓI & NÚT NHANH
+    // =========================================================================
+    function startSearch(target) {
+      if (!target) return;
+      document.getElementById("searchBadge").textContent = "Đang tìm: " + target;
+      document.getElementById("searchBadge").style.background = "#0284c7";
+      document.getElementById("searchBadge").style.color = "#fff";
+      document.getElementById("searchGuideBox").style.display = "block";
+      document.getElementById("searchTargetTitle").textContent = "MỤC TIÊU: " + target.toUpperCase();
+      document.getElementById("searchDirectionArrow").textContent = "🔄 ĐANG QUÉT CAMERA...";
+      document.getElementById("searchGuideDist").textContent = "Hãy cầm điện thoại lia nhẹ quanh phòng";
+      log(`🔍 Bắt đầu tìm kiếm: "${target}"`);
+      speakPhoneVi(`Bắt đầu tìm ${target}. Hãy lia nhẹ camera xung quanh phòng`);
+      playAudioEarcon('RADAR_PING');
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "VOICE_SEARCH_OBJECT", target: target }));
+      }
+    }
+
+    document.getElementById("btnCancelSearch")?.addEventListener("click", () => {
+      document.getElementById("searchBadge").textContent = "Đã dừng";
+      document.getElementById("searchBadge").style.background = "#0f172a";
+      document.getElementById("searchBadge").style.color = "#94a3b8";
+      document.getElementById("searchGuideBox").style.display = "none";
+      log("❌ Đã hủy tìm kiếm đồ vật.");
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "CANCEL_SEARCH" }));
+      }
+    });
+
+    document.getElementById("btnVoiceSearch")?.addEventListener("click", () => {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SpeechRecognition) {
+        const recognition = new SpeechRecognition();
+        recognition.lang = 'vi-VN';
+        recognition.interimResults = false;
+        recognition.maxAlternatives = 1;
+        document.getElementById("btnVoiceSearch").textContent = "🎙️ Đang lắng nghe bạn nói...";
+        document.getElementById("btnVoiceSearch").style.background = "#dc2626";
+        recognition.start();
+
+        recognition.onresult = (event) => {
+          const transcript = event.results[0][0].transcript;
+          log(`🎤 Bạn đã nói: "${transcript}"`);
+          document.getElementById("btnVoiceSearch").textContent = "🎤 Nói: \"Tìm laptop / thuốc / tiền...\"";
+          document.getElementById("btnVoiceSearch").style.background = "#0284c7";
+          startSearch(transcript);
+        };
+        recognition.onerror = () => {
+          document.getElementById("btnVoiceSearch").textContent = "🎤 Nói: \"Tìm laptop / thuốc / tiền...\"";
+          document.getElementById("btnVoiceSearch").style.background = "#0284c7";
+          const manual = prompt("Nhập tên đồ vật bạn muốn tìm (VD: laptop, bút, chuột, thuốc, tiền):", "laptop");
+          if (manual) startSearch(manual);
+        };
+        recognition.onend = () => {
+          document.getElementById("btnVoiceSearch").textContent = "🎤 Nói: \"Tìm laptop / thuốc / tiền...\"";
+          document.getElementById("btnVoiceSearch").style.background = "#0284c7";
+        };
+      } else {
+        const manual = prompt("Nhập tên đồ vật bạn muốn tìm (VD: laptop, bút, chuột, thuốc, tiền):", "laptop");
+        if (manual) startSearch(manual);
+      }
+    });
+
+    // Bộ phát giọng nói tiếng Việt trên điện thoại
+    let lastPhoneSpeak = 0;
+    function speakPhoneVi(text) {
+      const now = performance.now();
+      if (now - lastPhoneSpeak < 2800) return;
+      lastPhoneSpeak = now;
+      try {
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = 'vi-VN';
+          utter.rate = 1.15;
+          window.speechSynthesis.speak(utter);
+        }
+      } catch (e) {}
+    }
+
+    // 2. KHỞI TẠO CAMERA ĐIỆN THOẠI
+    const video = document.getElementById("phoneVideo");
+    const canvas = document.getElementById("captureCanvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const btnToggleCam = document.getElementById("btnToggleCam");
+    const streamFpsEl = document.getElementById("streamFps");
+    const cameraStateEl = document.getElementById("cameraState");
+    let isStreaming = false;
+    let cameraInterval = null;
+    let frameCount = 0;
+    let lastFpsTs = performance.now();
+
+    btnToggleCam.addEventListener("click", async () => {
+      if (isStreaming) {
+        stopCamera();
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        canvas.width = 480;
+        canvas.height = 360;
+        isStreaming = true;
+        btnToggleCam.textContent = "⏹️ Dừng Camera";
+        btnToggleCam.style.background = "#475569";
+        cameraStateEl.textContent = "Camera Đang Chạy";
+        startStreamingLoop();
+        log("Đã bật camera sau điện thoại thành công.");
+      } catch (err) {
+        log("Lỗi mở camera: " + err.message);
+        alert("Vui lòng cấp quyền truy cập Camera để tiếp tục.");
+      }
+    });
+
+    function stopCamera() {
+      if (video.srcObject) {
+        video.srcObject.getTracks().forEach(t => t.stop());
+        video.srcObject = null;
+      }
+      clearInterval(cameraInterval);
+      isStreaming = false;
+      btnToggleCam.textContent = "📸 Bật Camera Điện Thoại (Sau)";
+      btnToggleCam.style.background = "#0284c7";
+      cameraStateEl.textContent = "Camera Tắt";
+      streamFpsEl.textContent = "FPS: 0";
+    }
+
+    // VÒNG LẶP GỬI FRAME NHỊ PHÂN SIÊU TỐC VỀ SERVER
+    function startStreamingLoop() {
+      // Stream ở mức 12-15 FPS tối ưu độ trễ
+      cameraInterval = setInterval(() => {
+        if (!isStreaming || !video.videoWidth || ws.readyState !== WebSocket.OPEN) return;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          // Gửi trực tiếp blob nhị phân
+          ws.send(blob);
+          frameCount++;
+          const now = performance.now();
+          if (now - lastFpsTs >= 1000) {
+            streamFpsEl.textContent = `FPS: ${frameCount}`;
+            frameCount = 0;
+            lastFpsTs = now;
+          }
+        }, "image/jpeg", 0.65);
+      }, 75);
+    }
+
+    // 3. THU THẬP CẢM BIẾN ĐIỆN THOẠI THẬT (Gia tốc kế, Con quay, GPS)
+    let totalSteps = 0;
+    let lastStepTime = 0;
+    let curPitch = 0, curRoll = 0, curHeading = 0;
+    let curAx = 0, curAy = 9.81, curAz = 0, curMag = 9.81;
+    let gyroActive = false;
+    let gpsWatchId = null;
+
+    // Hàm cập nhật giao diện góc nghiêng & tư thế
+    function updateOrientationUI(pitch, roll, heading) {
+      let posture = "Thẳng đứng";
+      if (pitch > 25) posture = "Cúi trước";
+      else if (pitch < -15) posture = "Ngửa sau";
+      else if (roll > 20) posture = "Nghiêng R";
+      else if (roll < -20) posture = "Nghiêng L";
+
+      document.getElementById("valOrientation").textContent = `${posture} (${pitch}°)`;
+      document.getElementById("valRoll").textContent = `Roll: ${roll}° | Heading: ${heading}°`;
+    }
+
+    // Nút bấm kích hoạt quyền con quay cho iOS 13+ & Android Chrome
+    async function requestDeviceSensors() {
+      log("🧭 Đang kích hoạt cảm biến chuyển động & con quay...");
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          log(`Quyền con quay iOS: ${perm}`);
+        } catch (e) {
+          log(`Lỗi xin quyền con quay: ${e.message}`);
+        }
+      }
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceMotionEvent.requestPermission();
+          log(`Quyền gia tốc kế iOS: ${perm}`);
+        } catch (e) { }
+      }
+    }
+    document.getElementById("btnEnableSensors")?.addEventListener("click", () => {
+      requestDeviceSensors();
+    });
+
+    // 1. Lắng nghe DeviceOrientationEvent (La bàn & Con quay)
+    const handleOrientation = (e) => {
+      if (e.beta !== null && e.beta !== undefined) {
+        gyroActive = true;
+        curPitch = Math.round(e.beta);
+        curRoll = Math.round(e.gamma || 0);
+        curHeading = Math.round(e.webkitCompassHeading || e.alpha || 0);
+        updateOrientationUI(curPitch, curRoll, curHeading);
+      }
+    };
+    if (window.DeviceOrientationEvent) {
+      window.addEventListener("deviceorientation", handleOrientation, true);
+      window.addEventListener("deviceorientationabsolute", handleOrientation, true);
+    }
+
+    // 2. Lắng nghe DeviceMotionEvent (Gia tốc kế - CHẮC CHẮN CHẠY 100% TRÊN MỌI THIẾT BỊ)
+    if (window.DeviceMotionEvent) {
+      window.addEventListener("devicemotion", (e) => {
+        const acc = e.accelerationIncludingGravity || e.acceleration;
+        if (!acc) return;
+        curAx = acc.x || 0;
+        curAy = acc.y || 0;
+        curAz = acc.z || 0;
+        curMag = Math.sqrt(curAx * curAx + curAy * curAy + curAz * curAz);
+        updateSensorUI(curAx, curAy, curAz, curMag);
+
+        // THUẬT TOÁN ĐỘNG HỌC QUÁN TÍNH: TÍNH PITCH & ROLL TRỰC TIẾP TỪ VECTOR TRỌNG LỰC G
+        // Cơ chế này không bao giờ bị đứng số ngay cả khi máy không có la bàn hay bị chặn con quay!
+        if (!gyroActive && curMag > 3.0) {
+          // Khi cầm điện thoại thẳng đứng: ay ~ 9.8, ax ~ 0, az ~ 0
+          const pitchRad = Math.atan2(curAy, Math.sqrt(curAx * curAx + curAz * curAz));
+          curPitch = 90 - Math.round(pitchRad * 180 / Math.PI);
+          const rollRad = Math.atan2(-curAx, Math.sqrt(curAy * curAy + curAz * curAz));
+          curRoll = Math.round(rollRad * 180 / Math.PI);
+          updateOrientationUI(curPitch, curRoll, curHeading);
+        }
+      }, true);
+    }
+
+    // Gửi Telemetry đều đặn 10Hz (mỗi 100ms) kèm ĐẦY ĐỦ Orientation & Accel & Steps
+    setInterval(() => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({
+        type: "TELEMETRY",
+        source: "REAL_HARDWARE_SENSOR",
+        timestamp: Date.now(),
+        accel: { ax: curAx, ay: curAy, az: curAz, mag: curMag },
+        orientation: { pitch: curPitch, roll: curRoll, heading: curHeading },
+        steps: totalSteps
+      }));
+    }, 100);
+
+    // 4. LẤY TỌA ĐỘ GPS THỰC TẾ ĐA TẦNG (WIFI/CELLULAR -> VỆ TINH -> GEOIP)
+    async function onGpsSuccess(pos, method) {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const acc = Math.round(pos.coords.accuracy || 10);
+      document.getElementById("valGps").textContent = `${lat.toFixed(4)}°, ${lng.toFixed(4)}°`;
+      document.getElementById("valGpsSub").textContent = `±${acc}m (${method})`;
+      log(`📍 [GPS Khóa vị trí] ${lat.toFixed(4)}, ${lng.toFixed(4)} (±${acc}m - ${method})`);
+
+      // Gửi ngay về Dashboard
+      sendGpsTelemetry(lat, lng, acc);
+
+      // Reverse geocoding lấy tên đường thật tại Đà Nẵng
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`);
+        const d = await res.json();
+        const road = d.address?.road || d.address?.suburb || d.address?.city_district || "";
+        const city = d.address?.city || d.address?.state || "Đà Nẵng";
+        const fullAddr = `${road ? road + ', ' : ''}${city}`;
+        document.getElementById("valGpsSub").textContent = fullAddr;
+        log(`📍 Địa chỉ thật: ${fullAddr}`);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "REAL_ADDRESS", address: fullAddr, lat, lng }));
+        }
+      } catch (e) { }
+    }
+
+    async function fetchGeoIpFallback() {
+      try {
+        const res = await fetch("https://get.geojs.io/v1/ip/geo.json");
+        const d = await res.json();
+        if (d.latitude && d.longitude) {
+          log(`[GeoIP] Lấy vị trí mạng: ${d.city || 'Đà Nẵng'} (${d.latitude}, ${d.longitude})`);
+          onGpsSuccess({
+            coords: {
+              latitude: parseFloat(d.latitude),
+              longitude: parseFloat(d.longitude),
+              accuracy: 800
+            }
+          }, "Mạng IP WiFi");
+        }
+      } catch (e) { }
+    }
+
+    function startRealGpsTracking() {
+      if (!navigator.geolocation) {
+        log("Trình duyệt không hỗ trợ Geolocation, chuyển sang GeoIP...");
+        fetchGeoIpFallback();
+        return;
+      }
+      log("📍 Đang dò tìm vị trí GPS (Ưu tiên mạng Wifi/Cellular trước)...");
+
+      // BƯỚC 1: Lấy tức thì qua Mạng/Wifi (< 2s, không bị nghẽn trong nhà)
+      navigator.geolocation.getCurrentPosition(
+        (pos) => onGpsSuccess(pos, "Wifi/Cellular Mạng"),
+        (err) => {
+          log(`[GPS Mạng] ${err.message}. Thử GPS vệ tinh & IP...`);
+          fetchGeoIpFallback();
+        },
+        { enableHighAccuracy: false, timeout: 5000, maximumAge: 10000 }
+      );
+
+      // BƯỚC 2: Bắt liên tục qua Vệ tinh khi ra ngoài trời
+      if (gpsWatchId) navigator.geolocation.clearWatch(gpsWatchId);
+      gpsWatchId = navigator.geolocation.watchPosition(
+        (pos) => onGpsSuccess(pos, "GPS Vệ Tinh"),
+        (err) => { },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 2000 }
+      );
+    }
+
+    document.getElementById("btnForceGps")?.addEventListener("click", () => {
+      startRealGpsTracking();
+    });
+
+    // Tự động kích hoạt khi chạm màn hình hoặc bấm camera
+    document.addEventListener("click", () => {
+      requestDeviceSensors();
+      startRealGpsTracking();
+    }, { once: true });
+
+    startRealGpsTracking();
+
+    function updateSensorUI(ax, ay, az, mag) {
+      document.getElementById("valAccel").textContent = `${mag.toFixed(2)} m/s²`;
+      document.getElementById("valAccelAxes").textContent = `x:${ax.toFixed(1)} y:${ay.toFixed(1)} z:${az.toFixed(1)}`;
+      // Phát hiện bước chân thật dựa trên cảm biến gia tốc
+      const now = performance.now();
+      if (mag > 11.4 && (now - lastStepTime) > 300) {
+        totalSteps++;
+        lastStepTime = now;
+        document.getElementById("valSteps").textContent = totalSteps;
+      }
+    }
+
+    function sendSensorTelemetry(ax, ay, az, mag) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({
+        type: "TELEMETRY",
+        source: "REAL_HARDWARE_SENSOR",
+        timestamp: Date.now(),
+        accel: { ax, ay, az, mag },
+        orientation: { pitch: curPitch, roll: curRoll, heading: curHeading },
+        steps: totalSteps
+      }));
+    }
+
+    function sendGpsTelemetry(lat, lng, acc) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({
+        type: "GPS",
+        lat: lat,
+        lng: lng,
+        accuracy: acc,
+        timestamp: Date.now()
+      }));
+    }
+  </script>
+</body>
+
+</html>
+  </script>
+</body>
+
+</html>

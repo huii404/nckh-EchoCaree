@@ -1067,12 +1067,28 @@ function connectPhoneDashboardFeed() {
         }
       } else if (msg.type === "GPS" || msg.type === "REAL_ADDRESS") {
         if (msg.lat != null && msg.lng != null) {
+          const latVal = Number(msg.lat);
+          const lngVal = Number(msg.lng);
+          if (currentState) {
+            currentState.latest_location = {
+              lat: latVal,
+              lng: lngVal,
+              accuracy_m: msg.accuracy || 5,
+              address: msg.address || currentState.latest_location?.address,
+              source: "phone_hardware_gps",
+            };
+          }
           const coordsEl = document.getElementById("gpsCoords");
           const addrEl = document.getElementById("gpsAddress");
           const metaEl = document.getElementById("gpsMeta");
-          if (coordsEl) coordsEl.textContent = `${Number(msg.lat).toFixed(5)}, ${Number(msg.lng).toFixed(5)}`;
+          const linkEl = document.getElementById("gpsMapLink");
+          if (coordsEl) coordsEl.textContent = `${latVal.toFixed(5)}, ${lngVal.toFixed(5)}`;
           if (addrEl && msg.address) addrEl.textContent = `Địa chỉ: ${msg.address}`;
           if (metaEl) metaEl.textContent = `GPS Điện thoại thật (±${msg.accuracy || 5}m)`;
+          if (linkEl) {
+            linkEl.href = `https://maps.google.com/?q=${encodeURIComponent(latVal)},${encodeURIComponent(lngVal)}`;
+            linkEl.classList.remove("hidden");
+          }
         }
       } else if (msg.type === "FALL_ALERT") {
         const fallEl = document.getElementById("dispFallState");

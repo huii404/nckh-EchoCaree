@@ -1803,6 +1803,7 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                     elif p_type == "VOICE_SEARCH_OBJECT":
                         _active_search_target = parsed.get("target")
                         _search_session_id += 1
+                        unified_ai.reset_search_state()
                         handled_search = True
                         await _broadcast_phone_dashboard(
                             {"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}
@@ -1810,6 +1811,7 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                     elif p_type == "CANCEL_SEARCH":
                         _active_search_target = None
                         _search_session_id += 1
+                        unified_ai.reset_search_state()
                         handled_search = True
                         await _broadcast_phone_dashboard({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
                     elif p_type in ("GPS", "REAL_ADDRESS") and parsed.get("lat") is not None and parsed.get("lng") is not None:

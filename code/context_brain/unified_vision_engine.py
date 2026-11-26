@@ -599,6 +599,20 @@ class UnifiedVisionEngine:
         area_b = max(1, (b[2] - b[0]) * (b[3] - b[1]))
         return inter / float(area_a + area_b - inter)
 
+    @staticmethod
+    def _estimate_bbox_distance_m(bbox: List[int], frame_h: int, ref_h_m: float = 0.50) -> float:
+        """Ước lượng khoảng cách Pinhole gần đúng từ chiều cao bbox và chiều cao tham chiếu."""
+        if not bbox or len(bbox) < 4:
+            return 1.5
+        rel_h = max(0.05, (bbox[3] - bbox[1]) / float(max(1, frame_h)) * 0.93)
+        return round(max(0.3, min(6.0, ref_h_m / rel_h)), 1)
+
+    def reset_search_state(self) -> None:
+        """Đặt lại trạng thái ghim đối tượng và neo mốc tìm kiếm."""
+        self._last_search_query = None
+        self._pinned_box = None
+        self._search_anchor = None
+
     def search_target_object(
         self,
         frame_bgr: np.ndarray,
@@ -627,7 +641,7 @@ class UnifiedVisionEngine:
                     "label_vi": curr["text_vi"],
                     "bbox": curr["bbox"],
                     "confidence": curr["confidence"],
-                    "distance_m": 0.6,
+                    "distance_m": self._estimate_bbox_distance_m(curr["bbox"], h, ref_h_m=0.08),
                 }
         elif any(k in q for k in ("thuốc", "vỉ", "med")):
             med = self.detect_medicine(frame_bgr, is_forced=True)
@@ -637,7 +651,7 @@ class UnifiedVisionEngine:
                     "label_vi": med["label_vi"],
                     "bbox": med["bbox"],
                     "confidence": med["confidence"],
-                    "distance_m": 0.5,
+                    "distance_m": self._estimate_bbox_distance_m(med["bbox"], h, ref_h_m=0.10),
                 }
 
         if not found_item:

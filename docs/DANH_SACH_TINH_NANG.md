@@ -59,9 +59,9 @@ Tài liệu tổng hợp các phân hệ, API và giao diện đã được tri�
 * **Quy trình Smart SOS 2 bước (`code/sos_engine/smart_sos.py`):**
   * **Bước 1 (Xác minh):** Bắt đầu đếm ngược xác minh an toàn (15–30s, mặc định 20s qua `SOS_VERIFY_TIMEOUT_SEC`) và hỏi thăm bằng giọng nói (`POST /api/v1/sos/trigger`).
   * **Bước 2 (Leo thang hoặc Hủy):** Chỉ phát còi và gửi gói SOS (kèm GPS và danh bạ người thân theo thứ tự ưu tiên) khi hết thời gian chờ hoặc khi kích hoạt leo thang (`POST /api/v1/sos/escalate`). Người dùng/người giám hộ có thể hủy qua `POST /api/v1/sos/cancel`.
-* **Trạm gửi dữ liệu & Camera điện thoại (`web_caregiver/phone_client.html` tại `/phone`):** Kết nối `/ws/phone_stream` để stream camera JPEG nhị phân, gia tốc (m/s²), góc nghiêng (Dual Tilt Engine) và GPS đa tầng theo thời gian thực phục vụ đếm bước đi, dẫn đường và phát hiện nghi té ngã.
-* **Cảnh báo vật cản cự ly gần ($\le 1.0\text{m}$):** Kết hợp BBox đỏ `#ef4444`, âm thanh TÚT `920Hz` (Web Audio API), giọng nói tiếng Việt và rung Haptic `[250, 80, 250]ms` về điện thoại.
-* **Tìm kiếm cơ sở y tế bán kính 5km siêu tốc (`code/api/geo_search.py`):** Dùng L1 RAM Spatial Grid Cache + L2 SQLite (`train_data/raw/lifestyle_logs/vietnam_medical_places.sqlite`) phản hồi `< 2ms` (fallback OpenStreetMap khi vùng chưa có dữ liệu) qua `/api/v1/fast_medical_nearby` và `/api/v1/medical/nearby`.
+* **Trạm gửi dữ liệu & Camera điện thoại (`web_caregiver/phone_client.html` tại `/phone`):** Kết nối `/ws/phone_stream` để stream camera JPEG nhị phân, gia tốc (m/s²), góc nghiêng (tính từ gia tốc trọng trường/con quay) và GPS trình duyệt (yêu cầu HTTPS trên thiết bị thật) phục vụ đếm bước đi, dẫn đường và phát hiện nghi té ngã.
+* **Cảnh báo vật cản cự ly gần ($\le 1.0\text{m}$):** Trên luồng live `/ws/phone_stream`, `UnifiedVisionEngine` ước lượng khoảng cách gần đúng theo chiều cao bbox (Pinhole) để giữ tốc độ realtime (còn `Depth-Anything-V2` chạy ở `/api/v1/vision/obstacles` và `/ws/camera`); kết hợp BBox đỏ `#ef4444`, âm thanh TÚT `920Hz`, giọng nói tiếng Việt và rung Haptic `[250, 80, 250]ms` về điện thoại.
+* **Tìm kiếm cơ sở y tế bán kính 5km (`code/api/geo_search.py`):** Dùng L1 RAM Spatial Grid Cache + L2 SQLite (tự động nạp seed ban đầu từ `configs/medical_places_sample.json` khi DB trống) và fallback OpenStreetMap Nominatim khi có mạng qua `/api/v1/fast_medical_nearby` và `/api/v1/medical/nearby`.
 
 ---
 

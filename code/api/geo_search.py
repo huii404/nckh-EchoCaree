@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import logging
 import math
 import sqlite3
 import time
@@ -17,10 +18,13 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+logger = logging.getLogger(__name__)
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_MEDICAL_DB_PATH = (
     REPO_ROOT / "train_data" / "raw" / "lifestyle_logs" / "vietnam_medical_places.sqlite"
 )
+SEED_MEDICAL_JSON_PATH = REPO_ROOT / "configs" / "medical_places_sample.json"
 
 
 def haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -62,6 +66,31 @@ def init_local_medical_database(db_file: Path = DEFAULT_MEDICAL_DB_PATH) -> None
             """
         )
         cur.execute("CREATE INDEX IF NOT EXISTS idx_lat_lng ON facilities(lat, lng)")
+        cur.execute("SELECT COUNT(*) FROM facilities")
+        count = cur.fetchone()[0]
+        if count == 0 and SEED_MEDICAL_JSON_PATH.exists():
+            try:
+                seed_rows = json.loads(SEED_MEDICAL_JSON_PATH.read_text(encoding="utf-8"))
+                for ro in seed_rows:
+                    cur.execute(
+                        """
+                        INSERT OR IGNORE INTO facilities
+                        (name, type, type_vi, lat, lng, address, phone, is_emergency)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            ro["name"],
+                            ro["type"],
+                            ro["type_vi"],
+                            ro["lat"],
+                            ro["lng"],
+                            ro.get("address", ""),
+                            ro.get("phone", ""),
+                            int(bool(ro.get("is_emergency", False))),
+                        ),
+                    )
+            except Exception as exc:
+                logger.warning("Không thể nạp seed y tế từ %s: %s", SEED_MEDICAL_JSON_PATH, exc)
         conn.commit()
     finally:
         conn.close()

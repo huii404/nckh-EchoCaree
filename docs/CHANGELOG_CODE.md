@@ -12,7 +12,8 @@
   - Tạo `code/context_brain/unified_vision_engine.py` (`UnifiedVisionEngine` hợp nhất YOLOv8-OIV7, Tiền VNĐ, Thuốc/Vỉ thuốc, Temporal Stabilization, Voice Search Pinning & Anchor).
   - Nâng cấp `code/api/server.py`: tích hợp `/ws/phone_stream`, `/ws/dashboard_feed`, `_phone_ai_worker_loop`, `/phone`, `/api/v1/fast_medical_nearby` & `/api/v1/medical/nearby` siêu tốc.
   - Nâng cấp `web_caregiver/index.html`, `web_caregiver/app.js`, `web_caregiver/phone_client.html`: xóa hoàn toàn `getUserMedia` / `cameraVideo` / `btnStartCamera` trên PC, ghép 100% camera, GPS & telemetry từ điện thoại truyền về.
-  - Tạo `code/evaluation/test_merged_logic.py` (6/6 test PASS) và báo cáo `docs/bao_cao_on_dinh_sau_gop.md`; xóa các file thử nghiệm trùng lặp đã gộp trong `test/`.
+  - Tạo `code/evaluation/test_merged_logic.py` (unit/regression test cho Geo Search, Temporal Stabilization, Priority Arbiter, Voice Search và API endpoints); xóa các file thử nghiệm trùng lặp đã gộp trong `test/`.
+  - Bổ sung `configs/medical_places_sample.json` để tự động seed SQLite khi clone mới, sửa ước lượng cự ly tiền/thuốc theo bbox trong `unified_vision_engine.py`, và đồng bộ link bản đồ GPS trên `web_caregiver/app.js`.
 
 ## Ngày 2026-11-25 (`feature/ml-core-implementation`)
 - **[Đức Huy / AI] | 2026-11-25 22:08:** Khắc phục triệt để lỗi nhận nhầm khuôn mặt người thành vỉ thuốc (71–74%) và tờ 50.000đ (96%):

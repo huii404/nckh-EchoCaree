@@ -1,6 +1,8 @@
 # Thiết Kế Tìm Đồ Vật Bằng Giọng Nói & Dẫn Hướng Không Gian
 
-> **Vị trí triển khai chính:** [`code/context_brain/unified_vision_engine.py`](file:///g:/Code/nckh-EchoCaree/code/context_brain/unified_vision_engine.py) (`search_target_object`), [`code/api/server.py`](file:///g:/Code/nckh-EchoCaree/code/api/server.py), [`web_caregiver/phone_client.html`](file:///g:/Code/nckh-EchoCaree/web_caregiver/phone_client.html)
+> **Vị trí triển khai chính:** [`code/context_brain/unified_vision_engine.py`](../../code/context_brain/unified_vision_engine.py) (`search_target_object`), [`code/api/server.py`](../../code/api/server.py), [`web_caregiver/phone_client.html`](../../web_caregiver/phone_client.html)
+
+*(Lưu ý: Hệ thống hiện thiết kế theo mô hình trạm đơn 1 người dùng / 1 dashboard; cự ly `distance_m` được ước lượng gần đúng theo chiều cao bbox Pinhole và dùng ở mức tham khảo).*
 
 ---
 

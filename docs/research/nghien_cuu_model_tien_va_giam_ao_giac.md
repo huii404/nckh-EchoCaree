@@ -1,6 +1,6 @@
 # Nghiên Cứu Model Tiền VNĐ, Giảm Ảo Giác & Ổn Định Đa Khung Hình
 
-> **Vị trí triển khai chính:** [`code/context_brain/unified_vision_engine.py`](file:///g:/Code/nckh-EchoCaree/code/context_brain/unified_vision_engine.py), [`code/vnd_currency/currency_recognizer.py`](file:///g:/Code/nckh-EchoCaree/code/vnd_currency/currency_recognizer.py)
+> **Vị trí triển khai chính:** [`code/context_brain/unified_vision_engine.py`](../../code/context_brain/unified_vision_engine.py), [`code/vnd_currency/currency_recognizer.py`](../../code/vnd_currency/currency_recognizer.py)
 
 ---
 

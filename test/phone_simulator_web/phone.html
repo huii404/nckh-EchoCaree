@@ -389,9 +389,10 @@
             }
 
             if (distEl) {
-              if (msg.distance) {
+              const hasDist = msg.distance !== null && msg.distance !== undefined && Number.isFinite(Number(msg.distance));
+              if (hasDist) {
                 distEl.textContent = `Khoảng cách: ${msg.distance} mét`;
-                if (msg.distance <= 0.8 && arrowEl) {
+                if (Number(msg.distance) <= 0.8 && arrowEl) {
                   arrowEl.textContent = "🎯 ĐÃ ĐẾN NƠI (NGAY TRƯỚC TAY)";
                   arrowEl.style.color = "#ec4899";
                 }
@@ -645,7 +646,15 @@
       } catch (e) {}
     }
 
+    let ttsRequestToken = 0;
+    let ttsAbortController = null;
+
     function stopPhoneVoice() {
+      ttsRequestToken += 1;
+      if (ttsAbortController) {
+        try { ttsAbortController.abort(); } catch (e) {}
+        ttsAbortController = null;
+      }
       try {
         ttsAudio.pause();
         ttsAudio.currentTime = 0;
@@ -659,19 +668,8 @@
     }
 
     function speakWebSpeechFallback(text) {
-      try {
-        if (!('speechSynthesis' in window)) return;
-        if (window.speechSynthesis.speaking) {
-          window.speechSynthesis.cancel();
-        }
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = 'vi-VN';
-        utter.rate = 1.08;
-        const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
-        const viVoice = voices.find((v) => String(v.lang || "").toLowerCase().startsWith("vi"));
-        if (viVoice) utter.voice = viVoice;
-        window.speechSynthesis.speak(utter);
-      } catch (e) {}
+      // Đã loại bỏ hoàn toàn Web Speech API mặc định để không bao giờ phát giọng tiếng Anh
+      return;
     }
 
     async function speakPhoneVi(text, force = false) {
@@ -680,12 +678,21 @@
       if (!force && (isPhoneSpeaking || now - lastPhoneSpeak < 2600)) return;
       lastPhoneSpeak = now;
       isPhoneSpeaking = true;
+      const myToken = ++ttsRequestToken;
+      if (ttsAbortController) {
+        try { ttsAbortController.abort(); } catch (e) {}
+      }
+      ttsAbortController = new AbortController();
 
       try {
-        const res = await fetch(`/api/v1/tts?text=${encodeURIComponent(text)}`);
+        const res = await fetch(`/api/v1/tts?text=${encodeURIComponent(text)}`, { signal: ttsAbortController.signal });
+        if (myToken !== ttsRequestToken) {
+          isPhoneSpeaking = false;
+          return;
+        }
         if (res.ok && res.status === 200) {
           const blob = await res.blob();
-          if (!isSearchingObject && !force) {
+          if (myToken !== ttsRequestToken || (!isSearchingObject && !force)) {
             isPhoneSpeaking = false;
             return;
           }
@@ -698,15 +705,20 @@
           ttsAudio.onerror = () => {
             URL.revokeObjectURL(url);
             isPhoneSpeaking = false;
-            speakWebSpeechFallback(text);
+            if (myToken === ttsRequestToken) speakWebSpeechFallback(text);
           };
           await ttsAudio.play();
           return;
         }
-      } catch (e) {}
+      } catch (e) {
+        if (e && e.name === 'AbortError') {
+          isPhoneSpeaking = false;
+          return;
+        }
+      }
 
       isPhoneSpeaking = false;
-      speakWebSpeechFallback(text);
+      if (myToken === ttsRequestToken) speakWebSpeechFallback(text);
     }
 
     // 2. KHỞI TẠO CAMERA ĐIỆN THOẠI

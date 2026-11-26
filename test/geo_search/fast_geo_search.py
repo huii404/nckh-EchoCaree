@@ -9,6 +9,7 @@ Module Tối Ưu Hóa Tìm Kiếm Địa Chỉ & Cơ Sở Y Tế Bán Kính 5km 
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import sqlite3
@@ -82,7 +83,9 @@ def fetch_live_osm_facilities(lat: float, lng: float, radius_m: int = 5000) -> L
     seen_names = set()
     real_items: List[Dict[str, Any]] = []
 
-    for kw, amenity, type_vi, is_emerg in type_mapping:
+    def _query_one(item: Tuple[str, str, str, int]) -> List[Dict[str, Any]]:
+        kw, amenity, type_vi, is_emerg = item
+        found: List[Dict[str, Any]] = []
         try:
             q = urllib.parse.quote(kw)
             url = (
@@ -101,11 +104,9 @@ def fetch_live_osm_facilities(lat: float, lng: float, radius_m: int = 5000) -> L
                     continue
 
                 raw_name = str(r.get("name") or "").strip() or str(r.get("display_name") or "").split(",")[0].strip()
-                if not raw_name or raw_name.lower() in seen_names:
+                if not raw_name:
                     continue
-                seen_names.add(raw_name.lower())
 
-                # Địa chỉ thật từ OpenStreetMap
                 addr_dict = r.get("address") or {}
                 road = addr_dict.get("road") or addr_dict.get("suburb") or addr_dict.get("quarter") or ""
                 district = addr_dict.get("city_district") or addr_dict.get("district") or addr_dict.get("county") or ""
@@ -113,7 +114,7 @@ def fetch_live_osm_facilities(lat: float, lng: float, radius_m: int = 5000) -> L
                 addr_parts = [p for p in [road, district, city] if p]
                 full_addr = ", ".join(addr_parts) if addr_parts else str(r.get("display_name") or "")[:70]
 
-                real_items.append({
+                found.append({
                     "name": raw_name,
                     "type": amenity,
                     "type_vi": type_vi,
@@ -127,7 +128,17 @@ def fetch_live_osm_facilities(lat: float, lng: float, radius_m: int = 5000) -> L
                     "maps_url": f"https://www.google.com/maps/dir/?api=1&destination={elat},{elng}",
                 })
         except Exception:
-            continue
+            pass
+        return found
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for batch in pool.map(_query_one, type_mapping):
+            for entry in batch:
+                key_name = entry["name"].lower()
+                if key_name in seen_names:
+                    continue
+                seen_names.add(key_name)
+                real_items.append(entry)
 
     return real_items
 
@@ -148,22 +159,45 @@ class FastSpatialMedicalSearch:
         # Grid size ~ 0.01 deg (~1.1 km)
         return (round(lat, 2), round(lng, 2), round(radius_km, 1))
 
+    def _filter_and_sort(
+        self, raw_places: List[Dict[str, Any]], lat: float, lng: float, radius_m: float
+    ) -> List[Dict[str, Any]]:
+        """Tính lại khoảng cách chính xác theo tọa độ thực tế và lọc trong bán kính."""
+        out: List[Dict[str, Any]] = []
+        for p in raw_places:
+            dist_m = haversine_distance_m(lat, lng, p["lat"], p["lng"])
+            if dist_m <= radius_m:
+                item = dict(p)
+                item["distance_m"] = int(round(dist_m))
+                item["distance_km"] = round(dist_m / 1000.0, 2)
+                out.append(item)
+        out.sort(key=lambda x: x["distance_m"])
+        return out
+
     def search_nearby_fast(self, lat: float, lng: float, radius_km: float = 3.0) -> Dict[str, Any]:
-        """Truy vấn siêu tốc cơ sở y tế bán kính 1km - 5km. Trả về trong < 2ms."""
+        """Truy vấn siêu tốc cơ sở y tế bán kính 1km - 5km."""
         t0 = time.perf_counter()
         radius_m = float(radius_km) * 1000.0
         grid_k = self._grid_key(lat, lng, radius_km)
 
-        # 1. Kiểm tra L1 Cache (0.01 ms)
+        # 1. Kiểm tra L1 Cache: lấy danh sách ứng viên thô và tính lại khoảng cách đúng cho (lat, lng)
         if grid_k in self._l1_cache:
-            res = dict(self._l1_cache[grid_k])
-            res["source"] = "L1_MEMORY_GRID"
-            res["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
-            return res
+            cached_raw = self._l1_cache[grid_k]
+            facilities = self._filter_and_sort(cached_raw, lat, lng, radius_m)
+            return {
+                "status": "ok",
+                "center": {"lat": lat, "lng": lng},
+                "radius_km": radius_km,
+                "total_found": len(facilities),
+                "source": "L1_MEMORY_GRID",
+                "facilities": facilities,
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 3),
+            }
 
-        # 2. Truy vấn L2 Cục Bộ (SQLite Bounding Box + Haversine Refine) (< 2 ms)
-        dlat = (radius_m / 111320.0) * 1.05
-        dlng = (radius_m / (111320.0 * max(0.2, math.cos(math.radians(lat))))) * 1.05
+        # 2. Truy vấn L2 Cục Bộ (SQLite Bounding Box + padding 800m để bao phủ cả ô cache)
+        query_radius_m = radius_m + 800.0
+        dlat = (query_radius_m / 111320.0) * 1.05
+        dlng = (query_radius_m / (111320.0 * max(0.2, math.cos(math.radians(lat))))) * 1.05
 
         min_lat, max_lat = lat - dlat, lat + dlat
         min_lng, max_lng = lng - dlng, lng + dlng
@@ -178,31 +212,26 @@ class FastSpatialMedicalSearch:
         rows = cur.fetchall()
         conn.close()
 
-        facilities = []
+        raw_candidates: List[Dict[str, Any]] = []
         for r in rows:
             f_lat, f_lng = r[3], r[4]
-            dist_m = haversine_distance_m(lat, lng, f_lat, f_lng)
-            if dist_m <= radius_m:
-                facilities.append({
-                    "name": r[0],
-                    "type": r[1],
-                    "type_vi": r[2],
-                    "lat": f_lat,
-                    "lng": f_lng,
-                    "address": r[5],
-                    "phone": r[6],
-                    "is_emergency": bool(r[7]),
-                    "distance_m": int(round(dist_m)),
-                    "distance_km": round(dist_m / 1000.0, 2),
-                    "maps_url": f"https://www.google.com/maps/dir/?api=1&destination={f_lat},{f_lng}",
-                })
+            raw_candidates.append({
+                "name": r[0],
+                "type": r[1],
+                "type_vi": r[2],
+                "lat": f_lat,
+                "lng": f_lng,
+                "address": r[5],
+                "phone": r[6],
+                "is_emergency": bool(r[7]),
+                "maps_url": f"https://www.google.com/maps/dir/?api=1&destination={f_lat},{f_lng}",
+            })
 
-        # Sắp xếp theo khoảng cách gần nhất
-        facilities.sort(key=lambda x: x["distance_m"])
+        facilities = self._filter_and_sort(raw_candidates, lat, lng, radius_m)
         source_label = "L2_LOCAL_SQLITE"
 
         # Nếu trong SQLite chưa có hoặc có ít hơn 3 cơ sở ở tọa độ này:
-        # Tự động truy vấn dữ liệu THẬT từ OpenStreetMap (Nominatim API) xung quanh tọa độ người dùng!
+        # Truy vấn dữ liệu từ OpenStreetMap (Nominatim API)
         if len(facilities) < 3:
             real_osm = fetch_live_osm_facilities(lat, lng, radius_m=int(radius_m))
             if real_osm:
@@ -216,12 +245,17 @@ class FastSpatialMedicalSearch:
                         """, (ro["name"], ro["type"], ro["type_vi"], ro["lat"], ro["lng"], ro["address"], ro["phone"], ro["is_emergency"]))
                     conn.commit()
                     conn.close()
-                    facilities = real_osm
+                    # Vô hiệu hóa L1 Cache cũ vì SQLite vừa được cập nhật
+                    self._l1_cache.clear()
+                    raw_candidates.extend(real_osm)
+                    facilities = self._filter_and_sort(real_osm, lat, lng, radius_m)
                     source_label = "LIVE_OPENSTREETMAP_REAL"
                 except Exception:
                     pass
 
-        result = {
+        # Lưu danh sách ứng viên thô vào L1 Cache (không khóa khoảng cách theo tọa độ cũ)
+        self._l1_cache[grid_k] = raw_candidates
+        return {
             "status": "ok",
             "center": {"lat": lat, "lng": lng},
             "radius_km": radius_km,
@@ -230,10 +264,6 @@ class FastSpatialMedicalSearch:
             "facilities": facilities,
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 3),
         }
-
-        # Lưu L1 Cache
-        self._l1_cache[grid_k] = result
-        return result
 
 
 def benchmark_search():

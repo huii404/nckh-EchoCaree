@@ -71,7 +71,8 @@ async def _ai_worker_loop() -> None:
     global last_ai_time, latest_camera_frame
     while True:
         await asyncio.sleep(0.03)
-        if latest_camera_frame is None or len(dashboard_sockets) == 0:
+        # Chạy AI khi có điện thoại kết nối (không phụ thuộc việc dashboard có đang mở hay không)
+        if latest_camera_frame is None or len(phone_sockets) == 0:
             continue
         now = time.perf_counter()
         if now - last_ai_time < 0.20:
@@ -92,17 +93,26 @@ async def _ai_worker_loop() -> None:
                 if img is None:
                     return None, None
                 ai_r = ai_engine.process_frame_auto(img, forced_mode=mode if mode != 'auto' else None)
+                raw_obs = ai_r.pop("_raw_obstacles", None)
                 search_r = None
                 if target:
-                    search_r = ai_engine.search_target_object(img, target)
+                    search_r = ai_engine.search_target_object(
+                        img,
+                        target,
+                        precomputed_obstacles=raw_obs if mode == 'auto' else None,
+                    )
                 return ai_r, search_r
 
             ai_res, search_res = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target)
             if not ai_res:
                 continue
+            # Nếu điện thoại đã ngắt kết nối trong lúc đang inference -> bỏ kết quả cũ
+            if len(phone_sockets) == 0:
+                continue
 
-            # Chỉ gắn kết quả tìm kiếm nếu phiên tìm kiếm vẫn còn hiệu lực (chưa bị hủy)
-            valid_search = bool(search_res and active_search_target and req_sess_id == search_session_id)
+            # Chỉ gắn kết quả tìm kiếm nếu phiên tìm kiếm vẫn còn hiệu lực (chưa bị hủy/đổi phiên)
+            session_still_valid = (req_sess_id == search_session_id)
+            valid_search = bool(search_res and active_search_target and session_still_valid)
             if valid_search:
                 search_res["search_id"] = req_sess_id
                 ai_res["search_result"] = search_res
@@ -138,7 +148,7 @@ async def _ai_worker_loop() -> None:
                         await p.send_text(s_payload)
                     except Exception:
                         pass
-            elif ai_res.get("danger_proximity"):
+            elif session_still_valid and not active_search_target and ai_res.get("danger_proximity"):
                 prox_payload = json.dumps({
                     "type": "PROXIMITY_ALERT",
                     "text": ai_res.get("primary_announcement", "Chú ý: Có vật cản rất gần!")
@@ -292,10 +302,18 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
         print(f"[WebSocket] Điện thoại ngắt kết nối: {exc}")
     finally:
         phone_sockets.discard(websocket)
+        if len(phone_sockets) == 0:
+            latest_camera_frame = None
+            active_search_target = None
+            current_ai_mode = "auto"
+            search_session_id += 1
         st_disc = json.dumps({"type": "PHONE_STATUS", "connected": len(phone_sockets) > 0, "count": len(phone_sockets)})
+        cancel_msg = json.dumps({"type": "SEARCH_CANCELLED", "search_id": search_session_id}) if len(phone_sockets) == 0 else None
         for db in list(dashboard_sockets):
             try:
                 await db.send_text(st_disc)
+                if cancel_msg:
+                    await db.send_text(cancel_msg)
             except Exception:
                 pass
 

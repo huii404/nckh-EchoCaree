@@ -12,6 +12,7 @@ Tất cả code được đặt trong `test/` theo đúng nguyên tắc kiểm s
 
 from __future__ import annotations
 
+from collections import deque
 import logging
 import os
 import sys
@@ -78,6 +79,58 @@ LABEL_VI = {
     "office supplies": "Văn phòng phẩm",
     "television": "Tivi",
     "computer monitor": "Màn hình máy tính",
+    "bed": "Giường",
+    "pillow": "Gối",
+    "cushion": "Gối tựa",
+    "couch": "Ghế sofa",
+    "sofa": "Ghế sofa",
+    "sofa bed": "Ghế giường",
+    "bedding": "Chăn ga gối",
+    "blanket": "Chăn",
+    "curtain": "Rèm cửa",
+    "window": "Cửa sổ",
+    "cabinetry": "Tủ",
+    "closet": "Tủ quần áo",
+    "wardrobe": "Tủ quần áo",
+    "shelf": "Kệ",
+    "bookcase": "Kệ sách",
+    "chest of drawers": "Tủ ngăn kéo",
+    "nightstand": "Tủ đầu giường",
+    "mirror": "Gương",
+    "lamp": "Đèn",
+    "wall clock": "Đồng hồ treo tường",
+    "clock": "Đồng hồ",
+    "book": "Quyển sách",
+    "luggage and bags": "Túi hành lý",
+    "suitcase": "Va li",
+    "refrigerator": "Tủ lạnh",
+    "microwave oven": "Lò vi sóng",
+    "sink": "Bồn rửa",
+    "toilet": "Bồn cầu",
+    "towel": "Khăn",
+    "clothing": "Quần áo",
+    "shirt": "Áo",
+    "pants": "Quần",
+    "footwear": "Giày dép",
+    "shoe": "Giày",
+    "glasses": "Kính mắt",
+    "hat": "Mũ",
+    "watch": "Đồng hồ đeo tay",
+    "houseplant": "Cây cảnh",
+    "flowerpot": "Chậu cây",
+    "picture frame": "Khung ảnh",
+    "trash can": "Thùng rác",
+    "waste container": "Thùng rác",
+    "fan": "Quạt",
+    "ceiling fan": "Quạt trần",
+    "power plugs and sockets": "Ổ cắm điện",
+    "headphones": "Tai nghe",
+    "tablet computer": "Máy tính bảng",
+    "stool": "Ghế đẩu",
+    "bench": "Ghế dài",
+    "handrail": "Tay vịn",
+    "home appliance": "Thiết bị gia dụng",
+    "furniture": "Đồ nội thất",
 }
 
 
@@ -104,6 +157,18 @@ class UnifiedBlindAssistAI:
         self.blister_detector = None
         self._init_medicine_model()
 
+        # Bộ đệm làm mượt theo thời gian (Temporal Stabilization) chống nhảy model
+        self._det_history: Dict[str, deque] = {
+            "currency": deque(maxlen=5),
+            "medicine": deque(maxlen=5),
+        }
+        self._last_confirmed: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+
+        # Trạng thái neo mốc (Anchor) & ghim đối tượng (Pinning) cho Voice Search
+        self._last_search_query: Optional[str] = None
+        self._pinned_box: Optional[List[int]] = None
+        self._search_anchor: Optional[Dict[str, Any]] = None
+
     def _init_yolo_model(self):
         """Nạp model YOLOv8s Open Images v7 nhận diện người và đồ vật."""
         t0 = time.perf_counter()
@@ -126,7 +191,7 @@ class UnifiedBlindAssistAI:
         t0 = time.perf_counter()
         try:
             from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
-            # Tắt OCR nặng khi stream liên tục để giữ tốc độ > 15 FPS
+            # Tắt OCR trong luồng video realtime để tránh nghẽn CPU (~1000ms/frame); lọc ảo giác bằng ngưỡng chặt + hình học
             self.currency_recognizer = VNDCurrencyRecognizer(
                 model_path=str(CURRENCY_MODEL_PATH) if CURRENCY_MODEL_PATH.exists() else None,
                 confidence_threshold=0.65,
@@ -195,17 +260,28 @@ class UnifiedBlindAssistAI:
             xyxy = box.xyxy[0].cpu().numpy().astype(int).tolist()
             x1, y1, x2, y2 = xyxy
 
-            # Ước lượng khoảng cách gần đúng dựa trên chiều cao bbox trên khung hình
+            # Ước lượng khoảng cách gần đúng dựa trên chiều cao tham chiếu theo nhóm vật thể
+            real_heights = {
+                "person": 1.65, "man": 1.70, "woman": 1.60, "boy": 1.35, "girl": 1.35,
+                "door": 2.00, "stairs": 1.50, "chair": 0.85, "table": 0.75, "desk": 0.75,
+                "coffee table": 0.45, "dining table": 0.75, "laptop": 0.25,
+                "computer monitor": 0.40, "television": 0.60, "computer keyboard": 0.06,
+                "computer mouse": 0.04, "cup": 0.12, "mug": 0.12, "bottle": 0.22,
+                "pen": 0.14, "pencil": 0.14, "cell phone": 0.15, "mobile phone": 0.15,
+            }
+            ref_h = real_heights.get(raw_label, 0.50)
             box_h = y2 - y1
             rel_h = box_h / float(h)
-            est_distance_m = round(max(0.4, min(6.0, 1.8 / max(0.1, rel_h))), 1)
+            est_distance_m = round(max(0.3, min(6.0, ref_h / max(0.05, rel_h * 0.93))), 1)
 
-            # Lấy tên tiếng Việt thân thiện
-            vi_name = LABEL_VI.get(raw_label, raw_label.replace("_", " ").title())
+            # Lấy tên tiếng Việt (tuyệt đối không để lọt tên tiếng Anh ra voice TTS)
+            vi_name = LABEL_VI.get(raw_label, "Vật cản")
 
             is_human = "person" in raw_label or "man" in raw_label or "woman" in raw_label or "face" in raw_label
-            # Nếu khoảng cách <= 1.0m hoặc cầu thang: đổi màu đỏ cảnh báo nguy hiểm khẩn cấp
-            is_danger = est_distance_m <= 1.0 or "stairs" in raw_label
+            # Chỉ cảnh báo va chạm nguy hiểm cho vật cản di chuyển / cấu trúc phòng lớn, không hú còi với đồ nhỏ trên bàn
+            nav_obstacle_labels = ("person", "man", "woman", "boy", "girl", "stairs", "door", "chair", "table", "desk", "coffee table", "dining table")
+            is_nav_obstacle = any(k in raw_label for k in nav_obstacle_labels)
+            is_danger = ("stairs" in raw_label) or (is_nav_obstacle and est_distance_m <= 0.9)
             color = "#ef4444" if is_danger else ("#3b82f6" if is_human else "#10b981")
 
             detections.append({
@@ -248,9 +324,9 @@ class UnifiedBlindAssistAI:
              [int(w * 0.50), 0, w, int(h * 0.55)]),
         ]
 
-        # Ngưỡng tin cậy động
-        min_conf = 0.55 if is_forced else 0.65
-        min_margin = 0.25 if is_forced else 0.35
+        # Ngưỡng tin cậy động (Auto Mode yêu cầu rất cao + hình học tờ tiền để không chạy OCR mà vẫn chống ảo giác)
+        min_conf = 0.55 if is_forced else 0.90
+        min_margin = 0.25 if is_forced else 0.60
 
         best_cand = None
         best_score = 0.0
@@ -259,16 +335,16 @@ class UnifiedBlindAssistAI:
             if crop is None or crop.size == 0:
                 continue
             # Loại bỏ vùng nền đồng nhất (mặt bàn phẳng, tường trống)
-            if float(np.std(crop)) < 20.0:
+            if float(np.std(crop)) < 25.0:
                 continue
 
             denom, conf, margin = self.currency_recognizer.predict_fast_visual(crop)
             if denom is not None and conf >= min_conf and margin >= min_margin:
                 score = conf * 0.7 + margin * 0.3
                 if score > best_score:
-                    best_score = score
-                    # Thu hẹp bounding box quanh tờ tiền thực tế trong ROI nếu có
+                    # Thu hẹp bounding box quanh tờ tiền thực tế (kiểm tra tỷ lệ chữ nhật)
                     final_bbox = bbox
+                    valid_geom = is_forced
                     try:
                         ch, cw = crop.shape[:2]
                         cgray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
@@ -278,12 +354,19 @@ class UnifiedBlindAssistAI:
                         ccnts, _ = cv2.findContours(cclosed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                         for cc in ccnts:
                             ca = cv2.contourArea(cc)
-                            if (cw * ch * 0.04) < ca < (cw * ch * 0.88):
+                            if (cw * ch * 0.05) < ca < (cw * ch * 0.80):
                                 cbx, cby, cbw, cbh = cv2.boundingRect(cc)
-                                final_bbox = [bbox[0] + cbx, bbox[1] + cby, bbox[0] + cbx + cbw, bbox[1] + cby + cbh]
-                                break
+                                aspect = max(cbw, cbh) / float(max(1, min(cbw, cbh)))
+                                rect_ratio = ca / float(max(1, cbw * cbh))
+                                if 1.5 <= aspect <= 2.6 and rect_ratio >= 0.62:
+                                    final_bbox = [bbox[0] + cbx, bbox[1] + cby, bbox[0] + cbx + cbw, bbox[1] + cby + cbh]
+                                    valid_geom = True
+                                    break
                     except Exception:
                         pass
+                    if not valid_geom:
+                        continue
+                    best_score = score
 
                     best_cand = {
                         "type": "CURRENCY",
@@ -301,7 +384,7 @@ class UnifiedBlindAssistAI:
 
         return best_cand
 
-    def detect_medicine(self, frame_bgr: np.ndarray, is_forced: bool = False, has_screen_obstacle: bool = False, avoid_bboxes: Optional[List[List[int]]] = None) -> Optional[Dict[str, Any]]:
+    def detect_medicine(self, frame_bgr: np.ndarray, is_forced: bool = False, has_screen_obstacle: bool = False, avoid_bboxes: Optional[List[List[int]]] = None, candidate_box_rois: Optional[List[List[int]]] = None) -> Optional[Dict[str, Any]]:
         """
         Quét Thuốc: Kết hợp phát hiện vỉ thuốc theo hốc viên (BlisterPackDetector & Foil Color Grid)
         và phân loại hộp thuốc qua ML (predict_box_visual_ml).
@@ -333,7 +416,9 @@ class UnifiedBlindAssistAI:
                 bb = blister_boxes[0]
                 bx1, by1, bx2, by2 = int(bb[0]), int(bb[1]), int(bb[2]), int(bb[3])
                 cand_box = [bx1, by1, bx2, by2]
-                if (bx2 - bx1) >= 35 and (by2 - by1) >= 35 and not _overlaps_avoid(cand_box):
+                box_area = (bx2 - bx1) * (by2 - by1)
+                max_area = (w * h) * (0.65 if is_forced else 0.35)
+                if (bx2 - bx1) >= 35 and (by2 - by1) >= 35 and box_area <= max_area and not _overlaps_avoid(cand_box):
                     return {
                         "type": "MEDICINE_BLISTER",
                         "label_vi": "Vỉ thuốc y tế",
@@ -380,17 +465,38 @@ class UnifiedBlindAssistAI:
             return None
 
         if self.medicine_checker and hasattr(self.medicine_checker, "predict_box_visual_ml"):
-            res = self.medicine_checker.predict_box_visual_ml(frame_bgr)
-            min_conf = 0.58 if is_forced else 0.72
-            if res and res.get("predicted_name") and res.get("confidence", 0.0) >= min_conf:
-                return {
-                    "type": "MEDICINE_BOX",
-                    "label_vi": f"Hộp thuốc: {res['predicted_name']}",
-                    "confidence": round(res.get("confidence", 0.0), 2),
-                    "color": "#ec4899",
-                    "bbox": [int(w * 0.15), int(h * 0.15), int(w * 0.85), int(h * 0.85)],
-                }
+            # Ở Auto Mode: chỉ chạy trên ROI ứng viên (nếu có), tránh đưa toàn khung hình vào CNN 6 lớp
+            rois_to_check = list(candidate_box_rois or [])
+            if is_forced and not rois_to_check:
+                rois_to_check = [[int(w * 0.15), int(h * 0.15), int(w * 0.85), int(h * 0.85)]]
+            min_conf = 0.65 if is_forced else 0.82
+            for rx1, ry1, rx2, ry2 in rois_to_check:
+                crop = frame_bgr[max(0, ry1):min(h, ry2), max(0, rx1):min(w, rx2)]
+                if crop.size == 0:
+                    continue
+                res = self.medicine_checker.predict_box_visual_ml(crop)
+                if res and res.get("predicted_name") and res.get("confidence", 0.0) >= min_conf:
+                    return {
+                        "type": "MEDICINE_BOX",
+                        "label_vi": f"Hộp thuốc: {res['predicted_name']}",
+                        "confidence": round(res.get("confidence", 0.0), 2),
+                        "color": "#ec4899",
+                        "bbox": [rx1, ry1, rx2, ry2],
+                    }
 
+        return None
+
+    def _stabilize_detection(self, candidate: Optional[Dict[str, Any]], tag: str) -> Optional[Dict[str, Any]]:
+        """Làm mượt theo thời gian (Temporal Voting) để chống nhảy model trên các frame rung lắc."""
+        now = time.monotonic()
+        self._det_history[tag].append(candidate is not None)
+        if candidate is not None and sum(self._det_history[tag]) >= 2:
+            self._last_confirmed[tag] = (now, candidate)
+            return candidate
+        if tag in self._last_confirmed:
+            ts, prev = self._last_confirmed[tag]
+            if now - ts <= 0.5:
+                return prev
         return None
 
     def process_frame_auto(self, frame_bgr: np.ndarray, forced_mode: Optional[str] = None) -> Dict[str, Any]:
@@ -433,25 +539,33 @@ class UnifiedBlindAssistAI:
             # 1. Quét Người & Vật cản trước (YOLOv8s)
             obstacles = self.detect_person_and_obstacles(frame_bgr)
             result["boxes"].extend(obstacles)
+            result["_raw_obstacles"] = obstacles
 
             # Kiểm tra xem có màn hình máy tính/laptop chiếm khung hình không (chống nhận nhầm thành hộp thuốc)
             has_screen = any("laptop" in o.get("label", "") or "monitor" in o.get("label", "") or "television" in o.get("label", "") for o in obstacles)
             avoid_boxes = [o.get("bbox") for o in obstacles if any(k in o.get("label", "") for k in ["keyboard", "laptop", "monitor", "mouse"])]
+            box_rois = [o.get("bbox") for o in obstacles if any(k in o.get("label", "") for k in ["box", "package", "bottle"])]
 
-            # 2. Quét Vỉ thuốc / Hộp thuốc nếu người dùng cầm vật thể lên
-            med = self.detect_medicine(frame_bgr, is_forced=False, has_screen_obstacle=has_screen, avoid_bboxes=avoid_boxes)
+            # 2. Quét Vỉ thuốc / Hộp thuốc (qua bộ lọc ổn định thời gian)
+            med_raw = self.detect_medicine(
+                frame_bgr,
+                is_forced=False,
+                has_screen_obstacle=has_screen,
+                avoid_bboxes=avoid_boxes,
+                candidate_box_rois=box_rois,
+            )
+            med = self._stabilize_detection(med_raw, "medicine")
             if med:
                 result["boxes"].append(med)
-                result["primary_announcement"] = f"Phát hiện {med['label_vi']} phía trước"
 
-            # 3. Quét Tiền với bộ lọc đa vùng Multi-Crop
-            curr = self.detect_currency(frame_bgr, is_forced=False)
+            # 3. Quét Tiền với bộ lọc đa vùng Multi-Crop (qua bộ lọc ổn định thời gian)
+            curr_raw = self.detect_currency(frame_bgr, is_forced=False)
+            curr = self._stabilize_detection(curr_raw, "currency")
             if curr:
                 result["boxes"].append(curr)
-                result["primary_announcement"] = f"Phát hiện {curr['text_vi']}"
 
-            # 4. LOGIC CẢNH BÁO KHOẢNG CÁCH NGUY HIỂM NGƯỠNG <= 1.0M
-            danger_obstacles = [o for o in obstacles if o.get("is_danger") or o.get("distance_m", 99.0) <= 1.0]
+            # 4. Bộ điều phối ưu tiên thông báo (chỉ cảnh báo va chạm cho các vật cản đã được lọc is_danger)
+            danger_obstacles = [o for o in obstacles if o.get("is_danger")]
             if danger_obstacles:
                 d0 = danger_obstacles[0]
                 result["danger_proximity"] = True
@@ -462,20 +576,21 @@ class UnifiedBlindAssistAI:
                 result["primary_announcement"] = f"CẢNH BÁO: {d0.get('label_vi', 'Vật cản')} ở rất gần, cách {d0.get('distance_m')} mét!"
             else:
                 result["danger_proximity"] = False
-
-            # Nếu không có thuốc, tiền, hoặc vật cản nguy hiểm thì thông báo lối đi
-            if not med and not curr and not danger_obstacles:
-                humans = [o for o in obstacles if o.get("is_human")]
-                doors = [o for o in obstacles if "door" in o.get("label", "")]
-
-                if humans:
-                    h0 = humans[0]
-                    result["primary_announcement"] = f"Có {h0['label_vi']} phía trước cách {h0['distance_m']}m"
-                elif doors:
-                    result["primary_announcement"] = f"Có cửa đi phía trước cách {doors[0]['distance_m']}m"
-                elif obstacles:
-                    o0 = obstacles[0]
-                    result["primary_announcement"] = f"Vật cản {o0['label_vi']} cách {o0['distance_m']}m"
+                if med:
+                    result["primary_announcement"] = f"Phát hiện {med['label_vi']} phía trước"
+                elif curr:
+                    result["primary_announcement"] = f"Phát hiện {curr['text_vi']}"
+                else:
+                    humans = [o for o in obstacles if o.get("is_human")]
+                    doors = [o for o in obstacles if "door" in o.get("label", "")]
+                    if humans:
+                        h0 = humans[0]
+                        result["primary_announcement"] = f"Có {h0['label_vi']} phía trước cách {h0['distance_m']}m"
+                    elif doors:
+                        result["primary_announcement"] = f"Có cửa đi phía trước cách {doors[0]['distance_m']}m"
+                    elif obstacles:
+                        o0 = obstacles[0]
+                        result["primary_announcement"] = f"Vật cản {o0['label_vi']} cách {o0['distance_m']}m"
 
         result["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         return result
@@ -483,17 +598,36 @@ class UnifiedBlindAssistAI:
     # =========================================================================
     # 4. TÍNH NĂNG TÌM ĐỒ VẬT BẰNG GIỌNG NÓI (VOICE OBJECT LOCATOR)
     # =========================================================================
-    def search_target_object(self, frame_bgr: np.ndarray, target_query: str) -> Dict[str, Any]:
+    @staticmethod
+    def _box_iou(a: List[int], b: List[int]) -> float:
+        ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+        ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+        if ix2 <= ix1 or iy2 <= iy1:
+            return 0.0
+        inter = (ix2 - ix1) * (iy2 - iy1)
+        area_a = max(1, (a[2] - a[0]) * (a[3] - a[1]))
+        area_b = max(1, (b[2] - b[0]) * (b[3] - b[1]))
+        return inter / float(area_a + area_b - inter)
+
+    def search_target_object(
+        self,
+        frame_bgr: np.ndarray,
+        target_query: str,
+        precomputed_obstacles: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         """
         Tìm kiếm đồ vật cụ thể theo yêu cầu giọng nói (Input -> Output kiểu Google):
-        Input: Query giọng nói ('laptop', 'bút', 'chuột', 'thuốc', 'tiền')
-        Output: Hướng đi (Trái/Thẳng/Phải), khoảng cách mét, ký hiệu âm thanh và câu thoại.
+        Hỗ trợ tái sử dụng kết quả YOLO, ghim đối tượng (Pinning) và neo mốc hướng khi vừa mất dấu.
         """
         t0 = time.perf_counter()
         q = (target_query or "").lower().strip()
-        # Loại bỏ các từ đệm tiếng Việt
         for prefix in ["tìm", "kiếm", "ở đâu", "xem", "hỏi", "cho tôi"]:
             q = q.replace(prefix, "").strip()
+
+        if q != self._last_search_query:
+            self._last_search_query = q
+            self._pinned_box = None
+            self._search_anchor = None
 
         h, w = frame_bgr.shape[:2]
         found_item = None
@@ -522,14 +656,16 @@ class UnifiedBlindAssistAI:
                     "distance_m": 0.5,
                 }
 
-        # 3. Tìm các đồ vật thông dụng qua YOLOv8 Open Images v7
+        # 3. Tìm các đồ vật thông dụng qua YOLOv8 Open Images v7 (tái sử dụng detection nếu có)
         if not found_item:
-            # Dùng ngưỡng nhạy 0.18 để dò tìm chính xác đồ vật theo yêu cầu giọng nói
-            obstacles = self.detect_person_and_obstacles(frame_bgr, conf_threshold=0.18)
-            # Ánh xạ từ khóa tiếng Việt sang nhãn mô hình
+            if precomputed_obstacles is not None:
+                obstacles = [o for o in precomputed_obstacles if o.get("confidence", 0.0) >= 0.26]
+            else:
+                obstacles = self.detect_person_and_obstacles(frame_bgr, conf_threshold=0.26)
+
             target_keywords = []
             if "laptop" in q or "máy tính" in q:
-                target_keywords = ["laptop", "computer keyboard", "computer mouse", "table"]
+                target_keywords = ["laptop", "computer keyboard", "computer mouse", "computer monitor"]
             elif "chuột" in q:
                 target_keywords = ["computer mouse", "mouse"]
             elif "bàn phím" in q:
@@ -549,7 +685,6 @@ class UnifiedBlindAssistAI:
             else:
                 target_keywords = [q]
 
-            # Tìm trong danh sách bbox phát hiện được
             matched = []
             for obs in obstacles:
                 label = obs.get("label", "").lower()
@@ -560,18 +695,35 @@ class UnifiedBlindAssistAI:
                         break
 
             if matched:
-                # Chọn vật thể gần nhất hoặc có độ tin cậy cao nhất
-                matched.sort(key=lambda x: (x.get("distance_m", 99.0), -x.get("confidence", 0.0)))
-                found_item = matched[0]
+                # Ưu tiên giữ đối tượng đã ghim (Pinning) nếu còn khớp vị trí
+                if self._pinned_box is not None and len(matched) > 1:
+                    matched_with_iou = [(self._box_iou(self._pinned_box, m["bbox"]), m) for m in matched]
+                    matched_with_iou.sort(key=lambda item: item[0], reverse=True)
+                    if matched_with_iou[0][0] >= 0.20:
+                        found_item = matched_with_iou[0][1]
 
-        # Xử lý kết quả tìm kiếm
+                if found_item is None:
+                    if "bên trái" in q or "trái" in q:
+                        matched.sort(key=lambda x: (x["bbox"][0] + x["bbox"][2]) / 2.0)
+                    elif "bên phải" in q or "phải" in q:
+                        matched.sort(key=lambda x: -(x["bbox"][0] + x["bbox"][2]) / 2.0)
+                    elif "ở giữa" in q or "giữa" in q:
+                        matched.sort(key=lambda x: abs(((x["bbox"][0] + x["bbox"][2]) / (2.0 * w)) - 0.5))
+                    else:
+                        matched.sort(key=lambda x: (x.get("distance_m", 99.0), -x.get("confidence", 0.0)))
+                    found_item = matched[0]
+
+                self._pinned_box = list(found_item["bbox"])
+
+        # Xử lý kết quả tìm kiếm & cập nhật Anchor
         if found_item:
             bx = found_item["bbox"]
-            xc = (bx[0] + bx[2]) / (2.0 * w) # Tỉ lệ tâm ngang (0.0 -> 1.0)
+            xc = (bx[0] + bx[2]) / (2.0 * w)
+            yc = (bx[1] + bx[3]) / (2.0 * h)
             dist = found_item.get("distance_m", 1.0)
             name_vi = found_item.get("label_vi", q)
+            self._search_anchor = {"xc": xc, "yc": yc, "name_vi": name_vi, "ts": time.monotonic()}
 
-            # Xác định hướng không gian
             if xc < 0.35:
                 direction = "left"
                 dir_vi = "ở chếch bên trái"
@@ -585,10 +737,9 @@ class UnifiedBlindAssistAI:
             else:
                 direction = "straight"
                 dir_vi = "ở ngay phía trước"
-                dir_cmd = "Đi thẳng phía trước"
+                dir_cmd = "Hướng thẳng phía trước"
                 earcon = "OBJECT_FOUND"
 
-            # Kiểm tra xem đã đến nơi chưa (cự ly <= 0.8m)
             arrived = dist <= 0.8
             if arrived:
                 earcon = "CHIME_ARRIVED"
@@ -609,16 +760,33 @@ class UnifiedBlindAssistAI:
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
+        # Nếu vừa mất dấu trong vòng 8 giây -> hướng dẫn theo mép thoát của Anchor
+        recovery_text = f"Chưa thấy {q}. Hãy lia nhẹ camera xung quanh phòng"
+        recovery_dir = "scanning"
+        if self._search_anchor and (time.monotonic() - self._search_anchor["ts"]) <= 8.0:
+            axc = self._search_anchor["xc"]
+            ayc = self._search_anchor["yc"]
+            if axc < 0.28:
+                recovery_dir = "left"
+                recovery_text = f"{q} vừa lệch sang trái. Hãy quay nhẹ camera sang trái"
+            elif axc > 0.72:
+                recovery_dir = "right"
+                recovery_text = f"{q} vừa lệch sang phải. Hãy quay nhẹ camera sang phải"
+            elif ayc < 0.25:
+                recovery_text = f"{q} ở phía trên. Hãy hơi ngẩng camera lên"
+            elif ayc > 0.75:
+                recovery_text = f"{q} ở phía dưới. Hãy hơi cúi camera xuống"
+
         return {
             "status": "NOT_FOUND",
             "target_query": q,
             "found_item": None,
-            "direction": "scanning",
+            "direction": recovery_dir,
             "direction_vi": "chưa thấy",
             "distance_m": None,
             "arrived": False,
             "earcon": "RADAR_PING",
-            "speech_text": f"Chưa thấy {q}. Hãy lia nhẹ camera xung quanh phòng",
+            "speech_text": recovery_text,
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         }
 

@@ -22,8 +22,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_BASE = REPO_ROOT / "test" / "dataset_thuoc"
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+OUTPUT_BASE = REPO_ROOT / "test" / "crawler" / "dataset_thuoc"
 KEM_BOI_DIR = OUTPUT_BASE / "kem_boi"
 VI_TO_DIR = OUTPUT_BASE / "vi_thuoc_to"
 

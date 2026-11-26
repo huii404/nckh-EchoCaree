@@ -362,11 +362,10 @@
           hudCtx.fillStyle = color + "26"; // ~15% opacity
           hudCtx.fillRect(bx1, by1, bw, bh);
 
-          // Nhãn văn bản
+          // Nhãn văn bản (không hiển thị số mét trên khung vuông phát hiện vật thể)
           const tagTitle = box.label_vi || box.text_vi || box.label || "Vật thể";
-          const distStr = box.distance_m ? ` • ${box.distance_m}m` : "";
           const confStr = box.confidence ? ` (${Math.round(box.confidence * 100)}%)` : "";
-          const fullLabel = `${tagTitle}${confStr}${distStr}`;
+          const fullLabel = `${tagTitle}${confStr}`;
 
           hudCtx.font = "bold 12px sans-serif";
           const tw = hudCtx.measureText(fullLabel).width;
@@ -467,7 +466,7 @@
             arrowEl.style.color = "#10b981";
           }
         }
-        if (distEl) distEl.textContent = sr.distance_m ? `Khoảng cách: ${sr.distance_m} mét` : "Đang định vị...";
+        if (distEl) distEl.textContent = (sr.distance_m !== null && sr.distance_m !== undefined && Number.isFinite(Number(sr.distance_m))) ? `Khoảng cách: ${sr.distance_m} mét` : "Đang định vị...";
       } else {
         if (arrowEl) {
           arrowEl.textContent = "🔄 ĐANG DÒ TÌM... LIA CAMERA";
@@ -552,19 +551,23 @@
       } catch (e) {}
     }
 
-    // Bộ phát giọng nói tiếng Việt tự nhiên (Web Speech API)
+    // Bộ phát giọng nói tiếng Việt qua /api/v1/tts (loại bỏ hoàn toàn speechSynthesis tiếng Anh)
     let lastVoiceSpeakTime = 0;
-    function speakVoiceVi(text) {
+    let dashTtsAudio = new Audio();
+    async function speakVoiceVi(text) {
+      if (!text) return;
       const now = performance.now();
       if (now - lastVoiceSpeakTime < 2800) return; // Cooldown 2.8s tránh nói lặp
       lastVoiceSpeakTime = now;
       try {
-        if ('speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(text);
-          utter.lang = 'vi-VN';
-          utter.rate = 1.1;
-          window.speechSynthesis.speak(utter);
+        const res = await fetch(`/api/v1/tts?text=${encodeURIComponent(text)}`);
+        if (res.ok && res.status === 200) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          dashTtsAudio.pause();
+          dashTtsAudio.src = url;
+          dashTtsAudio.onended = () => URL.revokeObjectURL(url);
+          await dashTtsAudio.play();
         }
       } catch (e) {}
     }

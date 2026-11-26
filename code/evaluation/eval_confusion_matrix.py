@@ -21,10 +21,10 @@ def run_matrix():
 
     for r in rows:
         gt = r["denomination_vnd"]
-        total_per_cls[gt] += 1
         bgr = cv2.imread(r["filepath"])
         if bgr is None:
             continue
+        total_per_cls[gt] += 1
         f_denom, f_conf, _ = rec.predict_fast_visual(bgr)
         matrix[gt][str(f_denom)] += 1
 
@@ -46,7 +46,8 @@ def run_matrix():
         print(row_str)
 
     print("-" * len(header))
-    print(f"Overall Accuracy: {total_corr}/{total_samples} ({total_corr/total_samples*100:.1f}%)")
+    overall_acc = (total_corr / total_samples * 100) if total_samples else 0.0
+    print(f"Overall Accuracy: {total_corr}/{total_samples} ({overall_acc:.1f}%)")
 
 if __name__ == "__main__":
     run_matrix()

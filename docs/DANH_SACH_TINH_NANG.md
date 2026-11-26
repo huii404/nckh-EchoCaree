@@ -59,7 +59,9 @@ Tài liệu tổng hợp các phân hệ, API và giao diện đã được tri�
 * **Quy trình Smart SOS 2 bước (`code/sos_engine/smart_sos.py`):**
   * **Bước 1 (Xác minh):** Bắt đầu đếm ngược xác minh an toàn (15–30s, mặc định 20s qua `SOS_VERIFY_TIMEOUT_SEC`) và hỏi thăm bằng giọng nói (`POST /api/v1/sos/trigger`).
   * **Bước 2 (Leo thang hoặc Hủy):** Chỉ phát còi và gửi gói SOS (kèm GPS và danh bạ người thân theo thứ tự ưu tiên) khi hết thời gian chờ hoặc khi kích hoạt leo thang (`POST /api/v1/sos/escalate`). Người dùng/người giám hộ có thể hủy qua `POST /api/v1/sos/cancel`.
-* **Trạm gửi cảm biến điện thoại (`web_caregiver/phone_sensor.html`):** Kết nối `/ws/sensors` để truyền gia tốc (m/s²) và GPS theo thời gian thực phục vụ đếm bước đi và phát hiện nghi té ngã.
+* **Trạm gửi dữ liệu & Camera điện thoại (`web_caregiver/phone_client.html` tại `/phone`):** Kết nối `/ws/phone_stream` để stream camera JPEG nhị phân, gia tốc (m/s²), góc nghiêng (Dual Tilt Engine) và GPS đa tầng theo thời gian thực phục vụ đếm bước đi, dẫn đường và phát hiện nghi té ngã.
+* **Cảnh báo vật cản cự ly gần ($\le 1.0\text{m}$):** Kết hợp BBox đỏ `#ef4444`, âm thanh TÚT `920Hz` (Web Audio API), giọng nói tiếng Việt và rung Haptic `[250, 80, 250]ms` về điện thoại.
+* **Tìm kiếm cơ sở y tế bán kính 5km siêu tốc (`code/api/geo_search.py`):** Dùng L1 RAM Spatial Grid Cache + L2 SQLite (`train_data/raw/lifestyle_logs/vietnam_medical_places.sqlite`) phản hồi `< 2ms` (fallback OpenStreetMap khi vùng chưa có dữ liệu) qua `/api/v1/fast_medical_nearby` và `/api/v1/medical/nearby`.
 
 ---
 
@@ -81,8 +83,14 @@ Tài liệu tổng hợp các phân hệ, API và giao diện đã được tri�
 
 * **Xác thực & Phiên đăng nhập SQLite (`code/api/auth_db.py`):** Đăng ký, đăng nhập (bằng username hoặc email), đăng xuất và kiểm tra phiên hiện tại (`/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/logout`, `/api/v1/auth/me`).
 * **Hồ sơ y tế số & Liên hệ khẩn cấp:** Lưu và đồng bộ họ tên, tuổi, nhóm máu, bệnh nền, dị ứng và danh bạ người thân ưu tiên (`/api/v1/profile/medical`, `/api/v1/profile/contacts`, `DELETE /api/v1/profile/contacts/{contact_id}`).
-* **Giao diện Dashboard (`web_caregiver/index.html`):**
-  * **Tổng quan:** Trạng thái hệ thống, bản đồ nhà, luồng thiết bị, tỷ lệ tuân thủ thuốc, danh sách cảnh báo và vị trí GPS.
+* **Bộ 3 Model AI hợp nhất & Tìm đồ vật bằng giọng nói (`code/context_brain/unified_vision_engine.py`):**
+  * Kết nối tập trung `models/yolov8s-oiv7.pt` (600+ lớp người & đồ vật), `models/vnd_currency_mobilenet.pth` (Tiền VNĐ + kiểm tra hình học chống Background Bias), và `models/medicine_box_classifier.pth` + `BlisterPackDetector` (Thuốc & Vỉ thuốc), kèm làm mượt theo thời gian (Temporal Stabilization).
+  * **Voice Object Finder:** Nhận lệnh giọng nói từ điện thoại hoặc Dashboard, dẫn hướng không gian (trái/thẳng/phải + mét), phát Audio Earcons đa âm sắc (`TURN_LEFT`, `TURN_RIGHT`, `OBJECT_FOUND`, `CHIME_ARRIVED`, `RADAR_PING`), ghim đối tượng (Object Pinning) và neo mốc phục hồi khi mất dấu (Anchor), đồng bộ hủy qua `search_id`.
+* **Luồng Video Kép Bất Đồng Bộ (`code/api/server.py`):**
+  * **Pipe 1:** Chuyển tiếp byte nhị phân JPEG từ `/ws/phone_stream` sang `/ws/dashboard_feed` không qua Base64.
+  * **Pipe 2:** `_phone_ai_worker_loop` chạy AI nền trên frame mới nhất không chặn WebSocket.
+* **Giao diện Dashboard (`web_caregiver/index.html`, `web_caregiver/app.js`):**
+  * **Tổng quan:** Trạng thái hệ thống, bản đồ nhà, luồng thiết bị, tỷ lệ tuân thủ thuốc, danh sách cảnh báo, vị trí GPS từ điện thoại và radar cơ sở y tế 2–5 km siêu tốc.
   * **Thuốc & Y tế:** Quản lý đơn thuốc 2 chiều, lịch sử quét OCR, hồ sơ y tế và danh bạ khẩn cấp.
-  * **Camera AI:** Xem luồng camera trực tiếp, chọn chế độ kiểm thử và theo dõi Realtime Telemetry HUD.
+  * **Camera AI:** Nhận trực tiếp luồng camera từ điện thoại (`/phone`), vẽ AI HUD Bounding Box, điều khiển Tìm đồ vật bằng giọng nói và theo dõi sinh trắc học/tư thế/bước chân (đã loại bỏ hoàn toàn camera PC).
   * **Nhật ký & Demo:** Đọc log WebSocket lưu từ file JSONL (`GET /api/v1/logs/recent`), mô phỏng sự kiện demo và reset dữ liệu (`POST /api/v1/demo/reset`).

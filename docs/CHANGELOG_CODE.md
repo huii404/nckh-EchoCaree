@@ -6,6 +6,14 @@
 
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
 
+## Ngày 2026-11-26 (`feature/merge-test-to-core`)
+- **[Đức Huy / AI] | 2026-11-26 12:25:** Triển khai gộp code quy mô lớn từ `test/` vào hệ thống chính (`code/`, `web_caregiver/`):
+  - Tạo `code/api/geo_search.py` (`FastSpatialMedicalSearch` L1 RAM + L2 SQLite) và chuyển `vietnam_medical_places.sqlite` vào `train_data/raw/lifestyle_logs/`.
+  - Tạo `code/context_brain/unified_vision_engine.py` (`UnifiedVisionEngine` hợp nhất YOLOv8-OIV7, Tiền VNĐ, Thuốc/Vỉ thuốc, Temporal Stabilization, Voice Search Pinning & Anchor).
+  - Nâng cấp `code/api/server.py`: tích hợp `/ws/phone_stream`, `/ws/dashboard_feed`, `_phone_ai_worker_loop`, `/phone`, `/api/v1/fast_medical_nearby` & `/api/v1/medical/nearby` siêu tốc.
+  - Nâng cấp `web_caregiver/index.html`, `web_caregiver/app.js`, `web_caregiver/phone_client.html`: xóa hoàn toàn `getUserMedia` / `cameraVideo` / `btnStartCamera` trên PC, ghép 100% camera, GPS & telemetry từ điện thoại truyền về.
+  - Tạo `code/evaluation/test_merged_logic.py` (6/6 test PASS) và báo cáo `docs/bao_cao_on_dinh_sau_gop.md`; xóa các file thử nghiệm trùng lặp đã gộp trong `test/`.
+
 ## Ngày 2026-11-25 (`feature/ml-core-implementation`)
 - **[Đức Huy / AI] | 2026-11-25 22:08:** Khắc phục triệt để lỗi nhận nhầm khuôn mặt người thành vỉ thuốc (71–74%) và tờ 50.000đ (96%):
   - Viết lại `code/medicine_ocr/blister_detector.py` theo phân cụm lưới hốc viên thuốc hình học (không dùng màu, không dùng khung cố định mù quáng).

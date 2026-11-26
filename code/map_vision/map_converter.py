@@ -14,15 +14,6 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple, Union
 
-VALID_CANONICAL_LABELS = {
-    "door", "doorway", "entrance",
-    "table", "dining_table", "desk",
-    "chair", "sofa", "couch", "armchair",
-    "bed", "wardrobe", "cabinet",
-    "refrigerator", "fridge", "tv", "television",
-    "clock", "wall_clock", "fan", "stairs", "window",
-}
-
 
 def canonicalize_landmark_label(label: str) -> str:
     """Chuẩn hóa nhãn mốc vật thể về dạng snake_case chữ thường."""

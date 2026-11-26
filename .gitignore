@@ -35,6 +35,8 @@ train_data/processed/*
 train_data/archive/
 train_data/temp/
 train_data/cache/
+runs/
+runs/**
 *.tar
 *.tar.gz
 *.tgz

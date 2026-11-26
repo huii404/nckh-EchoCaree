@@ -38,7 +38,6 @@ class SmartSOSEngine:
         self._lock = threading.RLock()
         self.pending_sos: Optional[Dict[str, Any]] = None
         self._started_monotonic: Optional[float] = None
-        self._expires_monotonic: Optional[float] = None
 
     @classmethod
     def _resolve_timeout(
@@ -110,12 +109,21 @@ class SmartSOSEngine:
                     self.pending_sos["gps"] = gps
                 return self.get_state() or {}
 
+            if not reset and self.pending_sos and self.pending_sos.get("status") == "ESCALATED":
+                return self.get_state() or {}
+            if (
+                not reset
+                and self.pending_sos
+                and self.pending_sos.get("status") == "VERIFYING"
+                and self._remaining_exact() <= 0.0
+            ):
+                return self.get_state() or {}
+
             now_mono = time.monotonic()
             now_utc = datetime.now(timezone.utc)
             expires_utc = now_utc + timedelta(seconds=float(self.verification_timeout_sec))
 
             self._started_monotonic = now_mono
-            self._expires_monotonic = now_mono + float(self.verification_timeout_sec)
             self.pending_sos = {
                 "status": "VERIFYING",
                 "trigger_reason": trigger_reason,
@@ -153,7 +161,6 @@ class SmartSOSEngine:
         with self._lock:
             self.pending_sos = None
             self._started_monotonic = None
-            self._expires_monotonic = None
             return {"status": "CANCELLED", "message": "Đã hủy cảnh báo SOS. Ghi nhận trạng thái an toàn."}
 
     @staticmethod
@@ -188,7 +195,7 @@ class SmartSOSEngine:
                 }
 
             contacts: List[Dict[str, Any]] = sorted(
-                self.profile_data.get("emergency_contacts_priority", []),
+                self.profile_data.get("emergency_contacts_priority") or [],
                 key=self._safe_priority_key,
             )
             medical_summary = self.build_medical_summary()
@@ -203,7 +210,6 @@ class SmartSOSEngine:
             self.pending_sos["local_alarm_text"] = medical_summary
             self.pending_sos["dispatched_payload"] = payload
             self._started_monotonic = None
-            self._expires_monotonic = None
             return {
                 "status": "ESCALATED",
                 "local_alarm_text": medical_summary,

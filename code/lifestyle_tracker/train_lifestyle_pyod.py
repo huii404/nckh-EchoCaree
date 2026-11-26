@@ -149,8 +149,11 @@ def load_and_validate_lifestyle_csv(csv_path: Union[str, Path]) -> pd.DataFrame:
 def load_baseline_config(profile_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     target = Path(profile_path) if profile_path else DEFAULT_PROFILE_PATH
     if target.exists():
-        data = json.loads(target.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and "lifestyle_baseline" in data:
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("lifestyle_baseline"), dict):
             return dict(data["lifestyle_baseline"])
     return {
         "typical_wakeup_time": "06:30",

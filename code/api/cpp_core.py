@@ -111,6 +111,8 @@ def fast_depth_roi_median(
     if lib is None:
         return None
     dm = np.ascontiguousarray(depth_map, dtype=np.float32)
+    if dm.ndim != 2 or dm.size == 0:
+        return None
     h, w = dm.shape[:2]
     x1, y1, x2, y2 = bbox
     val = float(
@@ -134,7 +136,10 @@ class TrafficController:
         self._handle = self._lib.tc_create(cam_capacity, interactive_capacity) if self._lib else None
         self._py_fallback: list = []
         self._cam_cap = max(1, cam_capacity)
+        self._interactive_cap = max(1, interactive_capacity)
         self._dropped_cam = 0
+        self._dropped_interactive = 0
+        self._total_pushed = 0
 
     def __del__(self):
         if getattr(self, "_handle", None) and getattr(self, "_lib", None):
@@ -142,6 +147,7 @@ class TrafficController:
             self._handle = None
 
     def push(self, lane: int, frame_id: int, payload: bytes = b"") -> None:
+        self._total_pushed += 1
         if self._handle and self._lib:
             buf = (ctypes.c_uint8 * len(payload)).from_buffer_copy(payload) if payload else None
             self._lib.tc_push(self._handle, int(lane), int(frame_id), buf, len(payload))
@@ -153,6 +159,14 @@ class TrafficController:
                     if item[0] == lane:
                         self._py_fallback.pop(idx)
                         self._dropped_cam += 1
+                        break
+        elif lane == self.LANE_INTERACTIVE:
+            inter_items = [i for i in self._py_fallback if i[0] == lane]
+            if len(inter_items) >= self._interactive_cap:
+                for idx, item in enumerate(self._py_fallback):
+                    if item[0] == lane:
+                        self._py_fallback.pop(idx)
+                        self._dropped_interactive += 1
                         break
         self._py_fallback.append((lane, frame_id, payload))
         self._py_fallback.sort(key=lambda x: x[0])
@@ -196,6 +210,6 @@ class TrafficController:
             "interactive_queued": sum(1 for x in self._py_fallback if x[0] == 1),
             "camera_queued": sum(1 for x in self._py_fallback if x[0] == 2),
             "dropped_camera": self._dropped_cam,
-            "dropped_interactive": 0,
-            "total_pushed": len(self._py_fallback),
+            "dropped_interactive": self._dropped_interactive,
+            "total_pushed": self._total_pushed,
         }

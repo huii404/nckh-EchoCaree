@@ -57,6 +57,8 @@ class IndoorLandmarkLocalizer:
             return
 
         self.map_valid, self.map_errors = validate_indoor_map(data)
+        if not isinstance(data, dict):
+            return
 
         room_size = data.get("room_size_m")
         if isinstance(room_size, dict):
@@ -77,7 +79,7 @@ class IndoorLandmarkLocalizer:
                 and _is_valid_number(pos[0])
                 and _is_valid_number(pos[1])
             ):
-                self.landmarks[canon] = (float(pos[0]), float(pos[1]))
+                self.landmarks.setdefault(canon, (float(pos[0]), float(pos[1])))
 
     def _vector_estimate(self, lx: float, ly: float, distance_m: float, angle_deg: float) -> Tuple[float, float]:
         rad = math.radians(angle_deg)
@@ -198,7 +200,7 @@ class IndoorLandmarkLocalizer:
             penalty += 2.0 * math.hypot(cx - v_avg[0], cy - v_avg[1])
             disambiguated = True
 
-        if prior_position is not None:
+        if prior_position is not None and all(math.isfinite(float(v)) for v in prior_position):
             penalty += 5.0 * math.hypot(cx - prior_position[0], cy - prior_position[1])
             disambiguated = True
 
@@ -290,15 +292,24 @@ class IndoorLandmarkLocalizer:
             d_base = math.hypot(anchors[1][0] - anchors[0][0], anchors[1][1] - anchors[0][1])
             if d_base < 1e-6:
                 is_collinear = True
-        elif np is not None:
+        else:
             pts = np.array(anchors, dtype=np.float64)
-            centered = pts - pts.mean(axis=0)
-            try:
-                _, singular_vals, _ = np.linalg.svd(centered, full_matrices=False)
-                if singular_vals[0] < 1e-6 or (singular_vals[1] / max(float(singular_vals[0]), 1e-9)) < 0.05:
+            if np is not None:
+                centered = pts - pts.mean(axis=0)
+                try:
+                    _, singular_vals, _ = np.linalg.svd(centered, full_matrices=False)
+                    if singular_vals[0] < 1e-6 or (singular_vals[1] / max(float(singular_vals[0]), 1e-9)) < 0.05:
+                        is_collinear = True
+                except Exception:
                     is_collinear = True
-            except Exception:
-                is_collinear = True
+            else:
+                (x0, y0), (x1, y1), *rest = anchors
+                dx, dy = x1 - x0, y1 - y0
+                base = math.hypot(dx, dy)
+                is_collinear = base < 1e-6 or all(
+                    abs(dx * (py - y0) - dy * (px - x0)) / max(base, 1e-9) < 0.05
+                    for px, py in rest
+                )
 
         if is_collinear:
             (x_est, y_est), spread_m = self._solve_collinear(matched, anchors, dists)
@@ -309,6 +320,26 @@ class IndoorLandmarkLocalizer:
                 "matched_landmarks": matched_labels,
                 "confidence": "low",
                 "method": "collinear_fallback",
+            }
+
+        if np is None and scipy_least_squares is None and len(matched) >= 3:
+            # Without numerical solvers, combine independent landmark vectors
+            # when available; otherwise report a low-confidence centroid fallback.
+            estimates = [
+                self._vector_estimate(m["lx"], m["ly"], m["distance_m"], float(m["angle_deg"]))
+                for m in matched if m["angle_deg"] is not None
+            ]
+            points = estimates or anchors
+            x_est = sum(p[0] for p in points) / len(points)
+            y_est = sum(p[1] for p in points) / len(points)
+            spread_m = self._rms_residual((x_est, y_est), anchors, dists)
+            return {
+                "x_m": round(x_est, 2),
+                "y_m": round(y_est, 2),
+                "spread_m": round(spread_m, 2),
+                "matched_landmarks": matched_labels,
+                "confidence": "low",
+                "method": "vector_fallback" if estimates else "centroid_fallback",
             }
 
         # Regime 3: Chính xác 2 mốc không đồng tuyến

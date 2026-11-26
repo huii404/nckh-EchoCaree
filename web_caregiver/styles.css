@@ -340,7 +340,6 @@ body {
 .btn-primary { background: var(--primary); color: #fff; }
 .btn-primary:hover { background: var(--primary-hover); }
 .btn-secondary { background: #f1f5f9; color: var(--text); border-color: var(--border); }
-.btn-warning { background: var(--warn-bg); color: #92400e; border-color: #fde68a; }
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger-outline { background: #fff; color: var(--danger); border-color: #fca5a5; }
 
@@ -465,45 +464,6 @@ body {
   pointer-events: none;
   z-index: 5;
 }
-.camera-controls {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
-}
-.camera-mode-box {
-  padding: 12px;
-  background: #0f172a;
-  border-radius: 8px;
-  border: 1px solid #1e293b;
-  color: #f8fafc;
-}
-.camera-mode-label {
-  font-weight: 600;
-  display: block;
-  margin-bottom: 6px;
-  font-size: 0.9rem;
-}
-.camera-select {
-  background: #1e293b;
-  color: #f8fafc;
-  border-color: #334155;
-  margin-bottom: 10px;
-}
-.camera-checkbox-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.88rem;
-  color: #cbd5e1;
-}
-.camera-checkbox-row label { cursor: pointer; font-weight: 600; }
-.camera-checkbox {
-  width: 18px;
-  height: 18px;
-  accent-color: #3b82f6;
-  cursor: pointer;
-}
 .camera-status-row {
   margin-bottom: 12px;
   display: flex;
@@ -512,38 +472,6 @@ body {
   flex-wrap: wrap;
   gap: 8px;
 }
-.telemetry-hud {
-  background: #0f172a;
-  border: 1px solid #334155;
-  border-radius: 6px;
-  padding: 10px 14px;
-  margin-bottom: 14px;
-}
-.telemetry-hud-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
-}
-.telemetry-title {
-  font-size: 0.8rem;
-  font-weight: 700;
-  color: #94a3b8;
-  text-transform: uppercase;
-}
-.telemetry-metrics {
-  font-family: monospace;
-  font-size: 0.8rem;
-  color: #cbd5e1;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.t-blue { color: #60a5fa; }
-.t-green { color: #34d399; }
-.t-amber { color: #fbbf24; }
-.t-red { color: #f87171; }
-.t-purple { color: #a78bfa; }
 .camera-result-box {
   background: #020617;
   padding: 14px;

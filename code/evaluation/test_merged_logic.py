@@ -127,8 +127,10 @@ class TestMergedSystem(unittest.TestCase):
         self.assertIn("liveFeed", r_dash.text)
 
         app_js = (REPO_ROOT / "web_caregiver" / "app.js").read_text(encoding="utf-8")
+        phone_feed_js = (REPO_ROOT / "web_caregiver" / "phone_feed.js").read_text(encoding="utf-8")
         self.assertNotIn("getUserMedia", app_js)
-        self.assertIn("/ws/dashboard_feed", app_js)
+        self.assertNotIn("getUserMedia", phone_feed_js)
+        self.assertIn("/ws/dashboard_feed", phone_feed_js)
 
         t0 = time.perf_counter()
         r_geo = client.get("/api/v1/fast_medical_nearby?lat=16.0718&lng=108.2144&radius_km=3.0")
@@ -138,6 +140,30 @@ class TestMergedSystem(unittest.TestCase):
         self.assertEqual(data["status"], "ok")
         self.assertGreater(len(data["facilities"]), 0)
         self.assertLess(elapsed_ms, 200.0)
+
+    def test_yolo_currency_model_and_inference(self):
+        """Kiểm tra mô hình YOLO Currency riêng biệt được nạp và phát hiện đúng định dạng."""
+        from context_brain.unified_vision_engine import UnifiedVisionEngine
+        import cv2
+
+        model_pt = REPO_ROOT / "models" / "vnd_currency_yolo.pt"
+        self.assertTrue(model_pt.exists(), "File vnd_currency_yolo.pt phải tồn tại trong models/")
+
+        ai = UnifiedVisionEngine(use_gpu=False, load_models=False)
+        ai._init_currency_model()
+        self.assertIsNotNone(ai.yolo_currency, "YOLO Currency model phải được nạp thành công")
+
+        # Quét thử trên 1 ảnh thật từ tập validation
+        val_imgs = list((REPO_ROOT / "train_data" / "raw" / "vnd_currency_yolo" / "valid" / "images").glob("*.jpg"))
+        if val_imgs:
+            test_img = cv2.imread(str(val_imgs[0]))
+            curr = ai.detect_currency(test_img, is_forced=True)
+            self.assertIsNotNone(curr, "YOLO Currency phải phát hiện được tờ tiền trong ảnh validation")
+            self.assertEqual(curr["type"], "CURRENCY")
+            self.assertIn("VNĐ", curr["text_vi"])
+            self.assertGreaterEqual(len(curr["bbox"]), 4)
+            self.assertGreater(curr["confidence"], 0.2)
+            self.assertGreater(curr["distance_m"], 0.0)
 
 
 if __name__ == "__main__":

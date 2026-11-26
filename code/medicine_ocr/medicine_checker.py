@@ -111,7 +111,6 @@ class MedicineSafetyChecker:
         self.profile_data = self._load_profile()
         self.ocr_engine = MedicineOCREngine()
         self.visual_model_path = Path(visual_model_path) if visual_model_path else DEFAULT_VISUAL_MODEL_PATH
-        self._explicit_visual_model = visual_model_path is not None
         self.gemini_model = str(gemini_model or os.getenv("GEMINI_MODEL") or "gemini-2.0-flash").strip()
 
         if external_api_enabled is not None:

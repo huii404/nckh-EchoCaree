@@ -111,16 +111,11 @@ class ContextAwareCoordinator:
         self.pipeline = pipeline
         self.current_state = BrainState.NAV_OBSTACLES
         self._lock = threading.Lock()
-        self._is_processing = False
 
         # Quản lý Telemetry FPS & Latency
         self._frame_count = 0
         self._fps_start_time = time.perf_counter()
         self._current_fps = 0.0
-        self._last_process_time = 0.0
-
-        # Lịch sử trạng thái
-        self._state_history: List[Dict[str, Any]] = []
 
     def set_emergency_mode(self, enabled: bool = True) -> None:
         """Đặt trạng thái khẩn cấp SOS - ngắt các tác vụ thị giác nặng để bảo toàn CPU."""

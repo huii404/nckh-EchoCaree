@@ -9,6 +9,7 @@ Hỗ trợ:
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -28,6 +29,7 @@ class AlertRouter:
     def __init__(self, dedupe_window_sec: float = 5.0):
         self.dedupe_window_sec = max(0.0, float(dedupe_window_sec))
         self._last_seen: Dict[str, tuple[float, Dict[str, Any]]] = {}
+        self._lock = threading.RLock()
 
     @staticmethod
     def normalize_severity(severity: str) -> str:
@@ -56,11 +58,35 @@ class AlertRouter:
         dedupe_key = f"{alert_type}:{source}:{norm_sev}"
         now_mono = time.monotonic()
 
-        if window > 0.0 and dedupe_key in self._last_seen:
-            last_t, last_ev = self._last_seen[dedupe_key]
-            if (now_mono - last_t) < window:
-                return {"deduped": True, "event": last_ev}
+        # The lock spans dispatch so an in-flight duplicate is held until the
+        # first event has populated the cache, then it receives the deduped result.
+        with self._lock:
+            if window > 0.0 and dedupe_key in self._last_seen:
+                last_t, last_ev = self._last_seen[dedupe_key]
+                if (now_mono - last_t) < window:
+                    return {"deduped": True, "event": last_ev}
 
+            # Keep routing and dedupe atomic, including webhook dispatch, so a
+            # concurrent duplicate cannot pass while the first alert is in flight.
+            return self._route_alert_locked(
+                alerts_store, alert_type, message, norm_sev, source, is_demo,
+                notifier, extra, dedupe_key, now_mono,
+            )
+
+    def _route_alert_locked(
+        self,
+        alerts_store: List[Dict[str, Any]],
+        alert_type: str,
+        message: str,
+        norm_sev: str,
+        source: str,
+        is_demo: bool,
+        notifier: Any,
+        extra: Optional[Dict[str, Any]],
+        dedupe_key: str,
+        now_mono: float,
+    ) -> Dict[str, Any]:
+        # Caller holds self._lock for this method's entire dispatch and update.
         event_id = f"evt_{uuid.uuid4().hex[:10]}"
         now_dt = datetime.now(timezone.utc)
         channels: Dict[str, str] = {

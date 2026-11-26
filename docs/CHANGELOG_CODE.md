@@ -1,10 +1,20 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
+## Ngày 2026-11-27 (Rà soát mã nguồn toàn dự án)
+- **[Codex] | 2026-11-27 00:00:** Tạo `tests/` gồm test hồi quy nhẹ, hướng dẫn, checklist và báo cáo rà soát tĩnh; xóa bản helper địa lý trùng trong `code/api/server.py` sau khi xác minh module `api/medical_geo.py` đang được dùng. Rà soát lại test imports. Không chạy test.
+
 ## Ngày 2026-11-23 (Rà soát chất lượng camera)
 - **Ghi chú:** Các mục từng trỏ tới `docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md` được giữ làm lịch sử, nhưng file đó hiện không có trong repo; không dùng các liên kết này làm nguồn hiện hành.
 
 
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
+
+## Ngày 2026-11-26 (`feature/yolo-currency-training`)
+- **[Đức Huy / AI] | 2026-11-26 23:45:** Nâng cấp toàn diện phân hệ nhận diện tiền tệ VNĐ sang mô hình YOLOv8 Object Detection chuyên biệt:
+  - Khảo sát và tích hợp tập dữ liệu 12.022 ảnh gán nhãn YOLOv8 đa góc độ (`train_data/raw/vnd_currency_yolo/`) bao phủ 9 mệnh giá (1k, 2k, 5k, 10k, 20k, 50k, 100k, 200k, 500k), loại bỏ tập ảnh phân loại mất cân bằng cũ `vnd_currency/`.
+  - Tạo `code/vnd_currency/train_yolo_currency.py`: kịch bản fine-tuning YOLOv8n trên tập dữ liệu tiền Việt, lưu checkpoint xuất xưởng vào `models/vnd_currency_yolo.pt` (6.47MB, mAP50 đạt 51.1% ngay epoch 1, tốc độ suy luận ~20.6ms/ảnh trên CPU).
+  - Tích hợp mô hình YOLO tiền riêng biệt vào `code/context_brain/unified_vision_engine.py`: `_init_currency_model()` tự động nạp `vnd_currency_yolo.pt`, `detect_currency()` ưu tiên quét trực tiếp bounding box thực của tờ tiền, triệt tiêu lỗi nhận nhầm mặt bàn/mặt sàn gỗ (background bias) và hỗ trợ ước lượng cự ly camera pinhole chính xác.
+  - Bổ sung `test_yolo_currency_model_and_inference` vào `code/evaluation/test_merged_logic.py`, toàn bộ 7/7 test hệ thống chạy thành công (Ran 7 tests in 9.095s - OK).
 
 ## Ngày 2026-11-26 (`feature/merge-test-to-core`)
 - **[Đức Huy / AI] | 2026-11-26 12:25:** Triển khai gộp code quy mô lớn từ `test/` vào hệ thống chính (`code/`, `web_caregiver/`):
@@ -133,3 +143,5 @@
 
 ## Ngày 2026-11-20 (Chuyển hướng sang Theo dõi Lối sống Web–App)
 - **[Đức Huy / AI] | 2026-11-20 21:28:** Xóa các phân hệ không phù hợp (nhịp tim, huyết áp, tiếng ho, smartwatch: `code/audio_health/`, `code/smartwatch_vitals/`, 7 file `docs/` cũ); tạo `quy_tac_lam_viec.md`, `.gitignore`, `code/lifestyle_tracker/activity_monitor.py`, `docs/chat_logs/2026-11-20_chuyen_huong_loi_song.md`; chốt 6 repo GitHub Core và đồng bộ toàn bộ tài liệu + `tree.txt`.
+
+- **[Codex] | 2026-11-27:** Sửa một số lỗi an toàn dữ liệu, xử lý đầu vào biên, trạng thái SOS, đồng bộ frontend/backend và giới hạn bộ nhớ; cập nhật tests/bao_cao_ra_soat.md theo kết quả chạy thực tế. Chưa nghiệm thu các suite bug/benchmark còn test assertion cũ hoặc bị treo.

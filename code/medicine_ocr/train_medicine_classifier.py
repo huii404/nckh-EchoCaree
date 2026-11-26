@@ -246,7 +246,11 @@ def _create_metallic_foil_canvas(w: int, h: int, rng: random.Random) -> Image.Im
     grad = np.linspace(-15.0, 18.0, w)[None, :, None]
     canvas = np.clip(canvas + grad, 160, 255)
     # Vân xước xát kim loại micro
-    noise = np.random.normal(0, 3.5, (h, w, 3)).astype(np.float32)
+    noise = np.fromiter(
+        (rng.gauss(0.0, 3.5) for _ in range(h * w * 3)),
+        dtype=np.float32,
+        count=h * w * 3,
+    ).reshape(h, w, 3)
     foil_arr = np.clip(canvas + noise, 0, 255).astype(np.uint8)
     foil_img = Image.fromarray(foil_arr, mode="RGB")
     draw = ImageDraw.Draw(foil_img)
@@ -1106,6 +1110,10 @@ def evaluate_medicine_benchmark(
                 slug = (row.get("class_slug") or "").strip()
                 if slug:
                     disp = slug if slug in class_set else slug_to_display_name(slug)
+            if disp not in class_set:
+                raise ValueError(
+                    f"Unknown ground-truth class {disp!r} in {csv_path} for sample {row.get('filepath')!r}"
+                )
             y_true.append(disp)
             y_pred.append(class_names[pred_idx])
 

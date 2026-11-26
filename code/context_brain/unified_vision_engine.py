@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import deque
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -23,8 +24,30 @@ MODELS_DIR = REPO_ROOT / "models"
 CONFIGS_DIR = REPO_ROOT / "configs"
 
 YOLO_MODEL_PATH = MODELS_DIR / "yolov8s-oiv7.pt"
+CURRENCY_YOLO_PATH = MODELS_DIR / "vnd_currency_yolo.pt"
 CURRENCY_MODEL_PATH = MODELS_DIR / "vnd_currency_mobilenet.pth"
 MEDICINE_MODEL_PATH = MODELS_DIR / "medicine_box_classifier.pth"
+
+DENOM_STR_MAP: Dict[str, int] = {
+    "1k": 1000,
+    "2k": 2000,
+    "5k": 5000,
+    "10k": 10000,
+    "20k": 20000,
+    "50k": 50000,
+    "100k": 100000,
+    "200k": 200000,
+    "500k": 500000,
+    "1000": 1000,
+    "2000": 2000,
+    "5000": 5000,
+    "10000": 10000,
+    "20000": 20000,
+    "50000": 50000,
+    "100000": 100000,
+    "200000": 200000,
+    "500000": 500000,
+}
 
 logger = logging.getLogger(__name__)
 
@@ -172,9 +195,11 @@ class UnifiedVisionEngine:
         medicine_checker: Any = None,
         blister_detector: Any = None,
         yolo_model: Any = None,
+        yolo_currency: Any = None,
     ):
         self.device = torch.device("cuda" if use_gpu and torch.cuda.is_available() else "cpu")
         self.yolo_model = yolo_model
+        self.yolo_currency = yolo_currency
         self.currency_recognizer = currency_recognizer
         self.medicine_checker = medicine_checker
         self.blister_detector = blister_detector
@@ -182,8 +207,7 @@ class UnifiedVisionEngine:
         if load_models:
             if self.yolo_model is None:
                 self._init_yolo_model()
-            if self.currency_recognizer is None:
-                self._init_currency_model()
+            self._init_currency_model()
             if self.medicine_checker is None or self.blister_detector is None:
                 self._init_medicine_model()
 
@@ -211,16 +235,31 @@ class UnifiedVisionEngine:
             logger.warning("Không thể nạp YOLOv8: %s", exc)
 
     def _init_currency_model(self) -> None:
-        try:
-            from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
+        if self.yolo_currency is None and CURRENCY_YOLO_PATH.exists():
+            try:
+                from ultralytics import YOLO
 
-            self.currency_recognizer = VNDCurrencyRecognizer(
-                model_path=str(CURRENCY_MODEL_PATH) if CURRENCY_MODEL_PATH.exists() else None,
-                confidence_threshold=0.65,
-                enable_ocr=False,
-            )
-        except Exception as exc:
-            logger.warning("Không thể nạp Model Tiền VNĐ: %s", exc)
+                self.yolo_currency = YOLO(str(CURRENCY_YOLO_PATH))
+                dummy = np.zeros((320, 320, 3), dtype=np.uint8)
+                self.yolo_currency.predict(dummy, verbose=False)
+                logger.info("Đã nạp YOLO Currency Model riêng biệt: %s", CURRENCY_YOLO_PATH)
+            except Exception as exc:
+                logger.warning("Không thể nạp YOLO Currency: %s", exc)
+
+        if self.currency_recognizer is None:
+            try:
+                from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
+
+                self.currency_recognizer = VNDCurrencyRecognizer(
+                    model_path=str(CURRENCY_MODEL_PATH) if CURRENCY_MODEL_PATH.exists() else None,
+                    confidence_threshold=0.65,
+                    enable_ocr=False,
+                )
+            except Exception as exc:
+                logger.warning("Không thể nạp Model Tiền VNĐ dự phòng: %s", exc)
+
+    def _empty_currency_result(self) -> Dict[str, Any]:
+        return {"denomination_vnd": None, "confidence": 0.0, "ocr_digits": None, "agreement": False, "distance_m": None, "direction": None, "voice_prompt": "Không nhận diện được tờ tiền."}
 
     def _init_medicine_model(self) -> None:
         try:
@@ -247,11 +286,11 @@ class UnifiedVisionEngine:
         if self.yolo_model is None or frame_bgr is None or frame_bgr.size == 0:
             return []
 
-        h, _ = frame_bgr.shape[:2]
+        h, w = frame_bgr.shape[:2]
         results = self.yolo_model.predict(
             source=frame_bgr,
             conf=conf_threshold,
-            imgsz=480,
+            imgsz=352,
             verbose=False,
             device=0 if self.device.type == "cuda" else "cpu",
         )
@@ -274,10 +313,19 @@ class UnifiedVisionEngine:
             rel_h = (y2 - y1) / float(max(1, h))
             est_distance_m = round(max(0.3, min(6.0, ref_h / max(0.05, rel_h * 0.93))), 1)
 
+            # Tính hướng không gian (Trái, Phải, Ngay phía trước)
+            cx = (x1 + x2) / (2.0 * max(1, w))
+            if cx < 0.35:
+                direction_vi = "bên trái"
+            elif cx > 0.65:
+                direction_vi = "bên phải"
+            else:
+                direction_vi = "ngay phía trước"
+
             vi_name = LABEL_VI.get(raw_label, "Vật cản")
             is_human = any(k in raw_label for k in ("person", "man", "woman", "face"))
             is_nav_obstacle = any(k in raw_label for k in _NAV_OBSTACLE_LABELS)
-            is_danger = ("stairs" in raw_label) or (is_nav_obstacle and est_distance_m <= 0.9)
+            is_danger = ("stairs" in raw_label) or (is_nav_obstacle and est_distance_m <= 1.2)
             color = "#ef4444" if is_danger else ("#3b82f6" if is_human else "#10b981")
 
             detections.append(
@@ -288,6 +336,7 @@ class UnifiedVisionEngine:
                     "confidence": round(conf, 2),
                     "bbox": [x1, y1, x2, y2],
                     "distance_m": est_distance_m,
+                    "direction": direction_vi,
                     "is_danger": is_danger,
                     "color": color,
                     "is_human": is_human,
@@ -299,11 +348,59 @@ class UnifiedVisionEngine:
     def detect_currency(
         self, frame_bgr: np.ndarray, is_forced: bool = False
     ) -> Optional[Dict[str, Any]]:
-        """Quét Tiền VNĐ đa vùng ROI + kiểm tra hình học tờ tiền chống Background Bias."""
-        if self.currency_recognizer is None or frame_bgr is None or frame_bgr.size == 0:
+        """Quét Tiền VNĐ: Ưu tiên mô hình YOLO Currency chuyên biệt, dự phòng bằng đa vùng ROI."""
+        if frame_bgr is None or frame_bgr.size == 0:
             return None
 
         h, w = frame_bgr.shape[:2]
+
+        # 1. Quét bằng mô hình YOLO Currency chuyên biệt
+        if self.yolo_currency is not None:
+            try:
+                conf_thresh = 0.18 if is_forced else 0.22
+                results = self.yolo_currency.predict(
+                    source=frame_bgr,
+                    conf=conf_thresh,
+                    imgsz=384,
+                    verbose=False,
+                    device=0 if self.device.type == "cuda" else "cpu",
+                )
+                if results and len(results) > 0 and results[0].boxes is not None and len(results[0].boxes) > 0:
+                    r = results[0]
+                    best_cand = None
+                    best_conf = 0.0
+                    for box in r.boxes:
+                        cls_id = int(box.cls[0].item())
+                        cls_name = r.names.get(cls_id, "").lower().strip()
+                        denom = DENOM_STR_MAP.get(cls_name)
+                        conf = float(box.conf[0].item())
+                        if denom is not None and conf > best_conf:
+                            best_conf = conf
+                            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int).tolist()
+                            best_box = [max(0, x1), max(0, y1), min(w, x2), min(h, y2)]
+                            dist_m = self._estimate_bbox_distance_m(best_box, h, ref_h_m=0.076)
+                            cx = (best_box[0] + best_box[2]) / (2.0 * max(1, w))
+                            dir_vi = "bên trái" if cx < 0.35 else ("bên phải" if cx > 0.65 else "ngay phía trước")
+                            best_cand = {
+                                "type": "CURRENCY",
+                                "denomination": denom,
+                                "text_vi": f"Tiền {denom:,} VNĐ".replace(",", "."),
+                                "confidence": round(conf, 2),
+                                "margin": round(conf, 2),
+                                "color": "#f59e0b",
+                                "bbox": best_box,
+                                "distance_m": dist_m,
+                                "direction": dir_vi,
+                                "quadrant": "center",
+                            }
+                    if best_cand is not None:
+                        return best_cand
+            except Exception as exc:
+                logger.debug("Lỗi khi chạy YOLO currency: %s", exc)
+
+        # 2. Cơ chế dự phòng: Quét đa vùng ROI + kiểm tra hình học
+        if self.currency_recognizer is None:
+            return None
         candidates = [
             (
                 "center",
@@ -369,6 +466,8 @@ class UnifiedVisionEngine:
                 "color": "#f59e0b",
                 "bbox": final_bbox,
                 "quadrant": name,
+                "distance_m": self._estimate_bbox_distance_m(final_bbox, h, ref_h_m=0.076),
+                "direction": ("bên trái" if (final_bbox[0] + final_bbox[2]) / (2.0 * max(1, w)) < 0.35 else ("bên phải" if (final_bbox[0] + final_bbox[2]) / (2.0 * max(1, w)) > 0.65 else "ngay phía trước")),
             }
             if name == "center" and conf >= 0.85:
                 break
@@ -577,14 +676,16 @@ class UnifiedVisionEngine:
                 result["danger_item"] = {
                     "label_vi": d0.get("label_vi", "Vật cản"),
                     "distance_m": d0.get("distance_m", 0.8),
+                    "direction": d0.get("direction", "ngay phía trước"),
                 }
                 result["primary_announcement"] = (
-                    f"CẢNH BÁO: {d0.get('label_vi', 'Vật cản')} ở rất gần, cách {d0.get('distance_m')} mét!"
+                    f"CẢNH BÁO: {d0.get('label_vi', 'Vật cản')} {d0.get('direction', 'ngay phía trước')}, cách {d0.get('distance_m')} mét!"
                 )
+            elif curr:
+                result["currency_detected"] = curr
+                result["primary_announcement"] = f"Phát hiện {curr['text_vi']}, cách {curr.get('distance_m', 0.5)} mét"
             elif med:
                 result["primary_announcement"] = f"Phát hiện {med['label_vi']} phía trước"
-            elif curr:
-                result["primary_announcement"] = f"Phát hiện {curr['text_vi']}"
             else:
                 humans = [o for o in obstacles if o.get("is_human")]
                 doors = [o for o in obstacles if "door" in o.get("label", "")]
@@ -634,8 +735,7 @@ class UnifiedVisionEngine:
         """Tìm kiếm đồ vật bằng giọng nói có Pinning đối tượng & Anchor hướng dẫn khi mất dấu."""
         t0 = time.perf_counter()
         q = (target_query or "").lower().strip()
-        for prefix in ("tìm", "kiếm", "ở đâu", "xem", "hỏi", "cho tôi"):
-            q = q.replace(prefix, "").strip()
+        q = re.sub(r"^(?:(?:tìm|kiếm|xem|hỏi)\s+|ở đâu\s+|cho tôi\s+)+", "", q).strip()
 
         if q != self._last_search_query:
             self._last_search_query = q

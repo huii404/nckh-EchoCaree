@@ -62,19 +62,8 @@ models/**
 *.weights
 *.model
 
-# Cho phép push mã nguồn và tài liệu trong test/ (chống mất mát dữ liệu),
-# nhưng chặn file rác, file nhị phân nặng, database và ảnh thô trong test/
-!test/
-test/**/*.exe
-test/**/*.sqlite
-test/**/*.db
-test/**/debug_*.jpg
-test/**/debug_*.png
-test/**/dataset_thuoc/**/*.jpg
-test/**/dataset_thuoc/**/*.png
-test/**/dataset_thuoc/**/*.jpeg
-test/**/.cache/
-test/**/temp/
+# Cho phép các file mẫu, chặn công cụ nhị phân local
+tools/
 
 
 # ------------------------------------------------------------------------------

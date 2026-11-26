@@ -411,10 +411,19 @@ class UnifiedVisionEngine:
                 box_area = (bx2 - bx1) * (by2 - by1)
                 max_area = (w * h) * (0.65 if is_forced else 0.35)
                 if (bx2 - bx1) >= 35 and (by2 - by1) >= 35 and box_area <= max_area and not _overlaps_avoid(cand_box):
+                    blister_label = "Vỉ thuốc y tế"
+                    blister_conf = 0.92
+                    if self.medicine_checker and hasattr(self.medicine_checker, "predict_box_visual_ml"):
+                        bcrop = frame_bgr[max(0, by1) : min(h, by2), max(0, bx1) : min(w, bx2)]
+                        if bcrop.size > 0:
+                            bres = self.medicine_checker.predict_box_visual_ml(bcrop)
+                            if bres and bres.get("predicted_name") and bres.get("confidence", 0.0) >= 0.60:
+                                blister_label = f"Vỉ thuốc: {bres['predicted_name']}"
+                                blister_conf = round(float(bres["confidence"]), 2)
                     return {
                         "type": "MEDICINE_BLISTER",
-                        "label_vi": "Vỉ thuốc y tế",
-                        "confidence": 0.92,
+                        "label_vi": blister_label,
+                        "confidence": blister_conf,
                         "color": "#a855f7",
                         "bbox": cand_box,
                     }

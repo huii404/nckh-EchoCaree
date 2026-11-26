@@ -2,49 +2,47 @@
 
 ```mermaid
 flowchart LR
-    subgraph PATIENT["1. THIẾT BỊ NGƯỜI KHIẾM THỊ (Webcam Laptop / Camera Điện thoại)"]
-        CAM["Camera (HD WebRTC/WebSocket)<br/>Quét vật cản, hộp thuốc & tiền VNĐ"]
-        MIC["Micro & Loa / Tai nghe<br/>Lệnh giọng nói, hỏi đáp, TTS phản hồi"]
-        ACC["Cảm biến điện thoại (Gia tốc / GPS)<br/>(Nhánh mở rộng — demo dùng phím giả lập)"]
+    subgraph PATIENT["1. ĐIỆN THOẠI NGƯỜI KHIẾM THỊ (web_caregiver/phone_client.html tại /phone)"]
+        CAM["Camera Điện thoại (HTTPS)<br/>Stream JPEG nhị phân, không chạy AI nặng trên phone"]
+        MIC["Micro & Loa / Tai nghe<br/>Tìm đồ vật bằng giọng nói, Audio Earcons, TTS, Haptic"]
+        ACC["Cảm biến Gia tốc / Góc nghiêng & GPS<br/>Truyền TELEMETRY & GPS thời gian thực"]
     end
 
-    subgraph SERVER["2. BACKEND PYTHON ML CORE (FastAPI Server)"]
-        WS_CAM["WebSocket /ws/camera<br/>Nhận frame ảnh JPEG & trả Telemetry HUD"]
-        WS_SEN["WebSocket /ws/sensors<br/>Nhận telemetry cảm biến thời gian thực"]
-        WS_CARE["WebSocket /ws/caregiver<br/>Đẩy sự kiện, snapshot & cảnh báo tức thời"]
-        BRAIN["Context-Aware Coordinator<br/>Điều phối State Machine 6 pha"]
-        PIPE["BlindAssistPipeline<br/>MediaPipe + Depth-V2 + PaddleOCR<br/>+ MobileNet VNĐ + SmartSOS"]
-        DB["Demo Event Logger (JSONL) & Auth SQLite<br/>Lưu sự kiện quét thuốc, SOS, camera & tài khoản"]
-        LOC_API["REST POST /api/v1/location<br/>Nhận tọa độ GPS tự động từ trình duyệt"]
+    subgraph SERVER["2. BACKEND PYTHON ML CORE (code/api/server.py — FastAPI)"]
+        WS_PHONE["WebSocket /ws/phone_stream<br/>Nhận JPEG + TELEMETRY + GPS + lệnh Voice Search"]
+        WS_FEED["WebSocket /ws/dashboard_feed<br/>Chuyển tiếp video Zero-Copy + AI_DETECTION + TELEMETRY"]
+        WS_CARE["WebSocket /ws/caregiver<br/>Đẩy snapshot cảnh báo, SOS & trạng thái tổng quan"]
+        BRAIN["UnifiedVisionEngine & ContextAwareCoordinator<br/>YOLOv8-OIV7 + Tiền VNĐ + Thuốc + Voice Search"]
+        GEO["FastSpatialMedicalSearch<br/>L1 RAM + L2 SQLite (seed từ configs/medical_places_sample.json)"]
+        SENSOR["process_sensor_message() & SmartSOS<br/>Đếm bước chân & phát hiện nghi ngã"]
+        DB["Demo Event Logger (JSONL) & Auth SQLite<br/>Lưu sự kiện, hồ sơ y tế & tài khoản"]
     end
 
-    subgraph CAREGIVER_UI["3. GIAO DIỆN WEB NGƯỜI GIÁM HỘ (web_caregiver/ — 4 Tab)"]
-        UI_OVERVIEW["Màn hình Tổng quan<br/>Ưu tiên cảnh báo cần chú ý, tự động lấy vị trí GPS trình duyệt;<br/>Badge phân biệt rõ Live Device vs Mock Demo"]
-        UI_CAM["Tab Camera AI kèm Telemetry HUD<br/>Hiển thị trực quan: State hiện tại, FPS, Latency ms,<br/>Bounding Box vật cản/thuốc/tiền & chế độ quét chủ động liên tục"]
-        UI_MED["Quản lý Thuốc & Xác minh An toàn<br/>Lịch sử quét thuốc, gắn cờ NEEDS_VERIFICATION<br/>khi thiếu HSD/ảnh mờ, đối chiếu dị ứng tức thời"]
-        UI_SOS["Banner SOS xuyên suốt giao diện<br/>Thời điểm bắt đầu, lý do, đếm ngược xác minh 15–30s,<br/>Nút thao tác 'Leo thang khẩn cấp' & 'Xác nhận an toàn'"]
-        UI_LOGS["Nhật ký Sự kiện & Chế độ Demo<br/>Log chi tiết có mốc thời gian; công cụ giả lập sự kiện<br/>được gắn nhãn rõ ràng phục vụ diễn tập"]
+    subgraph CAREGIVER_UI["3. DASHBOARD NGƯỜI GIÁM HỘ (web_caregiver/ — 4 Tab, bỏ Camera PC)"]
+        UI_OVERVIEW["Tab Tổng quan<br/>Ưu tiên cảnh báo, GPS từ điện thoại & Radar y tế 2–5km"]
+        UI_CAM["Tab Camera AI<br/>Nhận luồng video trực tiếp từ /phone, AI HUD Canvas,<br/>Tìm đồ vật bằng giọng nói & Sinh trắc học/Góc nghiêng"]
+        UI_MED["Tab Thuốc & Y tế<br/>Quản lý đơn thuốc 2 chiều, lịch sử OCR & hồ sơ dị ứng"]
+        UI_LOGS["Tab Nhật ký & Demo<br/>Log WebSocket JSONL & công cụ diễn tập"]
     end
 
-    CAM -->|"Frame JPEG qua WebSocket"| WS_CAM
-    MIC <-->|"Audio / TTS"| PIPE
-    ACC -.->|"JSON cảm biến"| WS_SEN
+    CAM -->|"Binary JPEG"| WS_PHONE
+    ACC -->|"TELEMETRY & GPS"| WS_PHONE
+    MIC <-->|"Voice Search / TTS"| WS_PHONE
 
-    WS_CAM --> BRAIN
-    WS_SEN --> BRAIN
-    BRAIN --> PIPE
-    PIPE --> DB
+    WS_PHONE -->|"Zero-Copy Pass-through"| WS_FEED
+    WS_PHONE -->|"Latest Frame"| BRAIN
+    WS_PHONE -->|"ax, ay, az"| SENSOR
+    BRAIN -->|"AI_DETECTION"| WS_FEED
+    SENSOR --> DB
+    DB -->|"DASHBOARD_UPDATE"| WS_CARE
 
-    DB -->|"Snapshot / Live Events"| WS_CARE
+    WS_FEED --> UI_CAM
     WS_CARE --> UI_OVERVIEW
-    UI_OVERVIEW -.->|"Auto Geolocation"| LOC_API
-    LOC_API --> DB
-    WS_CARE --> UI_CAM
     WS_CARE --> UI_MED
-    WS_CARE --> UI_SOS
     WS_CARE --> UI_LOGS
+    GEO --> UI_OVERVIEW
 ```
 
-## Ghi chú Giao diện Người giám hộ
-- **Telemetry HUD:** Cung cấp thông tin kỹ thuật trực quan ngay trên tab Camera (Trạng thái máy trạng thái, tốc độ xử lý FPS, độ trễ mili-giây và danh sách đối tượng nhận diện).
-- **Minh bạch hóa dữ liệu:** Nhãn trạng thái kết nối phân định rõ ràng giữa dữ liệu thiết bị thực (`LIVE DEVICE`) và dữ liệu thử nghiệm nội bộ (`DEMO DATA`), tránh gây hiểu lầm khi đánh giá.
+## Ghi chú
+- Giao diện Dashboard (`web_caregiver/`) đã loại bỏ hoàn toàn camera PC (`getUserMedia`); toàn bộ hình ảnh và dữ liệu cảm biến/GPS được truyền từ điện thoại qua `/phone`.
+- Các endpoint `/ws/camera` và `/ws/sensors` vẫn được giữ trong `server.py` để tương thích ngược với các bài kiểm thử cũ.

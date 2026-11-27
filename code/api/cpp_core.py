@@ -107,11 +107,11 @@ def fast_depth_roi_median(
     bbox: Tuple[int, int, int, int],
     core_ratio: float = 0.35,
 ) -> Optional[float]:
-    lib = _init_lib()
-    if lib is None:
-        return None
     dm = np.ascontiguousarray(depth_map, dtype=np.float32)
     if dm.ndim != 2 or dm.size == 0:
+        return None
+    lib = _init_lib()
+    if lib is None:
         return None
     h, w = dm.shape[:2]
     x1, y1, x2, y2 = bbox

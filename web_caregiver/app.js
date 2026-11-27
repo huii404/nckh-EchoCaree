@@ -1,5 +1,24 @@
 const API_BASE = window.location.protocol.startsWith("http") ? "" : "http://127.0.0.1:8000";
 
+function initializePhoneClientQr() {
+  const qr = document.getElementById("phoneClientQr");
+  const link = document.getElementById("phoneClientLink");
+  const address = document.getElementById("phoneClientAddress");
+  if (!qr || !link || !address) return;
+
+  const phoneUrl = new URL("/phone", window.location.href);
+  link.href = phoneUrl.href;
+  address.textContent = phoneUrl.href;
+  const qrUrl = new URL("https://quickchart.io/qr");
+  qrUrl.searchParams.set("text", phoneUrl.href);
+  qrUrl.searchParams.set("size", "176");
+  qrUrl.searchParams.set("margin", "2");
+  qr.src = qrUrl.href;
+  qr.onerror = () => {
+    address.textContent = `Không tải được mã QR. Mở thủ công: ${phoneUrl.href}`;
+  };
+}
+
 let currentState = null;
 let currentUser = null;
 let recentWsLogs = [];
@@ -962,4 +981,5 @@ class SmartSpeechDispatcher {
 const ttsDispatcher = new SmartSpeechDispatcher();
 
 
+initializePhoneClientQr();
 checkAuthSession();

@@ -293,8 +293,8 @@ class IndoorLandmarkLocalizer:
             if d_base < 1e-6:
                 is_collinear = True
         else:
-            pts = np.array(anchors, dtype=np.float64)
             if np is not None:
+                pts = np.array(anchors, dtype=np.float64)
                 centered = pts - pts.mean(axis=0)
                 try:
                     _, singular_vals, _ = np.linalg.svd(centered, full_matrices=False)

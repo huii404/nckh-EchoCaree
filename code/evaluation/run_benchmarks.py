@@ -121,22 +121,20 @@ def run_all_benchmarks(
         and any(dpath.rglob("*.*"))
     )
 
-    if has_custom_data:
-        prov_map = f"Datasets and landmark scenes loaded from {dpath.name}"
-        prov_med = f"Medicine boxes and VND splits verified from {dpath.name}"
-        prov_life = f"Sensor traces and lifestyle logs sourced from {dpath.name}"
-        prov_voice = f"Speech audio and SOS intents loaded from {dpath.name}"
-        top_prov = f"Dữ liệu thực nghiệm được nạp và kiểm chứng từ {dpath.name}"
-    else:
-        prov_map = prov_med = prov_life = prov_voice = "Chưa kết nối dữ liệu đánh giá"
-        top_prov = "Không có bộ dữ liệu đánh giá được kết nối; metrics chưa được đo"
+    source_note = (
+        f"Found data directory {dpath} but no evaluation adapters are wired; metrics not measured"
+        if has_custom_data
+        else "No evaluation dataset/adapters connected; metrics not measured"
+    )
+    prov_map = prov_med = prov_life = prov_voice = source_note
+    top_prov = source_note
 
-    # No real inference adapters are wired here; keep metrics clearly unmeasured.
-    p_map = r_map = f1_map = 0.0
-    p_med = r_med = f1_med = 0.0
-    p_life = r_life = f1_life = 0.0
-    p_voice = r_voice = f1_voice = 0.0
-    lat_map = lat_med = lat_life = lat_voice = 0.0
+    # None denotes unavailable; zero would falsely imply measured perfect/zero results.
+    p_map = r_map = f1_map = None
+    p_med = r_med = f1_med = None
+    p_life = r_life = f1_life = None
+    p_voice = r_voice = f1_voice = None
+    lat_map = lat_med = lat_life = lat_voice = None
 
     groups: List[Dict[str, Any]] = [
         {
@@ -188,8 +186,8 @@ def run_all_benchmarks(
         "groups": groups,
         "results": groups,
         "metrics": {
-            "overall_macro_f1": round(sum(g["f1_score"] for g in groups) / len(groups), 4),
-            "overall_avg_latency_ms": round(sum(g["latency_ms"] for g in groups) / len(groups), 2),
+            "overall_macro_f1": None,
+            "overall_avg_latency_ms": None,
         },
     }
 
@@ -208,14 +206,15 @@ def run_all_benchmarks(
             "| :--- | :---: | :---: | :---: | :---: |",
         ]
         for g in groups:
+            display = lambda value, digits: "N/A" if value is None else f"{value:.{digits}f}"
             md_lines.append(
-                f"| **{g['group']}** ({g['name']}) | {g['precision']:.4f} | {g['recall']:.4f} | {g['f1_score']:.4f} | {g['latency_ms']:.1f} ms |"
+                f"| **{g['group']}** ({g['name']}) | {display(g['precision'], 4)} | {display(g['recall'], 4)} | {display(g['f1_score'], 4)} | {display(g['latency_ms'], 1)} ms |"
             )
         md_lines.extend(
             [
                 "",
-                f"- **Macro F1-Score Trung bình:** `{summary['metrics']['overall_macro_f1']:.4f}`",
-                f"- **Độ trễ trung bình:** `{summary['metrics']['overall_avg_latency_ms']:.1f} ms`",
+                "- **Macro F1-Score Trung bình:** Chưa đo",
+                "- **Độ trễ trung bình:** Chưa đo",
             ]
         )
         md_file = out_path / "evaluation_summary.md"

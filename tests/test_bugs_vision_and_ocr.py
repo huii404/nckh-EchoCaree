@@ -1,11 +1,7 @@
 """R3 bug reproduction and verification tests for Vision, Medicine OCR, and Dataset scripts.
 
-Each test executes real production functions/methods offline inside isolated
-temporary directories/mocks and asserts both:
-  - Actual (buggy) behavior currently observed in production code.
-  - Expected behavior contrast documented explicitly in failure/diagnostic messages.
-
-No production source files are modified by this suite.
+Each test exercises production functions/methods offline inside isolated
+temporary directories/mocks and checks expected regression behavior.
 """
 
 from __future__ import annotations
@@ -122,12 +118,7 @@ class TestBugsVisionAndOCR(unittest.TestCase):
         cand_box = baseline_boxes[0]
 
         with_face_boxes = detector.find_blister_candidates(face_frame, face_boxes=[cand_box])
-        self.assertEqual(
-            with_face_boxes,
-            [cand_box],
-            "Actual (buggy): face_boxes is completely ignored so candidate overlapping face is returned. "
-            "Expected: candidates overlapping face_boxes should be suppressed.",
-        )
+        self.assertEqual(with_face_boxes, [], "Face-overlapping blister candidates must be suppressed.")
 
         # (b) hand_boxes are never prioritized when >3 candidates exist.
         hand_frame = np.full((480, 640, 3), 20, dtype=np.uint8)
@@ -150,12 +141,7 @@ class TestBugsVisionAndOCR(unittest.TestCase):
         res_with_hands = detector.find_blister_candidates(hand_frame, hand_boxes=[hand_region])
         self.assertEqual(len(res_with_hands), 3)
         max_hand_iou = max(_iou(box, hand_region) for box in res_with_hands)
-        self.assertEqual(
-            max_hand_iou,
-            0.0,
-            "Actual (buggy): top-3 selection sorts only by pill count and drops the hand-held blister. "
-            "Expected: hand_boxes candidates should be prioritized over background grids.",
-        )
+        self.assertGreater(max_hand_iou, 0.05, "A hand-held blister should rank ahead of background candidates.")
 
     # ------------------------------------------------------------------
     # Bug 2: unified_vision_engine.py:381-392, 398-470
@@ -183,18 +169,8 @@ class TestBugsVisionAndOCR(unittest.TestCase):
         cnn_res = cnn_engine.detect_currency(frame, is_forced=True)
         self.assertIsNotNone(cnn_res)
         self.assertEqual(cnn_res["denomination"], 50000)
-        self.assertNotIn(
-            "distance_m",
-            cnn_res,
-            "Actual (buggy): CNN currency fallback dict omits 'distance_m' (present in YOLO branch). "
-            "Expected: consistent output schema including 'distance_m'.",
-        )
-        self.assertNotIn(
-            "direction",
-            cnn_res,
-            "Actual (buggy): CNN currency fallback dict omits 'direction' (present in YOLO branch). "
-            "Expected: consistent output schema including 'direction'.",
-        )
+        self.assertIn("distance_m", cnn_res)
+        self.assertIn("direction", cnn_res)
 
     # ------------------------------------------------------------------
     # Bug 3: unified_vision_engine.py:732-734
@@ -220,15 +196,11 @@ class TestBugsVisionAndOCR(unittest.TestCase):
         )
         self.assertEqual(
             engine._last_search_query,
-            "t son",
-            "Actual (buggy): .replace('hỏi', '') corrupts 'thỏi son' -> 't son'. "
-            "Expected: strip whole command words/prefixes only so query remains 'thỏi son'.",
+            "thỏi son",
+            "Only command prefixes should be removed from the search query.",
         )
-        self.assertFalse(
-            res.get("found"),
-            "Actual (buggy): corrupted query 't son' fails to match 'thỏi son' in precomputed_obstacles. "
-            "Expected: found=True.",
-        )
+        self.assertEqual(res.get("status"), "FOUND")
+        self.assertEqual(res["found_item"]["label_vi"], "thỏi son")
 
     # ------------------------------------------------------------------
     # Bug 4: train_medicine_classifier.py:241-263
@@ -238,12 +210,7 @@ class TestBugsVisionAndOCR(unittest.TestCase):
         img2 = _create_metallic_foil_canvas(120, 80, random.Random(42))
         arr1 = np.asarray(img1)
         arr2 = np.asarray(img2)
-        self.assertFalse(
-            np.array_equal(arr1, arr2),
-            "Actual (buggy): _create_metallic_foil_canvas calls global np.random.normal, "
-            "making identical random.Random(42) calls non-deterministic. "
-            "Expected: deterministic output using seeded np_rng.",
-        )
+        self.assertTrue(np.array_equal(arr1, arr2), "Seeded foil generation should be reproducible.")
 
     # ------------------------------------------------------------------
     # Bug 5: train_medicine_classifier.py:1002-1003, 1104-1109
@@ -282,19 +249,8 @@ class TestBugsVisionAndOCR(unittest.TestCase):
                     }
                 )
 
-            metrics = evaluate_medicine_benchmark(
-                model_path=ckpt_path,
-                splits_csv=splits_csv,
-                split="test",
-            )
-            cm_sum = sum(sum(row) for row in metrics["confusion_matrix"])
-            self.assertEqual(metrics["total_samples"], 1)
-            self.assertEqual(
-                cm_sum,
-                0,
-                "Actual (buggy): unknown display_name with empty class_slug is silently dropped from "
-                "confusion_matrix while total_samples=1. Expected: raise/report unknown label.",
-            )
+            with self.assertRaisesRegex(ValueError, "Unknown ground-truth class"):
+                evaluate_medicine_benchmark(model_path=ckpt_path, splits_csv=splits_csv, split="test")
 
     # ------------------------------------------------------------------
     # Bug 6: download_vaipe_dataset.py:89-90, 174
@@ -320,20 +276,16 @@ class TestBugsVisionAndOCR(unittest.TestCase):
                     force=False,
                     validator=download_vaipe_dataset._is_valid_mapping_json,
                 )
-                self.assertTrue(
+                self.assertFalse(
                     dl_ok,
-                    "Actual (buggy): force=False returns True on pre-existing non-empty corrupt file "
-                    "without running validator.",
                 )
                 self.assertFalse(download_vaipe_dataset._is_valid_mapping_json(corrupt_map))
 
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     stats = download_vaipe_dataset.sync_vaipe_metadata(force=False, output_dir=tmp_dir)
-                self.assertIn("mapping_standard.json", stats["downloaded_or_cached"])
+                self.assertNotIn("mapping_standard.json", stats["downloaded_or_cached"])
                 self.assertFalse(
                     stats["ok"],
-                    "Actual (buggy): sync_vaipe_metadata marks corrupt file as downloaded_or_cached "
-                    "before failing JSON parse (stats['ok'] is False). Expected: re-validate cached files.",
                 )
 
     # ------------------------------------------------------------------
@@ -364,26 +316,17 @@ class TestBugsVisionAndOCR(unittest.TestCase):
 
                 with contextlib.redirect_stdout(io.StringIO()):
                     import_and_prepare_datasets.process_vnd_currency()
-                self.assertFalse(
-                    cur_sentinel.exists(),
-                    "Actual (buggy): process_vnd_currency calls clear_directory(CURRENCY_DIR) before "
-                    "checking if DOWNLOAD_DIR exists, wiping existing data.",
-                )
+                self.assertTrue(cur_sentinel.exists(), "Missing source must preserve existing currency data.")
 
                 with contextlib.redirect_stdout(io.StringIO()):
                     import_and_prepare_datasets.process_medicine()
-                self.assertFalse(
-                    med_sentinel.exists(),
-                    "Actual (buggy): process_medicine calls clear_directory(MEDICINE_DIR) before "
-                    "checking if src_vaipe exists, wiping existing data.",
-                )
+                self.assertTrue(med_sentinel.exists(), "Missing source must preserve existing medicine data.")
 
                 # (b) Unconditional shutil.copytree crashes when vaipe_minimal lacks pills/ or prescriptions/
                 src_vaipe = fake_download / "vaipe_minimal"
                 src_vaipe.mkdir(parents=True, exist_ok=True)
                 with contextlib.redirect_stdout(io.StringIO()):
-                    with self.assertRaises(FileNotFoundError):
-                        import_and_prepare_datasets.process_medicine()
+                    self.assertEqual(import_and_prepare_datasets.process_medicine(), 0)
 
                 # (c) penicillin_v mis-mapping maps Alpha-Chymotrypsine & Cefadroxil into penicillin_v
                 pills_img_dir = src_vaipe / "pills" / "images"
@@ -413,9 +356,8 @@ class TestBugsVisionAndOCR(unittest.TestCase):
                 pen_images = list((fake_medicine / "penicillin_v").glob("*.png"))
                 self.assertEqual(
                     len(pen_images),
-                    70,
-                    "Actual (buggy): non-penicillin drugs ('Alpha-Chymotrypsine', 'Cefadroxil') are "
-                    "mapped into MEDICINE_DIR / 'penicillin_v'. Expected: separate/correct class mapping.",
+                    0,
+                    "Non-penicillin labels must not be placed in the penicillin class.",
                 )
 
     # ------------------------------------------------------------------
@@ -460,14 +402,8 @@ class TestBugsVisionAndOCR(unittest.TestCase):
             self.assertFalse(report["valid"])
             errors_joined = "\n".join(report["errors"])
             self.assertIn("không tồn tại trên đĩa", errors_joined)
-            self.assertIn(
-                "class_slug 'paracetamol_500mg' không khớp thư mục 'amlodipine_5mg'",
-                errors_joined,
-                "Actual (buggy): missing file check lacks 'continue' so it emits secondary "
-                "class_slug mismatch error and counts the missing row in split_counts['test']. "
-                "Expected: continue immediately after missing-file error.",
-            )
-            self.assertEqual(report["split_counts"]["test"], 1)
+            self.assertNotIn("class_slug 'paracetamol_500mg' không khớp thư mục 'amlodipine_5mg'", errors_joined)
+            self.assertEqual(report["split_counts"]["test"], 0)
 
 
 if __name__ == "__main__":

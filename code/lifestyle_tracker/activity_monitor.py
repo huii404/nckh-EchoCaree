@@ -269,6 +269,8 @@ class LifestyleMonitor:
                 pyod_anomaly = pyod_score > float(self.pyod_threshold)
             elif pyod_score is not None and not np.isfinite(pyod_score):
                 pyod_anomaly = True
+            elif self.pyod_threshold is None or not np.isfinite(self.pyod_threshold):
+                pyod_anomaly = False
             else:
                 pyod_anomaly = int(self.pyod_model.predict(x)[0]) == 1
 
@@ -278,7 +280,11 @@ class LifestyleMonitor:
 
         severity = "NEEDS_CHECK" if check_alerts else ("REMINDER" if reminders else "NORMAL")
         all_alerts = check_alerts + reminders
-        distance_value = float(distance_km) if np.isfinite(distance_km) and distance_km >= 0 else 0.0
+        try:
+            parsed_distance = float(distance_km)
+        except (TypeError, ValueError):
+            parsed_distance = 0.0
+        distance_value = parsed_distance if np.isfinite(parsed_distance) and parsed_distance >= 0 else 0.0
         goal_progress = (distance_value / max(self.daily_goal_km, 0.1)) * 100
         progress_pct = round(goal_progress, 1)
 

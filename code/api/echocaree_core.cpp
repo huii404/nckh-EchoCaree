@@ -296,6 +296,11 @@ EXPORT int tc_pop(
 
     if (!target) return 0;
 
+    const Packet& front = target->front();
+    const int required_len = static_cast<int>(front.payload.size());
+    if (out_len) *out_len = required_len;
+    if (buf_cap < required_len) return -2;
+
     Packet pkt = std::move(target->front());
     target->pop_front();
 

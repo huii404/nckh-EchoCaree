@@ -20,6 +20,14 @@ Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an to�
 >
 > **Phạm vi demo dự kiến 30/11/2026:** Tài liệu phạm vi này được lập cho buổi demo đã lên kế hoạch; cần kiểm tra lại luồng thực sự chạy được trước khi tái sử dụng. Lifestyle/PyOD là hướng mở rộng, không mặc định là tính năng đã được đánh giá thực tế.
 
+> **Rà soát hồi quy 27/11/2026:** Bộ test quality, vision/OCR, lifestyle/map/SOS và frontend đạt 35/35; nhóm lớp server/geo độc lập đạt 10 pass và 1 skip do cần build lại DLL C++. Một số ca khởi động HTTP app/worker chưa xác minh vì treo trong sandbox. Chi tiết tại [báo cáo rà soát](./tests/bao_cao_ra_soat.md).
+
+> **Kết nối điện thoại:** Tab Camera AI của dashboard hiển thị mã QR để mở `/phone` trên điện thoại cùng mạng Wi-Fi, giảm thao tác nhập địa chỉ thủ công. Ảnh QR tải từ QuickChart; URL luôn có dạng chữ làm đường dự phòng.
+
+> **Camera iPhone qua LAN:** Trình duyệt chỉ cho phép `getUserMedia` trong secure context (HTTPS hoặc localhost trên cùng thiết bị). Mở URL LAN bằng HTTP sẽ bị chặn; trang phone giờ hiện hướng dẫn thay vì lỗi truy cập thuộc tính `undefined`.
+
+> **Mode & vị trí:** Phone chỉ chạy mode tự động và gửi `SET_MODE: auto` khi WebSocket kết nối. GPS dùng `watchPosition` tự động sau khi người dùng cấp quyền, gửi lại tọa độ mới nhất khi socket reconnect. Geolocation trên web cũng cần HTTPS/localhost. Dùng `tools/start_phone_tunnel.ps1` để mở URL HTTPS tạm qua `tools/cloudflared.exe`; script hỏi xác nhận `PUBLIC`, tự dừng tunnel bằng Ctrl+C và cảnh báo Quick Tunnel công khai ứng dụng cho bất kỳ ai có URL.
+
 ## 2. Đặc tả Các Phân hệ Chức năng Cốt lõi & Bộ não Điều phối
 
 > **Dashboard caregiver:** Giao diện demo có các thành phần trạng thái cảnh báo, kết nối và camera. Mức độ cập nhật và nguồn dữ liệu cần được kiểm tra trên phiên chạy cụ thể; nhãn giao diện không tự chứng minh thiết bị đang gửi dữ liệu thật.

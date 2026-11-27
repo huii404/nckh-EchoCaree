@@ -20,10 +20,11 @@
 ### A. Huy Phan — Kiểm thử Web, Báo cáo Lỗi & Đồng bộ UI
 
 #### 1. Test Web & Liệt kê Lỗi (gửi về cho Đức Huy)
-- Khởi động server và kiểm thử cả giao diện Dashboard (`http://127.0.0.1:8000/`) lẫn giao diện điện thoại (`http://127.0.0.1:8000/phone`, dùng HTTPS tunnel khi test trên điện thoại thật):
+- Khởi chạy `tools/start_phone_tunnel.ps1` trên Windows để kiểm thử dashboard và camera điện thoại bằng cùng URL HTTPS (helper tự chạy FastAPI nếu cổng 8000 chưa phục vụ `/phone`):
   ```powershell
-  .\.venv\Scripts\python.exe -m uvicorn api.server:app --app-dir code --host 0.0.0.0 --port 8000
+  powershell -ExecutionPolicy Bypass -File .\tools\start_phone_tunnel.ps1
   ```
+- Nhập `PUBLIC` khi xác nhận Quick Tunnel công khai; nhấn `Ctrl+C` sau khi hoàn tất kiểm thử. Không dùng hồ sơ hoặc dữ liệu thật qua URL tunnel.
 - Kiểm tra toàn bộ luồng: đăng ký/đăng nhập, thêm/sửa hồ sơ y tế, nhắc uống thuốc, Smart SOS, luồng camera/telemetry từ điện thoại (`/ws/phone_stream` $\rightarrow$ `/ws/dashboard_feed`), tìm đồ vật bằng giọng nói, tìm cơ sở y tế quanh vị trí GPS.
 - Lập file báo cáo **`markdown_huyphan.md`** theo đúng mẫu bảng sau để gửi cho Đức Huy:
 

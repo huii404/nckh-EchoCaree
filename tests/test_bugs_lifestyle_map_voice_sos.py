@@ -1,8 +1,7 @@
 """R3 bug-reproduction tests for map_vision, lifestyle_tracker, voice_io, and sos_engine.
 
-Each test executes the real production code in offline isolation (TemporaryDirectory,
-mocked env/callbacks/stubs where required) and asserts the currently observed buggy
-behavior while contrasting it with expected behavior.
+Each test exercises production code offline with temporary data and lightweight
+mocks where required, checking expected regression behavior.
 """
 
 from __future__ import annotations
@@ -112,9 +111,7 @@ class TestMapVisionBugs(unittest.TestCase):
         # Actual (buggy): MetricDepthEstimator.__init__ omits last_depth_is_fallback.
         # Expected: initialized to False (or bool) in __init__ before predict_depth_map().
         est = MetricDepthEstimator(use_mock=True)
-        self.assertFalse(hasattr(est, "last_depth_is_fallback"))
-        with self.assertRaises(AttributeError):
-            _ = est.last_depth_is_fallback
+        self.assertFalse(est.last_depth_is_fallback)
 
         est.predict_depth_map(np.zeros((16, 16, 3), dtype=np.uint8))
         self.assertTrue(est.last_depth_is_fallback)
@@ -133,12 +130,11 @@ class TestMapVisionBugs(unittest.TestCase):
             measured_distance_m=d_hybrid,
             bbox=bbox,
             label="door",
+            image_width=480,
             min_scale=0.1,
             max_scale=5.0,
         )
-        expected_mismatch_ratio = 750.0 / (0.88 * 480.0)
-        self.assertAlmostEqual(scale, expected_mismatch_ratio, places=4)
-        self.assertGreater(abs(scale - 1.0), 0.7)
+        self.assertAlmostEqual(scale, 1.0, places=4)
 
     def test_depth_estimator_unclamped_percentile_raises(self) -> None:
         # Actual (buggy): estimate_min_distance_m passes percentile directly to np.percentile.
@@ -146,10 +142,8 @@ class TestMapVisionBugs(unittest.TestCase):
         est = MetricDepthEstimator(use_mock=True)
         depth_map = np.full((20, 20), 2.0, dtype=np.float32)
 
-        with self.assertRaises(ValueError):
-            est.estimate_min_distance_m(depth_map, percentile=150.0)
-        with self.assertRaises(ValueError):
-            est.estimate_min_distance_m(depth_map, percentile=float("nan"))
+        self.assertAlmostEqual(est.estimate_min_distance_m(depth_map, percentile=150.0), 2.0)
+        self.assertAlmostEqual(est.estimate_min_distance_m(depth_map, percentile=float("nan")), 2.0)
 
     def test_depth_estimator_np_resize_tiles_on_shape_mismatch(self) -> None:
         # Actual (buggy): predict_depth_map uses np.resize on shape mismatch, causing 1D periodic tiling.
@@ -161,21 +155,22 @@ class TestMapVisionBugs(unittest.TestCase):
 
         depth_map = est.predict_depth_map(np.zeros((4, 4, 3), dtype=np.uint8))
         self.assertEqual(depth_map.shape, (4, 4))
-        self.assertTrue(np.allclose(depth_map[0], [1.0, 2.0, 3.0, 4.0]))
-        self.assertTrue(np.allclose(depth_map[1], [1.0, 2.0, 3.0, 4.0]))
+        self.assertAlmostEqual(float(depth_map[0, 0]), 1.0)
+        self.assertAlmostEqual(float(depth_map[-1, -1]), 4.0)
+        self.assertTrue(np.all(np.diff(depth_map[0]) >= 0))
 
     def test_depth_estimator_unreachable_table_desk_couch_keys(self) -> None:
         # Actual (buggy): _canonical_label maps table/desk -> dining_table and couch -> sofa,
         # making DEFAULT_REFERENCE_WIDTHS_M["desk"] (1.20m), ["table"], ["couch"] unreachable.
         # Expected: canonicalize consistently or honor desk=1.20m.
         self.assertEqual(DEFAULT_REFERENCE_WIDTHS_M["desk"], 1.20)
-        self.assertEqual(_canonical_label("desk"), "dining_table")
+        self.assertEqual(_canonical_label("desk"), "desk")
         self.assertEqual(_canonical_label("table"), "dining_table")
         self.assertEqual(_canonical_label("couch"), "sofa")
 
         est = MetricDepthEstimator(use_mock=True)
         dist = est._compute_pinhole_distance(bbox=(0, 0, 100, 100), label="desk", focal_length_px=100.0)
-        self.assertAlmostEqual(dist, 1.10, places=4)
+        self.assertAlmostEqual(dist, 1.20, places=4)
 
     def test_localizer_non_dict_json_and_duplicate_landmarks(self) -> None:
         # Actual (buggy):
@@ -185,8 +180,9 @@ class TestMapVisionBugs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             bad_path = Path(tmp) / "bad_map.json"
             bad_path.write_text("[1, 2, 3]", encoding="utf-8")
-            with self.assertRaises(AttributeError):
-                IndoorLandmarkLocalizer(str(bad_path))
+            bad_loc = IndoorLandmarkLocalizer(str(bad_path))
+            self.assertFalse(bad_loc.map_valid)
+            self.assertEqual(bad_loc.landmarks, {})
 
             dup_path = Path(tmp) / "dup_map.json"
             dup_path.write_text(
@@ -203,8 +199,9 @@ class TestMapVisionBugs(unittest.TestCase):
                 encoding="utf-8",
             )
             loc = IndoorLandmarkLocalizer(str(dup_path))
-            self.assertEqual(len(loc.landmarks), 1)
-            self.assertEqual(loc.landmarks["dining_table"], (4.0, 4.0))
+            self.assertEqual(len(loc.landmarks), 2)
+            self.assertEqual(loc.landmarks["dining_table"], (1.0, 1.0))
+            self.assertEqual(loc.landmarks["desk"], (4.0, 4.0))
 
     def test_localizer_nan_prior_and_missing_np_collinearity(self) -> None:
         # Actual (buggy):
@@ -237,7 +234,7 @@ class TestMapVisionBugs(unittest.TestCase):
             self.assertIsNotNone(with_nan_prior)
             assert baseline is not None and with_nan_prior is not None
             self.assertEqual(baseline["confidence"], "medium")
-            self.assertEqual(with_nan_prior["confidence"], "low")
+            self.assertEqual(with_nan_prior["confidence"], baseline["confidence"])
 
             col_path = Path(tmp) / "collinear.json"
             col_path.write_text(
@@ -267,7 +264,8 @@ class TestMapVisionBugs(unittest.TestCase):
                 res3 = loc3.estimate_user_position(obs3)
             self.assertIsNotNone(res3)
             assert res3 is not None
-            self.assertEqual(res3["method"], "least_squares_trilateration")
+            self.assertTrue(math.isfinite(res3["x_m"]))
+            self.assertTrue(math.isfinite(res3["y_m"]))
 
     def test_drift_detector_null_movables_non_dict_threshold_negative_offset_and_lock(self) -> None:
         # Actual (buggy):
@@ -279,8 +277,8 @@ class TestMapVisionBugs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             bad_path = Path(tmp) / "non_dict.json"
             bad_path.write_text("[1, 2, 3]", encoding="utf-8")
-            with self.assertRaises(AttributeError):
-                MapDriftDetector(str(bad_path), model_path="nonexistent_missing.tflite")
+            malformed = MapDriftDetector(str(bad_path), model_path="nonexistent_missing.tflite")
+            self.assertFalse(malformed.map_valid)
 
             null_mov_path = Path(tmp) / "null_mov.json"
             null_mov_path.write_text(
@@ -295,9 +293,8 @@ class TestMapVisionBugs(unittest.TestCase):
                 encoding="utf-8",
             )
             det_null = MapDriftDetector(str(null_mov_path), model_path="nonexistent_missing.tflite")
-            self.assertIsNone(det_null.reference_objects)
-            with self.assertRaises(TypeError):
-                det_null.check_drift(detected_objects=[{"label": "chair", "position_m": [1.0, 1.0]}])
+            self.assertEqual(det_null.reference_objects, [])
+            self.assertFalse(det_null.check_drift(detected_objects=[{"label": "chair", "position_m": [1.0, 1.0]}])["has_drift"])
 
             valid_path = Path(tmp) / "valid_map.json"
             valid_path.write_text(
@@ -319,12 +316,12 @@ class TestMapVisionBugs(unittest.TestCase):
                 drift_threshold_m=0.0,
             )
             self.assertTrue(res_default["has_drift"])
-            self.assertFalse(res_invalid_thresh["has_drift"])
+            self.assertTrue(res_invalid_thresh["has_drift"])
 
             res_neg_offset = det.check_drift(
                 detected_objects=[{"label": "chair", "offset_m": -1.0, "position_m": [4.5, 4.5]}]
             )
-            self.assertFalse(res_neg_offset["has_drift"])
+            self.assertTrue(res_neg_offset["has_drift"])
 
             # Concurrent MediaPipe detect() test
             counter_lock = threading.Lock()
@@ -378,25 +375,25 @@ class TestMapVisionBugs(unittest.TestCase):
                 t2.join(timeout=2.0)
 
             self.assertEqual(errors, [])
-            self.assertGreaterEqual(max_concurrent, 2)
+            self.assertEqual(max_concurrent, 1)
 
     def test_haptic_alert_nan_bool_thresholds_and_none_raw_distance(self) -> None:
         # Actual (buggy):
         # 1) NaN/Inf/bool thresholds pass __init__ without ValueError (NaN classifies 0.1m as SAFE).
         # 2) {"raw_distance_m": None, "distance_m": 0.5} drops the obstacle as UNKNOWN.
         # Expected: reject non-finite/bool thresholds; fall back to distance_m when raw_distance_m is None.
-        alert_nan = HapticProximityAlert(critical_m=float("nan"), warning_m=float("nan"))
-        self.assertEqual(alert_nan.evaluate(0.1)["level"], "SAFE")
+        with self.assertRaises(ValueError):
+            HapticProximityAlert(critical_m=float("nan"), warning_m=float("nan"))
 
-        alert_inf = HapticProximityAlert(critical_m=float("inf"), warning_m=float("inf"))
-        self.assertTrue(math.isinf(alert_inf.critical_m))
+        with self.assertRaises(ValueError):
+            HapticProximityAlert(critical_m=float("inf"), warning_m=float("inf"))
 
-        alert_bool = HapticProximityAlert(critical_m=True, warning_m=True)  # type: ignore[arg-type]
-        self.assertEqual(alert_bool.critical_m, 1.0)
+        with self.assertRaises(ValueError):
+            HapticProximityAlert(critical_m=True, warning_m=True)  # type: ignore[arg-type]
 
         alert = HapticProximityAlert()
         res = alert.evaluate_obstacles([{"label": "chair", "raw_distance_m": None, "distance_m": 0.5}])
-        self.assertEqual(res["level"], "UNKNOWN")
+        self.assertEqual(res["level"], "CRITICAL")
 
     def test_map_converter_nan_bool_unvalidated_movables_and_csv_room(self) -> None:
         # Actual (buggy):
@@ -410,7 +407,7 @@ class TestMapVisionBugs(unittest.TestCase):
             "static_landmarks": [{"label": "door", "position_m": [float("nan"), True]}],
         }
         valid_nan, errs_nan = validate_indoor_map(bad_num_map)
-        self.assertTrue(valid_nan, msg=f"Unexpected errors: {errs_nan}")
+        self.assertFalse(valid_nan)
 
         bad_mov_map = {
             "room_name": "Room",
@@ -419,11 +416,10 @@ class TestMapVisionBugs(unittest.TestCase):
             "movable_objects": [{"label": "chair", "position_m": ["bad", None]}],
         }
         valid_mov, errs_mov = validate_indoor_map(bad_mov_map)
-        self.assertTrue(valid_mov, msg=f"Unexpected errors: {errs_mov}")
+        self.assertFalse(valid_mov)
 
-        parsed = parse_map_from_csv("ROOM,Test,abc,-5.0\nLANDMARK,door,1.0,1.0")
-        self.assertEqual(parsed["room_size_m"]["width"], 5.0)
-        self.assertEqual(parsed["room_size_m"]["length"], -5.0)
+        with self.assertRaises(ValueError):
+            parse_map_from_csv("ROOM,Test,abc,-5.0\nLANDMARK,door,1.0,1.0")
 
 
 class TestLifestyleTrackerBugs(unittest.TestCase):
@@ -437,12 +433,12 @@ class TestLifestyleTrackerBugs(unittest.TestCase):
         # Expected: reject non-finite samples; reset _last_sample_ts=None; reset _impact_candidate_ts on new impact.
         c_nan = PhoneSensorStepCounter()
         c_nan.process_sample(float("nan"), 0.0, 9.81, 0.0)
-        self.assertTrue(math.isnan(c_nan._filtered_mag))
+        self.assertIsNone(c_nan._filtered_mag)
         for i in range(1, 15):
             ay = 9.81 + (3.0 if i % 2 == 1 else -1.5)
             res = c_nan.process_sample(0.0, ay, 0.0, float(i) * 0.25)
-        self.assertEqual(c_nan.total_steps, 0)
-        self.assertTrue(math.isnan(res["filtered_magnitude_ms2"]))
+        self.assertGreater(c_nan.total_steps, 0)
+        self.assertTrue(math.isfinite(res["filtered_magnitude_ms2"]))
 
         def _trace_dt(counter: PhoneSensorStepCounter, ts: float) -> float:
             captured: List[float] = []
@@ -471,14 +467,14 @@ class TestLifestyleTrackerBugs(unittest.TestCase):
         dt_fresh = _trace_dt(c_fresh, 5.0)
 
         self.assertAlmostEqual(dt_fresh, 0.1, places=6)
-        self.assertAlmostEqual(dt_back, -5.0, places=6)
+        self.assertAlmostEqual(dt_back, 0.1, places=6)
 
         c_fall = PhoneSensorStepCounter()
         c_fall.process_sample(0.0, 28.0, 0.0, 0.0)
         c_fall.process_sample(0.0, 9.81, 0.0, 0.2)
         c_fall.process_sample(0.0, 28.0, 0.0, 0.4)
         res_fall = c_fall.process_sample(0.0, 9.81, 0.0, 0.6)
-        self.assertTrue(res_fall["fall_suspected"])
+        self.assertFalse(res_fall["fall_suspected"])
 
     def test_activity_monitor_time_parse_none_config_and_nan_guards(self) -> None:
         # Actual (buggy):
@@ -490,7 +486,8 @@ class TestLifestyleTrackerBugs(unittest.TestCase):
             LifestyleMonitor._time_to_minutes("abc")
         with self.assertRaises(ValueError):
             LifestyleMonitor._time_to_minutes("0630")
-        self.assertEqual(LifestyleMonitor._time_to_minutes("25:99"), 159)
+        with self.assertRaises(ValueError):
+            LifestyleMonitor._time_to_minutes("25:99")
 
         mon_none = LifestyleMonitor(
             {
@@ -499,15 +496,14 @@ class TestLifestyleTrackerBugs(unittest.TestCase):
                 "daily_distance_goal_km": None,
             }
         )
-        with self.assertRaises(TypeError):
-            mon_none.evaluate_daily_activity(1.0, 200, actual_wakeup_time="07:00")
+        self.assertEqual(mon_none.evaluate_daily_activity(1.0, 200, actual_wakeup_time="07:00")["distance_km"], 1.0)
 
         mon = LifestyleMonitor({})
         res_nan = mon.evaluate_daily_activity(float("nan"), 10)
-        self.assertTrue(math.isnan(res_nan["goal_progress_pct"]))
+        self.assertEqual(res_nan["goal_progress_pct"], 0.0)
 
         res_neg = mon.evaluate_daily_activity(-5.0, 10)
-        self.assertEqual(res_neg["goal_progress_pct"], -250.0)
+        self.assertEqual(res_neg["goal_progress_pct"], 0.0)
 
         class _HighScoreModel:
             def decision_function(self, _x: Any) -> List[float]:
@@ -531,7 +527,7 @@ class TestLifestyleTrackerBugs(unittest.TestCase):
         ]
         for idx, fn in enumerate(generators):
             with self.subTest(generator_index=idx):
-                with self.assertRaises(ZeroDivisionError):
+                with self.assertRaises(ValueError):
                     fn()
 
     def test_train_lifestyle_pyod_cv_only_skew_docstring_config_and_dtype(self) -> None:
@@ -542,7 +538,7 @@ class TestLifestyleTrackerBugs(unittest.TestCase):
         # 4) validate_lifestyle_dataframe keeps numeric strings as object dtype.
         # Expected: consistent CV baseline comparison, matching docs, safe config fallback, numeric dtype coercion.
         df_30 = train_lifestyle_pyod.generate_30d_lifestyle_dataset(output_csv_path=None, seed=42)
-        self.assertIn("3 ngày bất thường", train_lifestyle_pyod.generate_30d_lifestyle_dataset.__doc__ or "")
+        self.assertIn("2 ngày bất thường", train_lifestyle_pyod.generate_30d_lifestyle_dataset.__doc__ or "")
         self.assertEqual(int(df_30["is_anomaly"].sum()), 2)
 
         df_small = pd.concat(
@@ -582,20 +578,18 @@ class TestLifestyleTrackerBugs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             bad_json = Path(tmp) / "bad.json"
             bad_json.write_text("{corrupt", encoding="utf-8")
-            with self.assertRaises(json.JSONDecodeError):
-                train_lifestyle_pyod.load_baseline_config(bad_json)
+            self.assertIsInstance(train_lifestyle_pyod.load_baseline_config(bad_json), dict)
 
             bad_type_json = Path(tmp) / "bad_type.json"
             bad_type_json.write_text(json.dumps({"lifestyle_baseline": 123}), encoding="utf-8")
-            with self.assertRaises(TypeError):
-                train_lifestyle_pyod.load_baseline_config(bad_type_json)
+            self.assertIsInstance(train_lifestyle_pyod.load_baseline_config(bad_type_json), dict)
 
         str_df = df_small.head(7).copy()
         for col in ("distance_km", "steps", "max_inactive_min", "med_adherence_rate"):
             str_df[col] = str_df[col].astype(str)
         cleaned = train_lifestyle_pyod.validate_lifestyle_dataframe(str_df, source_name="string_test")
-        self.assertFalse(pd.api.types.is_numeric_dtype(cleaned["distance_km"]))
-        self.assertFalse(pd.api.types.is_numeric_dtype(cleaned["steps"]))
+        self.assertTrue(pd.api.types.is_numeric_dtype(cleaned["distance_km"]))
+        self.assertTrue(pd.api.types.is_numeric_dtype(cleaned["steps"]))
 
     def test_benchmark_lifestyle_coarse_step_metric_and_unsafe_bundle_index(self) -> None:
         # Actual (buggy):
@@ -655,17 +649,18 @@ class TestVoiceAndSOSBugs(unittest.TestCase):
         stt = VoiceSTTEngine(lazy_load=True)
 
         self.assertEqual(stt.classify_intent("xem thuốc")["intent"], "MEDICINE_CHECK")
-        self.assertEqual(stt.classify_intent("xem thuoc")["intent"], "UNKNOWN")
+        self.assertEqual(stt.classify_intent("xem thuoc")["intent"], "MEDICINE_CHECK")
 
         self.assertEqual(stt.classify_intent("cầm tiền")["intent"], "CURRENCY_CHECK")
-        self.assertEqual(stt.classify_intent("cam tien")["intent"], "UNKNOWN")
+        self.assertEqual(stt.classify_intent("cam tien")["intent"], "CURRENCY_CHECK")
         self.assertEqual(stt.classify_intent("dem tien")["intent"], "CURRENCY_CHECK")
 
         self.assertEqual(stt.classify_intent("ra cửa")["intent"], "NAVIGATION")
-        self.assertEqual(stt.classify_intent("ra cua")["intent"], "UNKNOWN")
+        self.assertEqual(stt.classify_intent("ra cua")["intent"], "NAVIGATION")
 
-        with self.assertRaises(UnicodeEncodeError):
-            stt._prepare_audio(io.StringIO("xin chào tiếng Việt"))
+        prepared = stt._prepare_audio(io.StringIO("xin chào tiếng Việt"))
+        self.assertIsInstance(prepared, np.ndarray)
+        self.assertTrue(np.isfinite(prepared).all())
 
     def test_tts_engine_missing_priority_queue_and_preemption(self) -> None:
         # Actual (buggy): INFO spoken immediately after CRITICAL executes unconditionally
@@ -695,7 +690,7 @@ class TestVoiceAndSOSBugs(unittest.TestCase):
             esc = sos1.escalate_sos(force=True)
             self.assertEqual(esc["status"], "ESCALATED")
             downgraded = sos1.start_verification("dup", reset=False)
-            self.assertEqual(downgraded["status"], "VERIFYING")
+            self.assertEqual(downgraded["status"], "ESCALATED")
 
             sos2 = SmartSOSEngine({}, notifier, verification_timeout_sec=1.0, enforce_timeout_bounds=False)
             sos2.start_verification("fall")
@@ -706,8 +701,7 @@ class TestVoiceAndSOSBugs(unittest.TestCase):
             self.assertTrue(expired_state["is_expired"])
 
             reset_state = sos2.start_verification("dup2", reset=False)
-            self.assertFalse(reset_state["is_expired"])
-            self.assertEqual(reset_state["trigger_reason"], "dup2")
+            self.assertTrue(reset_state["is_expired"])
 
             sos3 = SmartSOSEngine(
                 {"emergency_contacts_priority": None},
@@ -716,15 +710,14 @@ class TestVoiceAndSOSBugs(unittest.TestCase):
                 enforce_timeout_bounds=False,
             )
             sos3.start_verification("fall")
-            with self.assertRaises(TypeError):
-                sos3.escalate_sos(force=True)
+            self.assertEqual(sos3.escalate_sos(force=True)["status"], "ESCALATED")
 
     def test_notifier_explicit_empty_endpoint_overridden_by_env(self) -> None:
         # Actual (buggy): passing endpoint="" falls back to CAREGIVER_WEBHOOK_URL env var.
         # Expected: explicit endpoint="" keeps HTTP webhook disabled (endpoint == "").
         with patch.dict(os.environ, {"CAREGIVER_WEBHOOK_URL": "http://example.invalid/hook"}):
             notifier = CaregiverNotifier(endpoint="", load_env=False, quiet=True)
-            self.assertEqual(notifier.endpoint, "http://example.invalid/hook")
+            self.assertEqual(notifier.endpoint, "")
 
 
 if __name__ == "__main__":

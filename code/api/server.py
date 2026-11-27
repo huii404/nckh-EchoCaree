@@ -50,7 +50,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = BASE_DIR / "web_caregiver"
 LOG_DIR = BASE_DIR / "train_data" / "raw" / "lifestyle_logs"
 
-caregiver_url = os.getenv("CAREGIVER_WEBHOOK_URL") or "http://127.0.0.1:8000/api/v1/caregiver/alerts"
+caregiver_url = os.getenv("CAREGIVER_WEBHOOK_URL", "").strip()
 pipeline = BlindAssistPipeline(
     config_path=str(BASE_DIR / "configs" / "medical_profile_sample.json"),
     map_path=str(BASE_DIR / "configs" / "indoor_map_sample.json"),
@@ -462,7 +462,7 @@ async def _medication_scheduler_loop() -> None:
             now = datetime.now()
             day_key = now.strftime("%Y-%m-%d")
             hhmm = now.strftime("%H:%M")
-            meds = (pipeline.medical_profile or {}).get("medications") or (
+            meds = (pipeline.config.get("user_profile") or {}).get("current_medications") or (
                 (caregiver_state.get("user_profile") or {}).get("current_medications") or []
             )
             for m in meds:
@@ -519,7 +519,7 @@ async def broadcast_dashboard_update() -> None:
         caregiver_ws_clients.discard(ws)
 
 
-def process_sensor_message(raw_payload: Any) -> Dict[str, Any]:
+def process_sensor_message(raw_payload: Any, *, count_steps: bool = True) -> Dict[str, Any]:
     """
     Xử lý 1 mẫu JSON cảm biến nhận từ /ws/sensors (được tách khỏi vòng lặp WebSocket).
     Trả về một trong 3 sự kiện chuẩn: `INVALID_PAYLOAD`, `STEP_UPDATE`, `SOS_VERIFY`.
@@ -542,6 +542,7 @@ def process_sensor_message(raw_payload: Any) -> Dict[str, Any]:
         az=clean["az"],
         timestamp_sec=clean["timestamp"],
         unit=clean["unit"],
+        count_steps=count_steps,
     )
 
     caregiver_state["latest_lifestyle"]["distance_km"] = step_state["distance_km"]
@@ -568,6 +569,71 @@ def process_sensor_message(raw_payload: Any) -> Dict[str, Any]:
         return {"event": "SOS_VERIFY", "data": sos_state}
 
     return {"event": "STEP_UPDATE", "data": step_state}
+
+
+def _set_search_target(target: Optional[str]) -> None:
+    """Start a fresh search session and clear any pin/anchor from the prior query."""
+    global _active_search_target, _search_session_id
+    _active_search_target = target
+    _search_session_id += 1
+    unified_ai.reset_search_state()
+
+
+def _apply_phone_telemetry(client_steps: Optional[int], accel: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Apply client-counted steps and process accelerometer for fall detection only."""
+    if client_steps is not None:
+        steps = max(0, int(client_steps))
+        pipeline.step_counter.total_steps = max(pipeline.step_counter.total_steps, steps)
+        caregiver_state["latest_lifestyle"]["steps"] = pipeline.step_counter.total_steps
+        caregiver_state["lifestyle_history_7d"][-1]["steps"] = pipeline.step_counter.total_steps
+
+    if not isinstance(accel, dict) or not all(accel.get(k) is not None for k in ("x", "y", "z")):
+        return None
+    return process_sensor_message(
+        {"ax": float(accel["x"]), "ay": float(accel["y"]), "az": float(accel["z"])},
+        count_steps=client_steps is None,
+    )
+
+
+def _handle_phone_fall_alert(impact_mag: Any) -> Optional[Dict[str, Any]]:
+    """Start SOS verification for a valid, threshold-level client fall alert."""
+    try:
+        magnitude = float(impact_mag)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(magnitude) or magnitude < pipeline.step_counter.fall_impact_threshold:
+        return None
+    sos_state = pipeline.handle_fall_or_sos(
+        trigger_reason="Cảm biến điện thoại phát hiện va đập nghi té ngã",
+        gps=caregiver_state.get("latest_location"),
+        force_escalate=False,
+    )
+    alert_router.route_alert(
+        caregiver_state["alerts"],
+        alert_type="FALL_SUSPECTED",
+        message="Phát hiện va đập mạnh từ điện thoại — đang xác minh an toàn.",
+        severity="CRITICAL",
+        source="phone_sensor",
+        is_demo=bool(caregiver_state.get("is_demo_data", True)),
+        notifier=None,
+    )
+    return sos_state
+
+
+def _position_xy(position: Optional[Dict[str, Any]]) -> Optional[Tuple[float, float]]:
+    """Normalize localizer result to the coordinate pair expected by drift checks."""
+    if not position or position.get("confidence") in (None, "none"):
+        return None
+    point = position.get("position_m")
+    if point is None and position.get("x_m") is not None and position.get("y_m") is not None:
+        point = (position["x_m"], position["y_m"])
+    if not isinstance(point, (tuple, list)) or len(point) != 2:
+        return None
+    try:
+        x, y = float(point[0]), float(point[1])
+    except (TypeError, ValueError):
+        return None
+    return (x, y) if math.isfinite(x) and math.isfinite(y) else None
 
 
 @app.get("/health")
@@ -684,8 +750,13 @@ async def remind_medicine(req: MedicineRemindRequest) -> Dict[str, Any]:
     voice_msg = f"Đến giờ uống thuốc {req.medicine_name} rồi."
     msg = f"[Nhắc uống thuốc] Đã phát lệnh nhắc ({req.medicine_name}) ra loa/camera."
     pipeline.tts.speak(voice_msg)
-    caregiver_state["alerts"].append(
-        {"time": datetime.now().strftime("%H:%M:%S"), "level": "safe", "message": msg}
+    alert_router.route_alert(
+        caregiver_state["alerts"],
+        alert_type="MED_REMINDER",
+        message=msg,
+        severity="INFO",
+        source="medicine_reminder",
+        is_demo=bool(caregiver_state.get("is_demo_data", True)),
     )
     event_logger.log_event(
         channel="/api/v1/medicine/remind",
@@ -1440,11 +1511,7 @@ async def websocket_phone_camera(websocket: WebSocket):
                     except Exception:
                         pos = None
 
-                    user_xy = (
-                        pos.get("position_m") or (pos.get("x_m"), pos.get("y_m"))
-                        if pos and pos.get("confidence") not in (None, "none")
-                        else None
-                    )
+                    user_xy = _position_xy(pos)
                     if user_xy is not None:
                         try:
                             drift = pipeline.drift_detector.check_drift(detected_objects=objects, user_position=user_xy)
@@ -1648,7 +1715,10 @@ async def get_phone_client_page():
 
     phone_path = WEB_DIR / "phone_client.html"
     if phone_path.exists():
-        return HTMLResponse(phone_path.read_text(encoding="utf-8"))
+        return HTMLResponse(
+            phone_path.read_text(encoding="utf-8"),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
     return HTMLResponse("<h1>Chưa tìm thấy web_caregiver/phone_client.html</h1>", status_code=404)
 
 
@@ -1694,6 +1764,7 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                         dead.add(db)
                 dashboard_feed_sockets.difference_update(dead)
 
+
             elif "text" in msg and msg["text"]:
                 text_data = msg["text"]
                 handled_search = False
@@ -1703,17 +1774,13 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                     if p_type == "SET_MODE":
                         _phone_ai_mode = parsed.get("mode", "auto")
                     elif p_type == "VOICE_SEARCH_OBJECT":
-                        _active_search_target = parsed.get("target")
-                        _search_session_id += 1
-                        unified_ai.reset_search_state()
+                        _set_search_target(parsed.get("target"))
                         handled_search = True
                         await _broadcast_phone_dashboard(
                             {"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}
                         )
                     elif p_type == "CANCEL_SEARCH":
-                        _active_search_target = None
-                        _search_session_id += 1
-                        unified_ai.reset_search_state()
+                        _set_search_target(None)
                         handled_search = True
                         await _broadcast_phone_dashboard({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
                     elif p_type in ("GPS", "REAL_ADDRESS") and parsed.get("lat") is not None and parsed.get("lng") is not None:
@@ -1731,38 +1798,16 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                     elif p_type == "TELEMETRY":
                         _mark_device_freshness("sensor")
                         client_steps = parsed.get("steps")
-                        if client_steps is not None:
-                            pipeline.step_counter.total_steps = max(pipeline.step_counter.total_steps, int(client_steps))
-                            caregiver_state["latest_lifestyle"]["steps"] = pipeline.step_counter.total_steps
-                            caregiver_state["lifestyle_history_7d"][-1]["steps"] = pipeline.step_counter.total_steps
-
-                        accel = parsed.get("accel") or {}
-                        ax = accel.get("x")
-                        ay = accel.get("y")
-                        az = accel.get("z")
-                        if ax is not None and ay is not None and az is not None:
-                            sensor_resp = process_sensor_message({"ax": float(ax), "ay": float(ay), "az": float(az)})
+                        sensor_resp = _apply_phone_telemetry(client_steps, parsed.get("accel"))
+                        if sensor_resp is not None:
                             if sensor_resp.get("event") in ("SOS_VERIFY", "STEP_UPDATE"):
                                 await broadcast_dashboard_update()
                     elif p_type == "FALL_ALERT":
                         _mark_device_freshness("sensor")
                         accel = parsed.get("accel") or {}
                         impact_mag = float(parsed.get("impact") or accel.get("mag") or 25.0)
-                        if math.isfinite(impact_mag) and impact_mag >= pipeline.step_counter.fall_impact_threshold:
-                            sos_state = pipeline.handle_fall_or_sos(
-                                trigger_reason="Cảm biến điện thoại phát hiện va đập nghi té ngã",
-                                gps=caregiver_state.get("latest_location"),
-                                force_escalate=False,
-                            )
-                            alert_router.route_alert(
-                                caregiver_state["alerts"],
-                                alert_type="FALL_SUSPECTED",
-                                message="Phát hiện va đập mạnh từ điện thoại — đang xác minh an toàn.",
-                                severity="CRITICAL",
-                                source="phone_sensor",
-                                is_demo=bool(caregiver_state.get("is_demo_data", True)),
-                                notifier=None,
-                            )
+                        sos_state = _handle_phone_fall_alert(impact_mag)
+                        if sos_state is not None:
                             await broadcast_dashboard_update()
                 except Exception:
                     pass
@@ -1825,16 +1870,13 @@ async def ws_dashboard_feed_endpoint(websocket: WebSocket):
                     _phone_ai_mode = cmd.get("mode", "auto")
                     continue
                 if c_type == "VOICE_SEARCH_OBJECT":
-                    _active_search_target = cmd.get("target")
-                    _search_session_id += 1
-                    unified_ai.reset_search_state()
+                    _set_search_target(cmd.get("target"))
                     await _broadcast_phone_dashboard(
                         {"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}
                     )
                     continue
                 if c_type == "CANCEL_SEARCH":
-                    _active_search_target = None
-                    _search_session_id += 1
+                    _set_search_target(None)
                     await _broadcast_phone_dashboard({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
                     continue
 

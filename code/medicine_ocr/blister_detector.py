@@ -135,8 +135,19 @@ class BlisterPackDetector:
             return []
 
         clusters = self._find_pill_clusters(frame_bgr)
+        hand_boxes = hand_boxes or []
+        face_boxes = face_boxes or []
+        candidates: List[Tuple[bool, int, Tuple[int, int, int, int]]] = []
+        for pill_count, box in clusters:
+            if any(_iou(box, face) >= 0.15 for face in face_boxes):
+                continue
+            overlaps_hand = any(_iou(box, hand) >= 0.05 for hand in hand_boxes)
+            candidates.append((overlaps_hand, pill_count, box))
+
+        # Prefer boxes associated with a hand, then larger pill clusters.
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
         unique_boxes: List[Tuple[int, int, int, int]] = []
-        for _, box in clusters:
+        for _, _, box in candidates:
             if any(_iou(box, ub) > 0.55 for ub in unique_boxes):
                 continue
             unique_boxes.append(box)

@@ -129,6 +129,8 @@ def validate_lifestyle_dataframe(df: pd.DataFrame, source_name: str = "csv") -> 
         raise ValueError(f"Dữ liệu lối sống không hợp lệ: {preview}{more}")
 
     cleaned["is_anomaly"] = anom_values
+    for col in ("distance_km", "steps", "max_inactive_min", "med_adherence_rate"):
+        cleaned[col] = pd.to_numeric(cleaned[col], errors="raise")
     cleaned["wakeup_time"] = cleaned["wakeup_time"].astype(str).str.strip()
     cleaned["sleep_time"] = cleaned["sleep_time"].astype(str).str.strip()
     cleaned["date"] = cleaned["date"].astype(str).str.strip()
@@ -201,7 +203,7 @@ def generate_30d_lifestyle_dataset(
     """
     Sinh dữ liệu lối sống 30 ngày có thể tái lập hoàn toàn (30 dòng dữ liệu, đúng 8 cột).
     Bao gồm ngày thường, biến thiên cuối tuần, thức dậy hơi trễ trong ngưỡng grace,
-    nghỉ ngơi khi sạc pin, và 3 ngày bất thường thực sự.
+    nghỉ ngơi khi sạc pin, và 2 ngày bất thường thực sự.
     """
     cfg = baseline_config or load_baseline_config()
     typical_wake_min = LifestyleMonitor._time_to_minutes(cfg.get("typical_wakeup_time", "06:30"))

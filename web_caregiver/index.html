@@ -425,11 +425,16 @@
               <strong id="dispPitch" class="kpi-value">Thẳng đứng (0°)</strong>
               <span id="dispOrientation" class="kpi-sub">Heading: 0°</span>
             </div>
-            <div class="card kpi-card">
-              <span class="kpi-label">Mở giao diện Điện thoại</span>
-              <a href="/phone" target="_blank" rel="noopener" class="btn btn-primary btn-sm" style="margin-top:6px;">Mở /phone</a>
-              <span class="kpi-sub">Truyền Camera, GPS &amp; Cảm biến</span>
+          </div>
+
+          <div class="phone-connect-card" aria-labelledby="phoneConnectTitle">
+            <div>
+              <h3 id="phoneConnectTitle">Kết nối điện thoại nhanh</h3>
+              <p class="card-desc">Quét mã QR bằng điện thoại đang cùng mạng Wi-Fi để mở camera và cảm biến.</p>
+              <a id="phoneClientLink" href="/phone" target="_blank" rel="noopener" class="btn btn-primary btn-sm">Mở giao diện điện thoại</a>
+              <p id="phoneClientAddress" class="phone-client-address"></p>
             </div>
+            <img id="phoneClientQr" class="phone-client-qr" alt="Mã QR mở giao diện điện thoại EchoCaree" width="176" height="176" loading="lazy" />
           </div>
 
           <div id="cameraResultBox" class="camera-result-box scroll-box" style="margin-top:12px;">Đang chờ luồng camera &amp; dữ liệu từ điện thoại (/phone)...</div>
@@ -471,7 +476,7 @@
   </main>
 
   <script src="./phone_feed.js?v=20261127"></script>
-  <script src="./app.js?v=20261127"></script>
+  <script src="./app.js?v=20261128"></script>
 </body>
 
 </html>

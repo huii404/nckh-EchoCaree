@@ -5,6 +5,24 @@
 > **Trạng thái hiện tại: Prototype tích hợp các core mã nguồn mở; mức độ kiểm chứng khác nhau giữa các phân hệ.**
 > Có trọng số model và bộ kiểm thử phần mềm, nhưng dữ liệu huấn luyện/đánh giá hiện vẫn có dữ liệu tổng hợp, nhiễu hoặc lỗi; kết quả test tự động không chứng minh độ chính xác ngoài thực tế. Xem [phạm vi demo 30/11](./docs/diagrams/06_pham_vi_demo_30_11.md) và [báo cáo sơ bộ](./docs/bao_cao_so_bo_danh_gia_tinh_trung_lap_va_huong_doi_moi.md).
 
+> **Rà soát hồi quy 27/11/2026:** Các bộ quality, vision/OCR, lifestyle/map/SOS và frontend đạt 35/35. Nhóm lớp server/geo độc lập đạt 10 pass, 1 skip (kiểm tra native C++ cần rebuild DLL). Hai kiểm tra phụ thuộc khởi động HTTP app và worker loop chưa xác minh do treo trong môi trường sandbox; xem [báo cáo chi tiết](./tests/bao_cao_ra_soat.md). Các thay đổi mã nguồn và tests hiện là working tree, chưa commit.
+
+> Tab **Camera AI** trên dashboard có mã QR mở giao diện điện thoại tại `/phone` trên cùng địa chỉ server; quét bằng điện thoại cùng mạng Wi-Fi. QR được tải từ QuickChart, vì vậy nếu mạng không truy cập được dịch vụ thì có thể dùng URL hiển thị bên dưới QR.
+
+> **Lưu ý camera trên iPhone:** Camera trình duyệt yêu cầu HTTPS (ngoại lệ là `localhost` trên chính thiết bị). Nếu dashboard đang mở qua `http://<IP-LAN>:8000`, Safari sẽ không cung cấp `getUserMedia`; giao diện điện thoại hiện giải thích điều kiện này. Dùng HTTPS trên LAN để bật camera.
+
+> Giao diện điện thoại chạy mode **Tự Động** duy nhất. GPS theo dõi liên tục khi trang mở và quyền vị trí được cấp; cả Camera và Geolocation của trình duyệt cần secure context.
+
+### Chạy điện thoại qua HTTPS Tunnel
+
+Trên Windows, chạy helper để mở FastAPI cục bộ và tạo URL HTTPS tạm cho điện thoại:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\start_phone_tunnel.ps1
+```
+
+Nhập `PUBLIC` khi được hỏi, sau đó mở Dashboard bằng URL được in ra; QR trong tab Camera AI sẽ dùng cùng host HTTPS. Nhấn `Ctrl+C` để dừng tunnel (và FastAPI nếu helper tự khởi động server). **Quick Tunnel công khai ứng dụng cho bất kỳ ai có URL**; chỉ dùng dữ liệu mẫu, không nhập hồ sơ thật.
+
 ---
 
 ## 1. Bảng Trạng thái Các Phân hệ Hiện tại

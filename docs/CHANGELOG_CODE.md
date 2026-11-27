@@ -1,5 +1,14 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
+## Ngày 2026-11-28 (QR kết nối giao diện điện thoại)
+- **[Codex] | 2026-11-28 16:00:** Bổ sung QR/link động tới `/phone` từ host hiện tại tại `web_caregiver/index.html`, `web_caregiver/app.js`, `web_caregiver/styles.css`; ghi chú fallback URL và cập nhật sơ đồ kết nối, README, tài liệu kỹ thuật cùng test frontend. QR render qua QuickChart khi có Internet.
+- **[Codex] | 2026-11-28 16:35:** Xử lý lỗi mở camera trên `web_caregiver/phone_client.html`: kiểm tra hỗ trợ `navigator.mediaDevices.getUserMedia` trước khi gọi và giải thích rõ yêu cầu HTTPS/localhost; thêm regression check trong `tests/test_bugs_frontend_contracts.py`.
+- **[Codex] | 2026-11-28 17:00:** Hiển thị cảnh báo secure-context ngay khi tải trang phone, giữ nút camera hoạt động để tương thích môi trường cấp `getUserMedia`; thêm assertion regression cho banner khởi động (`tests/test_bugs_frontend_contracts.py`).
+- **[Codex] | 2026-11-28 17:40:** Gỡ chọn mode Tiền/Thuốc, ép WebSocket khởi động mode `auto`; bỏ nút GPS thủ công và tự theo dõi bằng `watchPosition`, gửi lại vị trí gần nhất khi WebSocket kết nối lại. Thêm regression checks trong `tests/test_bugs_frontend_contracts.py`.
+- **[Codex] | 2026-11-28 17:55:** Đặt `Cache-Control: no-store` cho `/phone` để trình duyệt luôn nhận bản mới; cập nhật cảnh báo secure-context/GPS trong tài liệu. Đã xác định `tools/cloudflared.exe` là Cloudflare Tunnel; chưa khởi chạy Quick Tunnel vì URL công khai cho phép người có link truy cập server.
+- **[Codex] | 2026-11-28 18:10:** Tạo `tools/start_phone_tunnel.ps1` để chạy FastAPI loopback nếu cần, tạo URL HTTPS Quick Tunnel, in link Dashboard/phone, xác nhận `PUBLIC` trước khi expose và dọn tiến trình khi Ctrl+C. Cập nhật hướng dẫn ở README, `plan.md`, tài liệu kỹ thuật và sơ đồ kết nối.
+- **[Codex] | 2026-11-28 18:18:** Lưu script tunnel với UTF-8 BOM để Windows PowerShell đọc đúng chuỗi tiếng Việt; khởi chạy helper thành công và lấy URL HTTPS tạm.
+
 ## Ngày 2026-11-27 (Rà soát mã nguồn toàn dự án)
 - **[Codex] | 2026-11-27 00:00:** Tạo `tests/` gồm test hồi quy nhẹ, hướng dẫn, checklist và báo cáo rà soát tĩnh; xóa bản helper địa lý trùng trong `code/api/server.py` sau khi xác minh module `api/medical_geo.py` đang được dùng. Rà soát lại test imports. Không chạy test.
 
@@ -145,3 +154,7 @@
 - **[Đức Huy / AI] | 2026-11-20 21:28:** Xóa các phân hệ không phù hợp (nhịp tim, huyết áp, tiếng ho, smartwatch: `code/audio_health/`, `code/smartwatch_vitals/`, 7 file `docs/` cũ); tạo `quy_tac_lam_viec.md`, `.gitignore`, `code/lifestyle_tracker/activity_monitor.py`, `docs/chat_logs/2026-11-20_chuyen_huong_loi_song.md`; chốt 6 repo GitHub Core và đồng bộ toàn bộ tài liệu + `tree.txt`.
 
 - **[Codex] | 2026-11-27:** Sửa một số lỗi an toàn dữ liệu, xử lý đầu vào biên, trạng thái SOS, đồng bộ frontend/backend và giới hạn bộ nhớ; cập nhật tests/bao_cao_ra_soat.md theo kết quả chạy thực tế. Chưa nghiệm thu các suite bug/benchmark còn test assertion cũ hoặc bị treo.
+
+## Ngày 2026-11-27 (Regression fixes và kiểm chứng)
+- **[Codex] | 2026-11-27 23:20:** Sửa các regression đã xác nhận trong code/api/server.py, code/map_vision/, code/lifestyle_tracker/, code/medicine_ocr/blister_detector.py, code/api/cpp_core.py, code/api/echocaree_core.cpp, code/evaluation/run_benchmarks.py và 	rain_data/scripts/; điều chỉnh các 	ests/test_bugs_*.py từ kỳ vọng lỗi cũ sang hành vi mong đợi. .venv: quality/vision/lifestyle/frontend đạt 35/35; nhóm class server/geo 10 pass, 1 skip do DLL cũ. Một số server HTTP/worker tests chưa xác minh vì treo sandbox; benchmark chưa đo lại. Cập nhật 	ests/bao_cao_ra_soat.md, README.md, y_tuong_vide_coding_chi_tiet.md, sơ đồ kiến trúc và chat log.
+

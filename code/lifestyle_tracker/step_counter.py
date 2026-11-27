@@ -151,6 +151,7 @@ class PhoneSensorStepCounter:
         az: float,
         timestamp_sec: Optional[float] = None,
         unit: Optional[str] = None,
+        count_steps: bool = True,
     ) -> Dict[str, Any]:
         """Xử lý từng mẫu gia tốc (ax, ay, az) theo thời gian thực."""
         raw_unit = unit if unit is not None else self.unit
@@ -217,14 +218,11 @@ class PhoneSensorStepCounter:
         is_impact_spike = raw_mag >= self.fall_impact_threshold
 
         if is_impact_spike:
-            if self._impact_candidate_ts is None:
-                self._impact_candidate_ts = now_ts
-                self._impact_still_samples = 0
-                self._post_impact_active_samples = 0
-            elif (now_ts - self._impact_candidate_ts) > self.fall_max_window_sec:
-                self._impact_candidate_ts = now_ts
-                self._impact_still_samples = 0
-                self._post_impact_active_samples = 0
+            # A later impact starts a fresh confirmation window; never reuse an
+            # earlier candidate's elapsed time after another movement/impact.
+            self._impact_candidate_ts = now_ts
+            self._impact_still_samples = 0
+            self._post_impact_active_samples = 0
             activity_state = "IMPACT_CANDIDATE"
         elif self._impact_candidate_ts is not None:
             elapsed_since_impact = now_ts - self._impact_candidate_ts
@@ -267,6 +265,8 @@ class PhoneSensorStepCounter:
         enough_gap = self._last_step_ts is None or (now_ts - self._last_step_ts) >= self.min_step_interval_sec
         step_detected = False
         if (
+            count_steps
+            and
             not is_impact_spike
             and filt_mag >= dyn_peak
             and prominence_ok

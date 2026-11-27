@@ -373,40 +373,32 @@ console.log(JSON.stringify({
 
         result = _run_node_vm(self.node_exe, harness)
 
-        # Scenario A (step peak 1.5s earlier): 5 consecutive 60Hz impact samples emit 5 unthrottled alerts + 5 TTS calls.
+        # Scenario A (step peak 1.5s earlier): repeated impacts should be rate-limited to one alert and one prompt.
         flood = result["floodAfterPriorStep"]
         self.assertEqual(
             flood["fallAlerts"],
-            5,
-            f"Actual (buggy): 5 FALL_ALERT WS messages emitted at 60Hz (expected 1 throttled alert). Got: {flood}",
+            1,
+            f"Repeated fall samples should produce one throttled alert. Got: {flood}",
         )
         self.assertEqual(
             flood["spokenCount"],
-            5,
-            f"Actual (buggy): 5 speakPhoneVi() calls fired at 60Hz (expected 1). Got: {flood}",
+            1,
+            f"Repeated fall samples should produce one spoken alert. Got: {flood}",
         )
         self.assertEqual(flood["lastStepTime"], 500)
 
-        # Scenario B (impact from ARMED standstill): step detector sets lastStepTime = now on the impact itself,
-        # which makes (now - lastStepTime) === 0 <= 1000 and drops FALL_ALERT completely (0 instead of 1).
+        # Scenario B (impact from ARMED standstill) should also emit the fall event.
         suppressed = result["suppressedFromStandstill"]
         self.assertEqual(
             suppressed["fallAlerts"],
-            0,
-            f"Actual (buggy): standstill impact updates lastStepTime=2000 and suppresses FALL_ALERT (expected 1). Got: {suppressed}",
+            1,
+            f"A standstill impact should emit a fall alert. Got: {suppressed}",
         )
 
     def test_f4_phone_client_dual_step_counting_payload_and_portrait_aspect_output(self):
         """F4: Client counts totalSteps++ AND sends raw accel in TELEMETRY; portrait 360x640 -> 270x480."""
         server_src = SERVER_PY.read_text(encoding="utf-8")
-        self.assertIn(
-            "pipeline.step_counter.total_steps = max(pipeline.step_counter.total_steps, int(client_steps))",
-            server_src,
-        )
-        self.assertIn(
-            'process_sensor_message({"ax": float(ax), "ay": float(ay), "az": float(az)})',
-            server_src,
-        )
+        self.assertIn("count_steps=client_steps is None", server_src)
 
         harness = r"""
 const vm = require("vm");
@@ -586,13 +578,43 @@ console.log(JSON.stringify({
         result = _run_node_vm(self.node_exe, harness)
         self.assertEqual(
             result["spokenDelta"],
-            0,
-            f"Actual (buggy): MED_REMINDER silently dropped, spoken unchanged (expected >= 1 TTS prompt). Got: {result}",
+            1,
+            f"MED_REMINDER should speak a prompt. Got: {result}",
         )
-        self.assertFalse(
+        self.assertTrue(
             result["logChanged"],
-            f"Actual (buggy): MED_REMINDER did not update logBox (expected reminder log entry). Got: {result}",
+            f"MED_REMINDER should update the reminder log. Got: {result}",
         )
+
+    def test_f6_camera_tab_has_phone_qr_and_current_host_url(self):
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        app_js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+        css = (WEB_DIR / "styles.css").read_text(encoding="utf-8")
+        self.assertIn('id="phoneClientQr"', html)
+        self.assertIn('id="phoneClientLink"', html)
+        self.assertIn('new URL("/phone", window.location.href)', app_js)
+        self.assertIn("https://quickchart.io/qr", app_js)
+        self.assertIn("phone-connect-card", css)
+
+    def test_f7_phone_camera_handles_missing_media_devices(self):
+        phone_src = PHONE_CLIENT_HTML.read_text(encoding="utf-8")
+        self.assertIn('id="cameraAccessNotice"', phone_src)
+        self.assertIn('if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function")', phone_src)
+        self.assertIn("Mở bằng HTTPS hoặc localhost trên cùng thiết bị.", phone_src)
+        self.assertIn("const initialCameraIssue = getCameraAccessIssue();", phone_src)
+        self.assertIn('role="status" aria-live="polite"', phone_src)
+
+    def test_f8_phone_ui_defaults_auto_and_tracks_gps_without_button(self):
+        phone_src = PHONE_CLIENT_HTML.read_text(encoding="utf-8")
+        self.assertNotIn('id="tabModeCurrency"', phone_src)
+        self.assertNotIn('id="tabModeMedicine"', phone_src)
+        self.assertNotIn("function setAiMode(", phone_src)
+        self.assertIn('ws.send(JSON.stringify({ type: "SET_MODE", mode: "auto" }));', phone_src)
+        self.assertNotIn('id="btnForceGps"', phone_src)
+        self.assertIn("navigator.geolocation.watchPosition(", phone_src)
+        self.assertIn("startRealGpsTracking();", phone_src)
+        self.assertIn("latestGpsPayload = { type: \"GPS\", lat, lng, accuracy: acc };", phone_src)
+        self.assertIn("window.isSecureContext === false", phone_src)
 
 
 if __name__ == "__main__":

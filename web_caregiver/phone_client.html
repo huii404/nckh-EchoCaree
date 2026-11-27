@@ -114,6 +114,21 @@
       border: 1px solid #202c42;
     }
 
+    .camera-access-notice {
+      padding: 10px 12px;
+      border: 1px solid #f59e0b;
+      border-radius: 8px;
+      background: #451a03;
+      color: #fde68a;
+      font-size: 0.82rem;
+      line-height: 1.4;
+    }
+
+    .btn-main:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
     .btn-main {
       padding: 12px;
       border-radius: 8px;
@@ -295,13 +310,6 @@
     CẢNH BÁO TÉ NGÃ KHẨN CẤP - ĐÃ GỬI TÍN HIỆU SOS
   </div>
 
-  <!-- Chọn chế độ hoạt động AI -->
-  <div class="mode-tabs">
-    <button id="tabModeAuto" class="tab-btn active" onclick="setAiMode('auto')">Tự Động</button>
-    <button id="tabModeCurrency" class="tab-btn" onclick="setAiMode('currency')">Quét Tiền VNĐ</button>
-    <button id="tabModeMedicine" class="tab-btn" onclick="setAiMode('medicine')">Quét Thuốc</button>
-  </div>
-
   <!-- Khung Camera điện thoại -->
   <div class="camera-card">
     <video id="phoneVideo" autoplay playsinline muted></video>
@@ -310,7 +318,8 @@
       <span id="streamFps">FPS: 0</span> • <span id="cameraState">Camera Tắt</span>
     </div>
   </div>
-  <button id="btnToggleCam" class="btn-main">Bật Camera</button>
+  <div id="cameraAccessNotice" class="camera-access-notice" role="status" aria-live="polite" hidden></div>
+    <button id="btnToggleCam" class="btn-main">Bật Camera</button>
 
   <!-- Khối Dẫn Hướng & Tìm Kiếm Đồ Vật Bằng Giọng Nói -->
   <div class="guide-card">
@@ -332,10 +341,7 @@
     </div>
   </div>
 
-  <div class="btn-grid">
-    <button id="btnEnableSensors" class="btn-sub">Bật Cảm Biến Góc Nghiêng</button>
-    <button id="btnForceGps" class="btn-sub">Cập Nhật Vị Trí GPS</button>
-  </div>
+  <p class="sensor-status-note">Cảm biến và vị trí được cập nhật tự động khi trình duyệt cấp quyền.</p>
 
   <!-- Bảng Thông Số Cảm Biến Phần Cứng Thật -->
   <div class="hud-grid">
@@ -381,23 +387,9 @@
     let ws = null;
     const connBadge = document.getElementById("connBadge");
 
-    let currentAiMode = "auto";
-    function setAiMode(mode) {
-      currentAiMode = mode;
-      document.getElementById("tabModeAuto").className = "tab-btn" + (mode === "auto" ? " active" : "");
-      document.getElementById("tabModeCurrency").className = "tab-btn" + (mode === "currency" ? " active" : "");
-      document.getElementById("tabModeMedicine").className = "tab-btn" + (mode === "medicine" ? " active" : "");
-
-      const modeNames = { "auto": "Tự Động (Dẫn Đường)", "currency": "Quét Tiền VNĐ", "medicine": "Quét Thuốc" };
-      log(`Đã chuyển chế độ: ${modeNames[mode] || mode}`);
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "SET_MODE", mode: mode }));
-      }
-      speakPhoneVi(`Chế độ ${modeNames[mode] || mode}`);
-    }
-
     let lastProximityAlertTime = 0;
     let lastCurrencyAnnounceTime = 0;
+    let latestGpsPayload = null;
 
     function connectWs() {
       ws = new WebSocket(wsUrl);
@@ -407,9 +399,8 @@
         connBadge.textContent = "Đã Kết Nối";
         connBadge.className = "badge badge-online";
         log("WebSocket đã kết nối máy chủ EchoCare.");
-        if (currentAiMode !== "auto") {
-          ws.send(JSON.stringify({ type: "SET_MODE", mode: currentAiMode }));
-        }
+        ws.send(JSON.stringify({ type: "SET_MODE", mode: "auto" }));
+        if (latestGpsPayload) ws.send(JSON.stringify(latestGpsPayload));
       };
 
       ws.onclose = () => {
@@ -684,6 +675,24 @@
     const btnToggleCam = document.getElementById("btnToggleCam");
     const streamFpsEl = document.getElementById("streamFps");
     const cameraStateEl = document.getElementById("cameraState");
+    const cameraAccessNotice = document.getElementById("cameraAccessNotice");
+
+    function getCameraAccessIssue() {
+      if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function") return "";
+      const hostname = typeof window !== "undefined" && window.location ? window.location.hostname : "";
+      const secureHost = ["localhost", "127.0.0.1", "::1"].includes(hostname);
+      return secureHost
+        ? "Trình duyệt này không hỗ trợ mở camera. Hãy thử Safari hoặc Chrome mới hơn."
+        : "Trình duyệt chặn camera trên HTTP ở địa chỉ mạng. Mở bằng HTTPS hoặc localhost trên cùng thiết bị.";
+    }
+
+    const initialCameraIssue = getCameraAccessIssue();
+    if (initialCameraIssue) {
+      cameraAccessNotice.textContent = initialCameraIssue;
+      cameraAccessNotice.hidden = false;
+      cameraStateEl.textContent = "Cần HTTPS để mở Camera";
+      log(initialCameraIssue);
+    }
 
     let isStreaming = false;
     let isSendingFrame = false;
@@ -696,6 +705,14 @@
       startSensors(true);
       if (!isStreaming) {
         try {
+          const mediaDevices = navigator.mediaDevices;
+          if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
+            const cameraIssue = getCameraAccessIssue();
+            cameraStateEl.textContent = "Cần HTTPS để mở Camera";
+            log(cameraIssue);
+            alert(cameraIssue);
+            return;
+          }
           const stream = await navigator.mediaDevices.getUserMedia({
             video: {
               facingMode: { ideal: "environment" },
@@ -834,11 +851,6 @@
       log(`Bấm test +1 bước: tổng ${totalSteps}`);
     });
 
-    document.getElementById("btnEnableSensors").addEventListener("click", () => {
-      getAudioCtx();
-      startSensors(true);
-    });
-
     function startSensors(userClicked = false) {
       if (userClicked && typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
         DeviceMotionEvent.requestPermission().then(state => {
@@ -961,34 +973,51 @@
       sendTelemetryNow();
     }, 100);
 
-    // 7. CẬP NHẬT GPS THỰC TẾ
-    document.getElementById("btnForceGps").addEventListener("click", () => {
-      getAudioCtx();
-      if (!navigator.geolocation) {
-        log("Trình duyệt không hỗ trợ Geolocation.");
+    // 7. Theo dõi GPS thật liên tục khi trang được mở và quyền vị trí được cấp.
+    function startRealGpsTracking() {
+      const gpsEl = document.getElementById("valGps");
+      const gpsSubEl = document.getElementById("valGpsSub");
+      if (typeof window !== "undefined" && window.isSecureContext === false) {
+        gpsSubEl.textContent = "GPS trên trình duyệt cần HTTPS hoặc localhost";
+        log("Không thể theo dõi GPS qua HTTP LAN; mở bằng HTTPS để cấp quyền vị trí.");
         return;
       }
-      log("Đang lấy tọa độ GPS thực tế...");
-      navigator.geolocation.getCurrentPosition(
+      if (!navigator.geolocation || typeof navigator.geolocation.watchPosition !== "function") {
+        gpsSubEl.textContent = "Trình duyệt chưa hỗ trợ GPS hoặc cần HTTPS";
+        log("Không thể theo dõi GPS: trình duyệt không cung cấp Geolocation trong ngữ cảnh hiện tại.");
+        return;
+      }
+
+      gpsSubEl.textContent = "Đang chờ quyền vị trí và tín hiệu GPS...";
+      navigator.geolocation.watchPosition(
         (pos) => {
           const lat = pos.coords.latitude;
           const lng = pos.coords.longitude;
           const acc = pos.coords.accuracy;
-          document.getElementById("valGps").textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-          document.getElementById("valGpsSub").textContent = `Độ chính xác: ±${acc.toFixed(0)}m`;
-          log(`GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${acc.toFixed(0)}m)`);
-          speakPhoneVi("Đã cập nhật tọa độ GPS");
+          gpsEl.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+          gpsSubEl.textContent = `Đang theo dõi • Sai số ±${acc.toFixed(0)}m`;
+          log(`GPS cập nhật: ${lat.toFixed(5)}, ${lng.toFixed(5)} (±${acc.toFixed(0)}m)`);
+          latestGpsPayload = { type: "GPS", lat, lng, accuracy: acc };
           if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "GPS", lat: lat, lng: lng, accuracy: acc }));
+            ws.send(JSON.stringify(latestGpsPayload));
           }
         },
         (err) => {
-          log("Lỗi GPS: " + err.message);
-          alert("Lỗi GPS: " + err.message);
+          const secureContext = typeof window === "undefined" || window.isSecureContext !== false;
+          const message = !secureContext
+            ? "GPS trên trình duyệt cần HTTPS hoặc localhost."
+            : err.code === 1
+              ? "Quyền vị trí bị từ chối. Hãy bật Location cho trang này."
+              : `Chưa lấy được GPS: ${err.message}`;
+          gpsSubEl.textContent = message;
+          log(message);
         },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 2000 }
       );
-    });
+      log("Đã bật tự động theo dõi vị trí; cấp quyền Location nếu trình duyệt hỏi.");
+    }
+
+    startRealGpsTracking();
 
   </script>
 </body>

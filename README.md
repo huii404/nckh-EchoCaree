@@ -63,17 +63,7 @@ Sau đó mở trình duyệt tại `http://127.0.0.1:8000/`.
 
 ---
 
-## 3. Cấu trúc Thư mục Chính & Tài liệu
-
-- `code/`: Mã nguồn Python Core (`main_pipeline.py`, `context_brain/`, `api/`, `map_vision/`, `medicine_ocr/`, `lifestyle_tracker/`, `voice_io/`, `sos_engine/`, `evaluation/`).
-- `web_caregiver/`: Giao diện Web Dashboard cho Người giám hộ (`index.html`, `styles.css`, `app.js`).
-- `configs/`: Cấu hình mẫu (`medical_profile_sample.json`, `indoor_map_sample.json`).
-- `train_data/`: Cấu trúc dữ liệu huấn luyện và script kiểm định `train_data/scripts/validate_datasets.py` (xem chi tiết tại [docs/03_du_lieu_va_nguon_train_data.md](./docs/03_du_lieu_va_nguon_train_data.md)).
-- `docs/`: Sơ đồ Mermaid (`docs/diagrams/`), review 6 repo core (`docs/repo_reviews/`), nhật ký code ([CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md)) và biên bản trao đổi (`docs/chat_logs/`).
-- [plan.md](./plan.md): Phân công nhiệm vụ nhóm 3 thành viên (Đức Huy, Huyphan, Tuấn Anh).
-- [quy_tac_lam_viec.md](./quy_tac_lam_viec.md): Nội quy làm việc bắt buộc của dự án.
-
-## 4. Giới hạn Bảo mật & Phạm vi Demo
+## 3. Giới hạn Bảo mật & Phạm vi Demo
 
 - Phiên bản hiện tại chỉ phục vụ **nghiên cứu & demo trên mạng cục bộ (`127.0.0.1`)**.
 - API đã có xác thực phiên cục bộ qua SQLite (`/api/v1/auth/*`), nhưng chưa có JWT/OAuth/HTTPS mức production; tuyệt đối **không** nạp hồ sơ y tế thật của bệnh nhân hoặc mở port trực tiếp ra Internet công khai.

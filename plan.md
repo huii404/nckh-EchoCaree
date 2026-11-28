@@ -1,5 +1,84 @@
 # Kế hoạch rà soát và hoàn thiện dự án `nckh-EchoCaree`
 
+## Cây thư mục dự án và các trường hợp file nặng
+
+Cây dưới đây dùng ký hiệu giống lệnh `tree` trên Windows. Các mục ghi `(ví dụ)` là vị trí minh họa cho gói chia sẻ, không có nghĩa thư mục đó đã tồn tại hoặc ZIP đã được tạo.
+
+### 1. Cây thư mục chính của dự án
+
+```text
+nckh-EchoCaree
+├── .gitignore
+├── README.md
+├── plan.md
+├── quy_tac_lam_viec.md
+├── code\                         Mã nguồn Python
+│   ├── api\                      Backend FastAPI
+│   ├── context_brain\            Điều phối ngữ cảnh, tích hợp model
+│   ├── map_vision\               Thị giác, vật cản, khoảng cách
+│   ├── medicine_ocr\             Nhận diện thuốc và OCR
+│   ├── vnd_currency\             Nhận diện tiền VNĐ
+│   ├── voice_io\                 Giọng nói / TTS
+│   ├── sos_engine\               Luồng SOS
+│   └── lifestyle_tracker\        Nhánh mở rộng theo dõi lối sống
+├── configs\                      Cấu hình mẫu (không chứa hồ sơ thật)
+├── docs\                         Tài liệu và sơ đồ dự án
+│   ├── diagrams\
+│   └── CHANGELOG_CODE.md
+├── models\                       Model/trọng số (file nặng, ngoài Git)
+├── tools\                        Script và công cụ; EXE/binary ngoài Git
+├── train_data\                   Dataset (thường nặng, ngoài Git)
+│   ├── raw\                      Dữ liệu gốc
+│   ├── processed\                Dữ liệu đã xử lý
+│   └── scripts\                  Script xử lý/kiểm định (được đưa lên Git)
+├── web_caregiver\                Dashboard web người chăm sóc
+└── runs\                         Kết quả chạy local (không đưa lên Git)
+```
+
+### 2. Đóng gói các thư mục/file nặng để gửi riêng
+
+```text
+Thư mục dự án nckh-EchoCaree
+├── code\                         Mã nguồn                         ──> GitHub
+├── docs\                         Tài liệu                         ──> GitHub
+├── web_caregiver\                Giao diện                        ──> GitHub
+├── configs\                      Cấu hình mẫu                     ──> GitHub
+├── models\                       Trọng số .pt/.pth/.onnx/...       ─┐
+├── train_data\                   Dataset raw/processed lớn         ├─> Nén các nội dung cần gửi
+├── tools\                        EXE/binary lớn (nếu có)            ┘
+└── runs\                         Kết quả chạy local                 (thường không chia sẻ)
+                                                                      │
+                                      (ví dụ) nckh-EchoCaree-assets.zip
+                                                                      │
+                                                                      └──> Gửi qua kho file nhóm
+```
+
+Mã nguồn và hướng dẫn vẫn push lên GitHub. Chỉ đưa vào ZIP những model, dataset hoặc binary cần chia sẻ; không nhất thiết nén toàn bộ `models/`, `train_data/` hay `tools/`. Các script `.py`/`.ps1` cần cho dự án tiếp tục được quản lý bằng Git; chỉ binary nặng trong `tools/` mới thuộc gói gửi riêng.
+
+### 3. Nhận ZIP và khôi phục file vào đúng thư mục dự án
+
+```text
+Nhận nckh-EchoCaree-assets.zip
+└── Kiểm tra nguồn gửi, phiên bản, nội dung và SHA-256
+    ├── Không hợp lệ / không rõ nguồn ──> Dừng, hỏi người gửi
+    └── Hợp lệ: giải nén vào thư mục gốc nckh-EchoCaree\
+        ├── models\                       Model/trọng số trở lại models\
+        ├── train_data\                   Dataset trở lại train_data\
+        └── tools\                        EXE/binary trở lại tools\
+            └── Kiểm tra đường dẫn; chỉ chạy binary khi đã xác minh nguồn
+```
+
+**Quy ước cho nhóm:** `.gitignore` hiện loại ZIP, các định dạng trọng số phổ biến, EXE, dữ liệu `train_data/raw/`, `train_data/processed/` và `runs/` khỏi Git. ZIP nên giữ nguyên đường dẫn tương đối `models/`, `train_data/`, `tools/` để giải nén ngay dưới thư mục gốc dự án. Kèm phiên bản, danh sách file, nguồn/license nếu biết, hướng dẫn và SHA-256. Không đưa secrets, hồ sơ y tế hoặc GPS thật vào ZIP; không chạy EXE không rõ nguồn. Tên ZIP ở trên là ví dụ, nhóm thống nhất nơi lưu rồi ghi link thật khi phát hành.
+
+### Việc cần thống nhất/hoàn tất
+
+- [ ] Nhóm thống nhất dịch vụ/kho lưu trữ ZIP và quyền truy cập cho thành viên.
+- [ ] Chốt manifest mẫu đi kèm ZIP (tên, phiên bản, nguồn/license, danh sách file, SHA-256, hướng dẫn cài/giải nén).
+- [ ] Kiểm kê model/binary hiện cần cho demo, xác nhận đường dẫn đích và người phụ trách cung cấp.
+- [ ] Bổ sung link nhận file và checksum vào tài liệu nhóm/README khi có gói phát hành thật; không ghi link giả hoặc thông tin chưa xác minh.
+
+---
+
 > **Mục tiêu:** Rà soát tính năng, luồng dữ liệu, tài liệu và trải nghiệm demo; phân biệt rõ phần đã triển khai, phần đang mô phỏng và phần chưa kiểm chứng. Đây là kế hoạch công việc, không phải xác nhận rằng các hạng mục đã hoàn thành.
 >
 > **Nguyên tắc:** Tuân thủ [quy_tac_lam_viec.md](./quy_tac_lam_viec.md), bảo vệ dữ liệu cá nhân, ghi nhận thay đổi theo quy định của nhóm và không tuyên bố độ chính xác hoặc khả năng hoạt động thực tế nếu chưa có minh chứng phù hợp.

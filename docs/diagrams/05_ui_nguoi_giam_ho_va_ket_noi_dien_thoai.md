@@ -21,9 +21,9 @@ flowchart LR
 
     subgraph CAREGIVER_UI["3. DASHBOARD NGƯỜI GIÁM HỘ (web_caregiver/ — 4 Tab, bỏ Camera PC)"]
         UI_OVERVIEW["Tab Tổng quan<br/>Ưu tiên cảnh báo, GPS từ điện thoại & Radar y tế 2–5km"]
-        UI_CAM["Tab Camera AI<br/>Nhận luồng video trực tiếp từ /phone, AI HUD Canvas,<br/>Tìm đồ vật bằng giọng nói & Sinh trắc học/Góc nghiêng"]
+        UI_CAM["Tab Camera AI<br/>Nhận luồng video / AI HUD và minimap nhà phủ góc dưới;<br/>Tìm đồ vật bằng giọng nói & Sinh trắc học/Góc nghiêng"]
         UI_MED["Tab Thuốc & Y tế<br/>Quản lý đơn thuốc 2 chiều, lịch sử OCR & hồ sơ dị ứng"]
-        UI_LOGS["Tab Nhật ký & Demo<br/>Log WebSocket JSONL & công cụ diễn tập"]
+        UI_LOGS["Tab Nhật ký<br/>Log WebSocket JSONL & cảnh báo hệ thống"]
     end
 
     CAM -->|"Binary JPEG"| WS_PHONE
@@ -34,6 +34,9 @@ flowchart LR
     WS_PHONE -->|"Latest Frame"| BRAIN
     WS_PHONE -->|"ax, ay, az"| SENSOR
     BRAIN -->|"AI_DETECTION"| WS_FEED
+    MAPCFG["Map JSON đo thực<br/>ECHOCARE_INDOOR_MAP"] --> LOC["Depth metric + IndoorLandmarkLocalizer<br/>cần ≥3 mốc tin cậy"]
+    BRAIN --> LOC
+    LOC -->|"INDOOR_MAP + INDOOR_POSITION"| WS_FEED
     SENSOR --> DB
     DB -->|"DASHBOARD_UPDATE"| WS_CARE
 
@@ -51,3 +54,5 @@ flowchart LR
 - Điện thoại chạy duy nhất mode tự động; trang gửi `SET_MODE: auto` khi WebSocket kết nối. GPS bắt đầu theo dõi tự động bằng `watchPosition` sau khi người dùng cấp quyền; tọa độ mới nhất được gửi lại khi WebSocket kết nối lại.
 - Trên Windows, `tools/start_phone_tunnel.ps1` mở FastAPI loopback nếu cần rồi tạo URL HTTPS tạm bằng `cloudflared.exe`; yêu cầu xác nhận `PUBLIC`, và Ctrl+C sẽ dừng tiến trình do script tạo. Quick Tunnel vẫn công khai server với mọi người có URL.
 - Các endpoint `/ws/camera` và `/ws/sensors` vẫn được giữ trong `server.py` để tương thích ngược với các bài kiểm thử cũ.
+- Minimap tròn phủ góc dưới preview camera trên dashboard. Map JSON chứa tường cố định, kích thước phòng và vị trí khởi đầu; chấm đỏ di chuyển theo bước chân và hướng điện thoại, va chạm với tường phát cảnh báo. Map test có tọa độ tổng hợp; vị trí là ước lượng có sai số tích lũy. Phòng vượt vùng nhìn thì map cuộn theo vị trí.
+- Icon người có chỉ hướng, nút thử bốn hướng và chức năng nạp sơ đồ JSON ở tab Camera AI. Tường là đoạn thẳng liền hoặc đứt; đồ nội thất là hình chữ nhật hoặc tròn, được vẽ theo tọa độ mét. Map nhỏ đứng yên trong khung; map lớn cuộn theo icon.

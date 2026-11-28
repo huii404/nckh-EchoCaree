@@ -3,7 +3,7 @@ Bộ công cụ chuyển đổi & kiểm định bản đồ nhà (Indoor Map Co
 Hỗ trợ:
 - Kiểm tra tính hợp lệ toàn diện của cấu trúc Map JSON (kích thước dương, tọa độ nằm trong phòng, nhãn hợp lệ).
 - Chuyển đổi dữ liệu bảng tính (CSV / Excel format) sang đúng schema JSON của hệ thống.
-- Sinh mẫu bảng tính CSV thân thiện với người dùng để điền trên Excel.
+- Đọc CSV đã ghi theo schema ROOM/LANDMARK/MOVABLE và lưu JSON đã kiểm định.
 """
 
 from __future__ import annotations
@@ -60,8 +60,8 @@ def validate_indoor_map(data: Dict[str, Any]) -> Tuple[bool, List[str]]:
 
     # 3. Kiểm tra static_landmarks (Mốc cố định)
     landmarks = data.get("static_landmarks")
-    if not isinstance(landmarks, list) or len(landmarks) == 0:
-        errors.append("Cần tối thiểu 1 mốc cố định trong danh sách 'static_landmarks'.")
+    if not isinstance(landmarks, list):
+        errors.append("static_landmarks phải là danh sách (có thể rỗng).")
     else:
         for idx, lm in enumerate(landmarks):
             if not isinstance(lm, dict):
@@ -115,6 +115,55 @@ def validate_indoor_map(data: Dict[str, Any]) -> Tuple[bool, List[str]]:
                             errors.append(f"Vật thể số {idx + 1} có tọa độ Y vượt biên phòng.")
                     except (ValueError, TypeError):
                         errors.append(f"Vật thể số {idx + 1} có position_m không phải số thực hữu hạn.")
+
+    initial = data.get("initial_position_m")
+    if initial is not None:
+        try:
+            x, y = map(float, initial)
+            if not (math.isfinite(x) and math.isfinite(y) and 0 <= x <= width and 0 <= y <= length):
+                raise ValueError()
+        except (TypeError, ValueError):
+            errors.append("initial_position_m phải là tọa độ [x, y] hữu hạn trong phòng.")
+
+    walls = data.get("walls", [])
+    if not isinstance(walls, list):
+        errors.append("walls phải là danh sách đoạn tường.")
+    else:
+        for index, wall in enumerate(walls):
+            try:
+                for key in ("from_m", "to_m"):
+                    x, y = map(float, wall[key])
+                    if not (math.isfinite(x) and math.isfinite(y) and 0 <= x <= width and 0 <= y <= length):
+                        raise ValueError()
+                if float(wall.get("thickness_m", 0.12)) <= 0:
+                    raise ValueError()
+                if wall.get("style", "solid") not in ("solid", "dashed"):
+                    raise ValueError()
+            except (TypeError, ValueError, KeyError, AttributeError):
+                errors.append(f"Đoạn tường {index + 1} không hợp lệ.")
+
+    fixtures = data.get("fixtures", [])
+    if not isinstance(fixtures, list):
+        errors.append("fixtures phải là danh sách đồ nội thất cố định.")
+    else:
+        for index, fixture in enumerate(fixtures):
+            try:
+                x, y = map(float, fixture["position_m"])
+                shape = fixture.get("shape", "rect")
+                if shape == "circle":
+                    half_w = half_l = float(fixture["radius_m"])
+                elif shape == "rect":
+                    half_w = float(fixture["width_m"]) / 2
+                    half_l = float(fixture["length_m"]) / 2
+                else:
+                    raise ValueError()
+                if not (all(math.isfinite(v) for v in (x, y, half_w, half_l))
+                        and half_w > 0 and half_l > 0
+                        and half_w <= x <= width - half_w
+                        and half_l <= y <= length - half_l):
+                    raise ValueError()
+            except (TypeError, ValueError, KeyError, AttributeError):
+                errors.append(f"Đồ nội thất {index + 1} không hợp lệ.")
 
     return (len(errors) == 0), errors
 
@@ -200,27 +249,6 @@ def parse_map_from_csv(csv_content: str) -> Dict[str, Any]:
     }
 
     return map_dict
-
-
-def generate_sample_csv_template() -> str:
-    """Sinh chuỗi CSV mẫu có chú thích để người dùng chỉnh sửa trên Excel/Bảng tính."""
-    return (
-        "# ==============================================================================\n"
-        "# BẢNG CẤU HÌNH MỐC PHÒNG CHO NGƯỜI KHIẾM THỊ (MẪU DÙNG CHO EXCEL / CSV)\n"
-        "# ==============================================================================\n"
-        "# Dòng 1 quy định phòng: ROOM, <Tên phòng>, <Chiều rộng mét>, <Chiều dài mét>, <Ghi chú>\n"
-        "ROOM,Phong khach mau (Demo 30/11),5.0,6.0,Phong khach co dien tich 30m2\n"
-        "#\n"
-        "# Các dòng quy định mốc cố định: LANDMARK, <nhãn>, <Tọa độ X (mét)>, <Tọa độ Y (mét)>, <Ghi chú>\n"
-        "# (Nhãn hỗ trợ: door, dining_table, coffee_table, desk, sofa, bed, clock, window, stairs, tv)\n"
-        "LANDMARK,door,2.5,6.0,Cua chinh ra vao\n"
-        "LANDMARK,dining_table,4.0,3.0,Ban an co dinh ben phai\n"
-        "LANDMARK,sofa,1.0,2.5,Ghe sofa sat tuong ben trai\n"
-        "#\n"
-        "# Các dòng quy định vật cản di động (tùy chọn): MOVABLE, <nhãn>, <X>, <Y>, <Ghi chú>\n"
-        "MOVABLE,chair,3.5,3.0,Ghe tua quanh ban an\n"
-        "MOVABLE,fan,1.8,4.0,Quat cay dung\n"
-    )
 
 
 def save_map_to_json(data: Dict[str, Any], target_path: Union[str, Path]) -> Tuple[bool, str]:

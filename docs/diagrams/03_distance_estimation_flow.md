@@ -13,7 +13,7 @@ flowchart TD
 
     F --> G["Tính trung vị (Median) khoảng cách d (mét)"]
     
-    MAP["configs/indoor_map_sample.json<br/>(Kích thước phòng & Mốc: cửa, bàn, ghế)"] --> LOC["IndoorLandmarkLocalizer<br/>(Ước lượng tọa độ & đối chiếu mốc)"]
+    MAP["Bản đồ đo thực qua ECHOCARE_INDOOR_MAP<br/>(không dùng dữ liệu mẫu trong luồng live)"] --> LOC["IndoorLandmarkLocalizer<br/>(Ước lượng tọa độ & đối chiếu mốc)"]
     D --> LOC
     G --> LOC
 

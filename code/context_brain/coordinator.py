@@ -590,7 +590,7 @@ class ContextAwareCoordinator:
                     target_detected = f"{c_label_vi} ({c_dir} - chưa rõ khoảng cách)"
                     voice_prompt = f"Phát hiện {c_label_vi} ở {c_dir}; chưa ước lượng được khoảng cách."
                 else:
-                    voice_prompt = "Lối đi thông thoáng, an toàn."
+                    voice_prompt = "Không ghi nhận được vật cản; chưa thể kết luận lối đi an toàn."
 
                 details = {
                     "objects": objects,

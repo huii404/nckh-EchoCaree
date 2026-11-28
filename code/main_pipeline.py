@@ -86,11 +86,11 @@ class BlindAssistPipeline:
 
     def check_lifestyle_status(
         self,
-        distance_km: float,
-        inactive_minutes: int,
+        distance_km: Optional[float],
+        inactive_minutes: Optional[int],
         actual_wakeup_time: Optional[str] = None,
         is_phone_charging: bool = False,
-        medication_adherence_rate: float = 1.0,
+        medication_adherence_rate: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Luồng theo dõi lối sống: km/ngày, khung giờ dậy, uống thuốc & phát hiện bất thường."""
         status = self.lifestyle.evaluate_daily_activity(
@@ -141,29 +141,3 @@ class BlindAssistPipeline:
         Phân tầng và chống xung đột giữa các module.
         """
         return self.brain.process_continuous_frame(frame_bgr=frame_bgr, forced_mode=forced_mode)
-
-
-if __name__ == "__main__":
-    base = Path(__file__).resolve().parent.parent
-    app = BlindAssistPipeline(
-        config_path=str(base / "configs" / "medical_profile_sample.json"),
-        map_path=str(base / "configs" / "indoor_map_sample.json"),
-        caregiver_endpoint="https://api.example.com/alerts",
-    )
-    print(
-        app.handle_voice_navigation(
-            "Tìm đường ra cửa",
-            observations=[
-                {"label": "door", "distance_m": 2.5, "angle_deg": 0.0},
-                {"label": "dining_table", "distance_m": 1.5, "angle_deg": 45.0},
-            ],
-        )
-    )
-    print(app.handle_medicine_scan(["Amlodipine 5mg", "HSD: 12/2027"]))
-    print(
-        app.check_lifestyle_status(
-            distance_km=1.4,
-            inactive_minutes=30,
-            actual_wakeup_time="06:45",
-        )
-    )

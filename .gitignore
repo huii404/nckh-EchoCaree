@@ -23,6 +23,8 @@ client_secret*.json
 # ------------------------------------------------------------------------------
 configs/*.json
 !configs/*_sample.json
+!configs/indoor_map_test.json
+!configs/medical_profile_default.json
 
 # ------------------------------------------------------------------------------
 # 3. Training Data & Raw Datasets (Dữ liệu huấn luyện lớn & file nén)
@@ -173,3 +175,11 @@ Bo_50_Cau_Hoi_Kiem_Thu_Du_An_Khiem_Thi.docx
 *.swp
 *.swo
 tests/
+!tests/
+tests/*
+!tests/README.md
+!tests/camera_benchmark_template.csv
+!tests/camera_benchmark_report.md
+!tests/error/
+tests/error/*
+!tests/error/note.txt

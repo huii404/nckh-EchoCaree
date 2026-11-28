@@ -1,0 +1,16 @@
+{
+  "room_name": "Nha mau 2D",
+  "room_size_m": {"width": 8, "length": 6},
+  "initial_position_m": [1, 1],
+  "static_landmarks": [],
+  "walls": [
+    {"label": "Vach phong ngu", "from_m": [4, 0], "to_m": [4, 2], "thickness_m": 0.15, "style": "solid"},
+    {"label": "Cua phong ngu", "from_m": [4, 2], "to_m": [4, 3], "thickness_m": 0.08, "style": "dashed", "collidable": false},
+    {"label": "Vach phong ngu", "from_m": [4, 3], "to_m": [4, 6], "thickness_m": 0.15, "style": "solid"}
+  ],
+  "fixtures": [
+    {"label": "Sofa", "shape": "rect", "position_m": [2, 4], "width_m": 2, "length_m": 0.8, "collidable": true},
+    {"label": "Ban", "shape": "circle", "position_m": [6, 4], "radius_m": 0.6, "collidable": true}
+  ],
+  "movable_objects": []
+}

@@ -9,8 +9,8 @@ flowchart TB
     subgraph INPUT["1. ĐẦU VÀO PHẦN MỀM & DỮ LIỆU CẤU HÌNH"]
         V["Giọng nói người dùng<br/>(Lệnh hỏi thuốc, đếm tiền, từ khóa SOS)"]
         C["Camera điện thoại / Webcam HD<br/>(Frame ảnh vật cản, hộp/vỉ thuốc, tờ tiền)"]
-        MAP_CFG["Sơ đồ nhà (configs/indoor_map_sample.json)<br/>Kích thước phòng, mốc cố định: cửa, bàn, ghế"]
-        MP["Hồ sơ y tế số (configs/medical_profile_sample.json)<br/>Nhóm máu, dị ứng, bệnh nền, lịch uống thuốc"]
+        MAP_CFG["Bản đồ nhà đo thực (ECHOCARE_INDOOR_MAP)<br/>Không nạp bản đồ mẫu vào luồng live"]
+        MP["Hồ sơ y tế (SQLite của tài khoản)<br/>Mặc định để trống tới khi người dùng nhập"]
         LS["Cảm biến điện thoại (Gia tốc / GPS)<br/>(Nhánh mở rộng — hoãn khỏi demo 30/11)"]
     end
 

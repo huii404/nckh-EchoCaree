@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from collections import OrderedDict
 from datetime import datetime
@@ -32,13 +33,17 @@ try:
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import Response, JSONResponse
     from fastapi.staticfiles import StaticFiles
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, field_validator
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Cần cài đặt `fastapi` và `uvicorn` từ code/requirements.txt để chạy server.") from exc
 
 from main_pipeline import BlindAssistPipeline
 from lifestyle_tracker.step_counter import validate_sensor_payload
 from map_vision.haptic_alert import HapticProximityAlert
+from map_vision.indoor_navigation import advance_pose
+from map_vision.localizer import IndoorLandmarkLocalizer
+from map_vision.map_converter import validate_indoor_map
+from map_vision.drift_detector import _canonical_label
 from api.event_logger import DemoEventLogger
 from api.alert_router import AlertRouter
 from api.auth_db import AuthDatabase
@@ -51,9 +56,12 @@ WEB_DIR = BASE_DIR / "web_caregiver"
 LOG_DIR = BASE_DIR / "train_data" / "raw" / "lifestyle_logs"
 
 caregiver_url = os.getenv("CAREGIVER_WEBHOOK_URL", "").strip()
+default_indoor_map = LOG_DIR / "indoor_map_uploaded.json"
+indoor_map_env = Path(os.getenv("ECHOCARE_INDOOR_MAP", str(default_indoor_map if default_indoor_map.exists() else "configs/indoor_map_test.json")))
+indoor_map_path = indoor_map_env if indoor_map_env.is_absolute() else BASE_DIR / indoor_map_env
 pipeline = BlindAssistPipeline(
-    config_path=str(BASE_DIR / "configs" / "medical_profile_sample.json"),
-    map_path=str(BASE_DIR / "configs" / "indoor_map_sample.json"),
+    config_path=str(BASE_DIR / "configs" / "medical_profile_default.json"),
+    map_path=str(indoor_map_path),
     caregiver_endpoint=caregiver_url,
 )
 haptic_alert_engine = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
@@ -67,7 +75,6 @@ unified_ai = UnifiedVisionEngine(
 )
 auth_db = AuthDatabase(
     db_path=LOG_DIR / "echocaree.db",
-    default_profile_path=BASE_DIR / "configs" / "medical_profile_sample.json",
 )
 SESSION_COOKIE_NAME = "echocaree_session"
 MAX_PHONE_FRAME_BYTES = 2 * 1024 * 1024
@@ -106,46 +113,31 @@ async def no_cache_static_web(request: Request, call_next):
 # Trạng thái mặc định ban đầu (chỉ dùng khi chưa có snapshot JSON lưu trên đĩa)
 def default_caregiver_state() -> Dict[str, Any]:
     return {
-        "is_demo_data": True,
+        "is_demo_data": False,
         "latest_lifestyle": {
-            "timestamp": datetime.now().isoformat(),
-            "distance_km": 0.0,
-            "goal_progress_pct": 0.0,
-            "wakeup_delay_min": 0,
-            "actual_wakeup_time": pipeline.config.get("lifestyle_baseline", {}).get("typical_wakeup_time", "06:30"),
-            "medication_adherence_rate": 1.0,
+            "timestamp": None,
+            "distance_km": None,
+            "goal_progress_pct": None,
+            "wakeup_delay_min": None,
+            "actual_wakeup_time": None,
+            "medication_adherence_rate": None,
             "pyod_status": "not_loaded",
-            "pyod_anomaly": False,
-            "severity": "NORMAL",
-            "has_anomaly": False,
+            "pyod_anomaly": None,
+            "severity": "UNKNOWN",
+            "has_anomaly": None,
             "reminders": [],
             "alerts": [],
         },
-        "lifestyle_history_7d": [
-            {"day": "T2", "distance_km": 2.2, "anomaly": False},
-            {"day": "T3", "distance_km": 2.0, "anomaly": False},
-            {"day": "T4", "distance_km": 1.8, "anomaly": False},
-            {"day": "T5", "distance_km": 2.4, "anomaly": False},
-            {"day": "T6", "distance_km": 0.7, "anomaly": True},
-            {"day": "T7", "distance_km": 2.1, "anomaly": False},
-            {"day": "CN", "distance_km": 0.0, "anomaly": False},
-        ],
+        "lifestyle_history_7d": [],
         "latest_location": None,
         "medicine_logs": [],
         "alerts": [],
         "device_freshness": {
             "last_camera_frame_at": None,
             "last_sensor_at": None,
-            "last_data_source": "demo",
+            "last_data_source": None,
         },
     }
-
-
-def _append_alert(alert: Dict[str, Any], max_items: int = 50) -> None:
-    alerts = caregiver_state.setdefault("alerts", [])
-    alerts.append(alert)
-    if len(alerts) > max_items:
-        del alerts[:-max_items]
 
 
 caregiver_state: Dict[str, Any] = default_caregiver_state()
@@ -164,16 +156,28 @@ def _deep_merge_state(defaults: Dict[str, Any], saved: Dict[str, Any]) -> Dict[s
 if _saved_snapshot and isinstance(_saved_snapshot.get("caregiver_state"), dict):
     _deep_merge_state(caregiver_state, _saved_snapshot["caregiver_state"])
     pipeline.step_counter.total_steps = int(_saved_snapshot.get("total_steps", 0))
+    if caregiver_state["latest_lifestyle"].get("source") not in {"phone_sensor", "lifestyle_log"}:
+        caregiver_state["latest_lifestyle"] = default_caregiver_state()["latest_lifestyle"]
+    caregiver_state["lifestyle_history_7d"] = []
 
 caregiver_ws_clients: Set[WebSocket] = set()
 camera_ws_clients: Set[WebSocket] = set()
 phone_stream_sockets: Set[WebSocket] = set()
+_phone_connection_lock = asyncio.Lock()
 dashboard_feed_sockets: Set[WebSocket] = set()
 _phone_ai_mode: str = "auto"
 _active_search_target: Optional[str] = None
 _search_session_id: int = 0
 _latest_phone_frame: Optional[bytes] = None
+_phone_camera_active: bool = False
+_phone_camera_generation: int = 0
+_phone_map_pose: Optional[Tuple[float, float]] = None
+_phone_map_steps: Optional[int] = None
+_phone_map_last_alert: float = 0.0
+_phone_preview_send_task: Optional[asyncio.Task] = None
 _last_phone_ai_time: float = 0.0
+_last_phone_localization_time: float = 0.0
+_last_phone_localization_xy: Optional[Tuple[float, float]] = None
 _phone_ai_worker_task: Optional[asyncio.Task] = None
 _CAMERA_LOG_COOLDOWN: Dict[str, float] = {}
 _REMINDED_MED_SLOTS: Set[str] = set()
@@ -189,11 +193,11 @@ class MedicineRemindRequest(BaseModel):
 
 
 class LifestyleLogRequest(BaseModel):
-    distance_km: float
-    inactive_minutes: int
+    distance_km: Optional[float] = None
+    inactive_minutes: Optional[int] = None
     actual_wakeup_time: Optional[str] = None
     is_phone_charging: bool = False
-    medication_adherence_rate: float = 1.0
+    medication_adherence_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     steps_override: Optional[int] = None
 
 
@@ -241,10 +245,21 @@ class MedicationItem(BaseModel):
     dosage: str = "Theo chỉ định"
     schedule: List[str] = Field(default_factory=list)
 
+    @field_validator("schedule")
+    @classmethod
+    def validate_schedule(cls, values: List[str]) -> List[str]:
+        normalized = [str(value).strip() for value in values]
+        invalid = [value for value in normalized if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value)]
+        if invalid:
+            raise ValueError("Giờ nhắc phải theo định dạng HH:MM, từ 00:00 đến 23:59.")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Mỗi giờ nhắc chỉ được nhập một lần cho một thuốc.")
+        return normalized
+
 
 class MedicalProfileUpdateRequest(BaseModel):
     full_name: str = Field(..., min_length=1, max_length=120)
-    age: Optional[int] = Field(default=65, ge=1, le=125)
+    age: Optional[int] = Field(default=None, ge=1, le=125)
     blood_type: str = Field(default="Chưa rõ", max_length=16)
     chronic_conditions: List[str] = Field(default_factory=list)
     allergies: List[str] = Field(default_factory=list)
@@ -349,6 +364,188 @@ def _get_map_status() -> Dict[str, Any]:
     }
 
 
+def _get_indoor_minimap_payload() -> Dict[str, Any]:
+    """Return the configured indoor map and objects for the dashboard minimap."""
+    localizer = getattr(pipeline, "localizer", None)
+    if not localizer or not getattr(localizer, "map_valid", False):
+        return {"available": False, "message": "Chưa cấu hình bản đồ trong nhà đã đo thực."}
+    bounds = getattr(localizer, "room_bounds", None)
+    if not bounds or len(bounds) != 2:
+        return {"available": False, "message": "Bản đồ thiếu kích thước phòng hợp lệ."}
+
+    try:
+        map_data = json.loads(Path(localizer.map_path).read_text(encoding="utf-8"))
+        room_name = str(map_data.get("room_name") or "Bản đồ trong nhà")
+    except Exception:
+        map_data = {}
+        room_name = "Bản đồ trong nhà"
+
+    landmarks = [
+        {"label": label, "x_m": float(xy[0]), "y_m": float(xy[1])}
+        for label, xy in getattr(localizer, "landmarks", {}).items()
+    ]
+    objects = []
+    for obj in map_data.get("movable_objects", []):
+        if not isinstance(obj, dict):
+            continue
+        position = obj.get("position_m")
+        if not isinstance(position, (list, tuple)) or len(position) != 2:
+            continue
+        try:
+            x_m, y_m = float(position[0]), float(position[1])
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(x_m) and math.isfinite(y_m)):
+            continue
+        objects.append({"label": str(obj.get("label") or "Vật thể"), "x_m": x_m, "y_m": y_m})
+    return {
+        "available": True,
+        "room_name": room_name,
+        "bounds_m": {"width": float(bounds[0]), "length": float(bounds[1])},
+        "landmarks": landmarks,
+        "objects": objects,
+        "fixtures": map_data.get("fixtures", []),
+        "walls": map_data.get("walls", []),
+        "initial_position_m": map_data.get("initial_position_m", [float(bounds[0]) / 2, float(bounds[1]) / 2]),
+        "localization_ready": len(landmarks) >= 2,
+        "message": "Cần ít nhất 2 mốc để ước lượng; 3 mốc cho kết quả metric tốt hơn."
+        if len(landmarks) < 2 else "Đang chờ định vị từ camera.",
+    }
+
+
+def _estimate_phone_indoor_position(
+    frame: np.ndarray,
+    detections: Optional[List[Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    """Estimate position from mapped landmarks using metric depth or explicitly approximate reference geometry."""
+    global _last_phone_localization_time, _last_phone_localization_xy
+    now = time.monotonic()
+    if now - _last_phone_localization_time < 1.5:
+        return None
+    _last_phone_localization_time = now
+
+    map_info = _get_indoor_minimap_payload()
+    if not map_info.get("available"):
+        return {"position": None, "message": map_info["message"]}
+    localizer = pipeline.localizer
+    if len(localizer.landmarks) < 2:
+        return {"position": None, "message": map_info["message"]}
+    if frame is None or frame.size == 0 or not detections:
+        return {"position": None, "message": "Chưa nhận diện đủ mốc cố định trong camera."}
+
+    frame_w = frame.shape[1]
+    fov = float(getattr(getattr(pipeline, "drift_detector", None), "horizontal_fov_deg", 60.0))
+    candidates: List[Dict[str, Any]] = []
+    seen_landmarks: Set[str] = set()
+    for item in detections:
+        if not isinstance(item, dict):
+            continue
+        label = _canonical_label(item.get("label"))
+        if not label or label not in localizer.landmarks or label in seen_landmarks:
+            continue
+        bbox = item.get("bbox")
+        if not isinstance(bbox, (tuple, list)) or len(bbox) != 4:
+            continue
+        try:
+            x1, y1, x2, y2 = (int(float(value)) for value in bbox)
+            if x2 <= x1 or y2 <= y1:
+                continue
+            confidence = float(item.get("confidence", item.get("score", 0.5)))
+            if not math.isfinite(confidence) or confidence < 0.35:
+                continue
+            center_ratio = ((x1 + x2) / 2.0) / max(1, frame_w)
+            candidates.append({
+                "label": label,
+                "bbox": (x1, y1, x2, y2),
+                "angle_deg": (center_ratio - 0.5) * fov,
+                "confidence": confidence,
+            })
+            seen_landmarks.add(label)
+        except (TypeError, ValueError, OverflowError):
+            continue
+
+    if len(candidates) < 2:
+        return {"position": None, "message": f"Đang tìm ít nhất 2 mốc cố định ({len(candidates)}/2)."}
+
+    depth_estimator = getattr(pipeline, "depth_estimator", None)
+    if depth_estimator is None:
+        return {"position": None, "message": "Chưa có bộ đo chiều sâu để định vị."}
+    try:
+        depth_map = depth_estimator.predict_depth_map(frame)
+        has_metric_depth = depth_map is not None and not getattr(depth_estimator, "last_depth_is_fallback", True)
+        if not has_metric_depth:
+            depth_map = None
+    except Exception:
+        logger.exception("Phone indoor minimap depth estimation failed")
+        depth_map = None
+        has_metric_depth = False
+
+    observations: List[Dict[str, Any]] = []
+    for candidate in candidates:
+        try:
+            if has_metric_depth:
+                distance_m = float(depth_estimator.estimate_object_distance_m(
+                    depth_map,
+                    candidate["bbox"],
+                    round_to_half_m=False,
+                    use_pinhole_hybrid=True,
+                    label=candidate["label"],
+                ))
+            else:
+                distance_m = depth_estimator.estimate_reference_distance_m(
+                    candidate["bbox"], candidate["label"], frame_w
+                )
+                if distance_m is None:
+                    continue
+            if not math.isfinite(distance_m) or distance_m <= 0.0:
+                continue
+            observations.append({
+                "label": candidate["label"],
+                "distance_m": distance_m,
+                "angle_deg": candidate["angle_deg"],
+                "confidence": candidate["confidence"],
+            })
+        except (TypeError, ValueError, OverflowError):
+            continue
+
+    if len(observations) < 2:
+        method = "chiều sâu" if has_metric_depth else "kích thước vật thể"
+        return {"position": None, "message": f"Đang tìm 2 mốc có {method} hợp lệ ({len(observations)}/2)."}
+    prior = _last_phone_localization_xy
+    try:
+        position = localizer.estimate_user_position(observations, prior_position=prior)
+    except Exception:
+        logger.exception("Phone indoor minimap localization failed")
+        return {"position": None, "message": "Không giải được vị trí từ các mốc đang thấy."}
+    if not position:
+        return {"position": None, "message": "Các mốc chưa đủ nhất quán để đặt vị trí."}
+    min_spread = 1.0 if has_metric_depth else 1.5
+    if float(position.get("spread_m", math.inf)) > min_spread:
+        return {"position": None, "message": "Sai số giữa các mốc còn lớn; đang xác minh lại."}
+    if has_metric_depth:
+        if position.get("confidence") not in {"high", "medium"} or len(position.get("matched_landmarks", [])) < 3:
+            return {"position": None, "message": "Đang chờ ít nhất 3 mốc và chiều sâu metric đủ tin cậy."}
+    else:
+        if len(position.get("matched_landmarks", [])) < 2:
+            return {"position": None, "message": "Cần ít nhất 2 mốc để ước lượng vị trí gần đúng."}
+        position["confidence"] = "approximate"
+        position["method"] = "reference_object_size_trilateration"
+
+    x_m, y_m = float(position["x_m"]), float(position["y_m"])
+    width_m, length_m = localizer.room_bounds
+    if not (0.0 <= x_m <= width_m and 0.0 <= y_m <= length_m):
+        return {"position": None, "message": "Ước lượng nằm ngoài ranh giới phòng; đang xác minh lại."}
+    position["x_m"] = x_m
+    position["y_m"] = y_m
+    _last_phone_localization_xy = (x_m, y_m)
+    message = (
+        "Vị trí gần đúng · kích thước vật thể tham chiếu"
+        if not has_metric_depth
+        else "Đã cập nhật từ mốc trong nhà."
+    )
+    return {"position": position, "message": message}
+
+
 def build_dashboard_snapshot() -> Dict[str, Any]:
     """Tạo snapshot trạng thái hiện tại để trả REST API hoặc broadcast qua /ws/caregiver."""
     sos_state = pipeline.sos_engine.get_state()
@@ -394,7 +591,6 @@ async def broadcast_camera_reminder(medicine_name: str, voice_prompt: str) -> No
         "voice_prompt": voice_prompt,
         "timestamp": datetime.now().strftime("%H:%M:%S"),
     }
-    dead_camera: List[WebSocket] = []
     await _broadcast_websocket(camera_ws_clients, payload)
     phone_payload = json.dumps({"type": "MED_REMINDER", **payload}, ensure_ascii=False)
     await _broadcast_websocket(phone_stream_sockets, phone_payload)
@@ -561,8 +757,11 @@ def process_sensor_message(raw_payload: Any, *, count_steps: bool = True) -> Dic
     )
 
     caregiver_state["latest_lifestyle"]["distance_km"] = step_state["distance_km"]
+    caregiver_state["latest_lifestyle"]["goal_progress_pct"] = round(
+        step_state["distance_km"] / max(pipeline.lifestyle.daily_goal_km, 0.1) * 100, 1
+    )
     caregiver_state["latest_lifestyle"]["timestamp"] = datetime.now().isoformat()
-    caregiver_state["lifestyle_history_7d"][-1]["distance_km"] = step_state["distance_km"]
+    caregiver_state["latest_lifestyle"]["source"] = "phone_sensor"
 
     if step_state["fall_suspected"]:
         sos_state = pipeline.handle_fall_or_sos(
@@ -597,10 +796,19 @@ def _set_search_target(target: Optional[str]) -> None:
 def _apply_phone_telemetry(client_steps: Optional[int], accel: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Apply client-counted steps and process accelerometer for fall detection only."""
     if client_steps is not None:
+        caregiver_state["is_demo_data"] = False
         steps = max(0, int(client_steps))
         pipeline.step_counter.total_steps = max(pipeline.step_counter.total_steps, steps)
         caregiver_state["latest_lifestyle"]["steps"] = pipeline.step_counter.total_steps
-        caregiver_state["lifestyle_history_7d"][-1]["steps"] = pipeline.step_counter.total_steps
+        caregiver_state["latest_lifestyle"]["distance_km"] = round(
+            pipeline.step_counter.total_steps * pipeline.step_counter.stride_length_m / 1000.0, 3
+        )
+        caregiver_state["latest_lifestyle"]["goal_progress_pct"] = round(
+            caregiver_state["latest_lifestyle"]["distance_km"] / max(pipeline.lifestyle.daily_goal_km, 0.1) * 100, 1
+        )
+        caregiver_state["latest_lifestyle"]["timestamp"] = datetime.now().isoformat()
+        caregiver_state["latest_lifestyle"]["source"] = "phone_sensor"
+        caregiver_state["is_demo_data"] = False
 
     if not isinstance(accel, dict) or not all(accel.get(k) is not None for k in ("x", "y", "z")):
         return None
@@ -698,6 +906,66 @@ def get_map_status() -> Dict[str, Any]:
     return _get_map_status()
 
 
+@app.get("/api/v1/map/template")
+def download_indoor_map_template(request: Request) -> Response:
+    require_current_user(request)
+    content = (BASE_DIR / "configs" / "indoor_map_floorplan_sample.json").read_bytes()
+    return Response(content=content, media_type="application/json", headers={
+        "Content-Disposition": 'attachment; filename="indoor_map_floorplan_sample.json"'
+    })
+
+
+@app.post("/api/v1/map/upload")
+async def upload_indoor_map(request: Request) -> Dict[str, Any]:
+    """Load a floor-plan JSON without restarting the camera/dashboard."""
+    global _phone_map_pose, _phone_map_steps
+    require_current_user(request)
+    raw = await request.body()
+    if len(raw) > 256 * 1024:
+        raise HTTPException(status_code=413, detail="File sơ đồ vượt quá 256 KB.")
+    try:
+        map_data = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="File JSON không hợp lệ.")
+    valid, errors = validate_indoor_map(map_data)
+    if not valid:
+        raise HTTPException(status_code=422, detail=errors)
+    path = LOG_DIR / "indoor_map_uploaded.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(map_data, ensure_ascii=False, indent=2), encoding="utf-8")
+    pipeline.localizer = IndoorLandmarkLocalizer(str(path))
+    _phone_map_pose = None
+    _phone_map_steps = None
+    payload = _get_indoor_minimap_payload()
+    await _broadcast_websocket(dashboard_feed_sockets, {"type": "INDOOR_MAP", "data": payload})
+    return payload
+
+
+@app.post("/api/v1/map/move")
+async def move_indoor_map_demo(request: Request) -> Dict[str, Any]:
+    """Manual direction control for testing when no phone motion sensor is available."""
+    global _phone_map_pose
+    require_current_user(request)
+    body = await request.json()
+    heading = body.get("heading_deg")
+    if isinstance(heading, bool) or not isinstance(heading, (float, int)) or not math.isfinite(heading):
+        raise HTTPException(status_code=422, detail="Hướng đi không hợp lệ.")
+    info = _get_indoor_minimap_payload()
+    if not info.get("available"):
+        raise HTTPException(status_code=409, detail=info["message"])
+    if _phone_map_pose is None:
+        initial = info["initial_position_m"]
+        _phone_map_pose = (float(initial[0]), float(initial[1]))
+    map_data = json.loads(Path(pipeline.localizer.map_path).read_text(encoding="utf-8"))
+    _phone_map_pose, collision = advance_pose(map_data, _phone_map_pose, 1, heading, stride_m=0.35)
+    result = {"position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate", "heading_deg": heading},
+              "collision": collision, "message": "Va chạm: " + collision if collision else "Di chuyển thử trên sơ đồ"}
+    await _broadcast_websocket(dashboard_feed_sockets, {"type": "INDOOR_POSITION", "data": result})
+    if collision:
+        await _broadcast_phone_dashboard({"type": "MAP_COLLISION", "label": collision})
+    return result
+
+
 @app.post("/api/v1/alerts/{event_id}/ack")
 async def acknowledge_alert(event_id: str, req: Optional[AlertAckRequest] = None) -> Dict[str, Any]:
     """Ghi nhận người giám hộ đã xác nhận xem/xử lý cảnh báo."""
@@ -715,19 +983,6 @@ def get_recent_ws_logs(limit: int = 50) -> Dict[str, Any]:
     """Xem/xuất N dòng log WebSocket & sự kiện gần nhất trong ngày để phục vụ demo."""
     logs = event_logger.read_recent_logs(limit=limit)
     return {"count": len(logs), "logs": logs}
-
-
-@app.post("/api/v1/demo/reset")
-async def reset_demo_state() -> Dict[str, Any]:
-    """Đưa trạng thái về mặc định sạch và xóa snapshot cũ để test lại từ đầu."""
-    global caregiver_state
-    caregiver_state = default_caregiver_state()
-    pipeline.step_counter.total_steps = 0
-    pipeline.sos_engine.cancel_sos()
-    if event_logger.snapshot_path.exists():
-        event_logger.snapshot_path.unlink()
-    await broadcast_dashboard_update()
-    return {"status": "reset_ok"}
 
 
 @app.post("/api/v1/medicine/scan")
@@ -954,12 +1209,12 @@ async def vision_obstacles(
     frame = await _extract_frame_from_request(request, file)
     if frame is None or float(np.std(frame)) < 1.0:
         return {
-            "status": "ok",
+            "status": "no_usable_frame",
             "objects": [],
             "min_distance_m": None,
             "depth_status": "UNKNOWN",
-            "voice_prompt": "Lối đi an toàn (hình ảnh trống).",
-            "haptic_alert": {"level": "SAFE", "should_alert": False, "voice_prompt": "Lối đi an toàn."},
+            "voice_prompt": "Không thể đánh giá lối đi: khung hình trống hoặc không có dữ liệu ảnh hữu ích.",
+            "haptic_alert": {"level": "UNKNOWN", "should_alert": False, "voice_prompt": "Chưa đủ dữ liệu để đánh giá vật cản."},
         }
     _mark_device_freshness("camera")
     t_start = time.perf_counter()
@@ -1036,8 +1291,11 @@ async def vision_obstacles(
         min_dist = min(valid_distances) if valid_distances else None
 
     haptic = haptic_alert_engine.evaluate_obstacles(objects)
-    voice_prompt = haptic.get("voice_prompt") or "Lối đi an toàn."
-    if objects and not any(obj.get("distance_m") is not None for obj in objects):
+    voice_prompt = haptic.get("voice_prompt") or "Chưa đủ dữ liệu để đánh giá vật cản."
+    if not objects:
+        voice_prompt = "Không ghi nhận được vật cản trong khung hình; chưa thể kết luận lối đi an toàn."
+        haptic = {"level": "UNKNOWN", "should_alert": False, "voice_prompt": voice_prompt}
+    elif not any(obj.get("distance_m") is not None for obj in objects):
         voice_prompt = "Phát hiện vật cản; chưa ước lượng được khoảng cách."
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     return {
@@ -1141,11 +1399,11 @@ async def log_lifestyle(req: LifestyleLogRequest) -> Dict[str, Any]:
         is_phone_charging=req.is_phone_charging,
         medication_adherence_rate=req.medication_adherence_rate,
     )
+    result["source"] = "lifestyle_log"
+    caregiver_state["is_demo_data"] = False
     if req.actual_wakeup_time:
         result["actual_wakeup_time"] = req.actual_wakeup_time
     caregiver_state["latest_lifestyle"] = result
-    caregiver_state["lifestyle_history_7d"][-1]["distance_km"] = req.distance_km
-    caregiver_state["lifestyle_history_7d"][-1]["anomaly"] = result["has_anomaly"]
     for alert_msg in result["alerts"]:
         level = "warn" if result["has_anomaly"] else "safe"
         caregiver_state["alerts"].append(
@@ -1555,7 +1813,7 @@ async def websocket_phone_camera(websocket: WebSocket):
                     pos = None
                     drift = {"has_drift": False, "status": "SKIPPED", "drift_distance_m": 0.0, "message": ""}
 
-                voice_prompt = brain_res.get("voice_prompt") or "Lối đi an toàn."
+                voice_prompt = brain_res.get("voice_prompt") or "Chưa đủ dữ liệu để đánh giá lối đi."
                 latency_ms = brain_res.get("telemetry", {}).get("latency_ms", round((time.perf_counter() - t0) * 1000.0, 2))
 
                 response = {
@@ -1625,13 +1883,14 @@ async def _phone_ai_worker_loop() -> None:
         req_mode = _phone_ai_mode
         req_target = _active_search_target
         req_sess_id = _search_session_id
+        req_camera_generation = _phone_camera_generation
 
         try:
             def _infer(b: bytes, mode: str, target: Optional[str]):
                 arr = np.frombuffer(b, dtype=np.uint8)
                 img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                 if img is None:
-                    return None, None
+                    return None, None, None
                 ai_r = unified_ai.process_frame_auto(img, forced_mode=mode if mode != "auto" else None)
                 ai_r["frame_width"] = int(img.shape[1])
                 ai_r["frame_height"] = int(img.shape[0])
@@ -1643,10 +1902,15 @@ async def _phone_ai_worker_loop() -> None:
                         target,
                         precomputed_obstacles=raw_obs if mode == "auto" else None,
                     )
-                return ai_r, search_r
+                return ai_r, search_r, None
 
-            ai_res, search_res = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target)
-            if not ai_res or len(phone_stream_sockets) == 0:
+            ai_res, search_res, indoor_position = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target)
+            if (
+                not ai_res
+                or len(phone_stream_sockets) == 0
+                or not _phone_camera_active
+                or req_camera_generation != _phone_camera_generation
+            ):
                 continue
 
             _mark_device_freshness("camera")
@@ -1661,6 +1925,9 @@ async def _phone_ai_worker_loop() -> None:
 
             ai_payload = json.dumps({"type": "AI_DETECTION", "data": ai_res}, ensure_ascii=False)
             await _broadcast_websocket(dashboard_feed_sockets, ai_payload)
+            if indoor_position is not None and _phone_camera_active:
+                position_message = {"type": "INDOOR_POSITION", "data": indoor_position}
+                await _broadcast_websocket(dashboard_feed_sockets, position_message)
 
             if valid_search and search_res:
                 s_payload = json.dumps(
@@ -1729,10 +1996,27 @@ async def get_phone_client_page():
 
 @app.websocket("/ws/phone_stream")
 async def ws_phone_stream_endpoint(websocket: WebSocket):
-    """Kênh nhận luồng video + telemetry + GPS từ điện thoại và chuyển tiếp sang Dashboard."""
+    """Kênh điện thoại đơn chủ: chỉ một thiết bị được gửi frame/telemetry tại một thời điểm."""
     global _phone_ai_mode, _active_search_target, _search_session_id, _latest_phone_frame
-    await websocket.accept()
-    phone_stream_sockets.add(websocket)
+    global _last_phone_localization_time, _last_phone_localization_xy
+    global _phone_camera_active, _phone_camera_generation
+    global _phone_map_pose, _phone_map_steps, _phone_map_last_alert, _phone_preview_send_task
+    async with _phone_connection_lock:
+        if phone_stream_sockets:
+            await websocket.accept()
+            await websocket.send_json({
+                "type": "PHONE_REJECTED",
+                "reason": "Đã có một điện thoại đang kết nối. Thiết bị này sẽ thử lại khi phiên hiện tại kết thúc.",
+            })
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Phone stream slot is occupied")
+            return
+        await websocket.accept()
+        phone_stream_sockets.add(websocket)
+        _phone_camera_generation += 1
+        _phone_camera_active = False
+        _latest_phone_frame = None
+        _phone_map_pose = None
+        _phone_map_steps = None
 
     st_msg = json.dumps({"type": "PHONE_STATUS", "connected": True, "count": len(phone_stream_sockets)})
     for db in list(dashboard_feed_sockets):
@@ -1742,6 +2026,7 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
             pass
 
     try:
+        await websocket.send_json({"type": "PHONE_CONNECTED", "count": 1})
         if _active_search_target:
             await websocket.send_text(
                 json.dumps({"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}, ensure_ascii=False)
@@ -1758,13 +2043,21 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                 break
 
             if "bytes" in msg and msg["bytes"]:
+                if not _phone_camera_active:
+                    continue
                 raw_bytes = msg["bytes"]
                 if len(raw_bytes) > MAX_PHONE_FRAME_BYTES:
                     await websocket.close(code=1009, reason="Frame vượt quá giới hạn 2 MiB.")
                     break
                 _latest_phone_frame = raw_bytes
+                _phone_camera_active = True
+                caregiver_state["is_demo_data"] = False
                 _mark_device_freshness("camera")
-                await _broadcast_websocket(dashboard_feed_sockets, raw_bytes, binary=True)
+                # A slow dashboard must never block the phone receiver or accumulate frames.
+                if dashboard_feed_sockets and (_phone_preview_send_task is None or _phone_preview_send_task.done()):
+                    _phone_preview_send_task = asyncio.create_task(
+                        _broadcast_websocket(dashboard_feed_sockets, raw_bytes, binary=True)
+                    )
 
 
             elif "text" in msg and msg["text"]:
@@ -1775,6 +2068,16 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                     p_type = parsed.get("type")
                     if p_type == "SET_MODE":
                         _phone_ai_mode = parsed.get("mode", "auto")
+                    elif p_type == "CAMERA_STATUS":
+                        next_camera_state = bool(parsed.get("active"))
+                        if next_camera_state != _phone_camera_active:
+                            _phone_camera_generation += 1
+                            _phone_camera_active = next_camera_state
+                            _latest_phone_frame = None
+                            _last_phone_localization_xy = None
+                            _last_phone_localization_time = 0.0
+                        if not _phone_camera_active:
+                            _latest_phone_frame = None
                     elif p_type == "VOICE_SEARCH_OBJECT":
                         _set_search_target(parsed.get("target"))
                         handled_search = True
@@ -1798,13 +2101,41 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                         _mark_device_freshness("gps")
                         await broadcast_dashboard_update()
                     elif p_type == "TELEMETRY":
+                        caregiver_state["is_demo_data"] = False
                         _mark_device_freshness("sensor")
                         client_steps = parsed.get("steps")
                         sensor_resp = _apply_phone_telemetry(client_steps, parsed.get("accel"))
+                        map_info = _get_indoor_minimap_payload()
+                        if map_info.get("available"):
+                            initial = map_info["initial_position_m"]
+                            if _phone_map_pose is None:
+                                _phone_map_pose = (float(initial[0]), float(initial[1]))
+                            count = int(client_steps or 0)
+                            delta = max(0, min(3, count - _phone_map_steps)) if _phone_map_steps is not None else 0
+                            _phone_map_steps = count
+                            collision = None
+                            if delta:
+                                map_data = json.loads(Path(pipeline.localizer.map_path).read_text(encoding="utf-8"))
+                                heading = float((parsed.get("orientation") or {}).get("heading") or 0)
+                                if math.isfinite(heading):
+                                    _phone_map_pose, collision = advance_pose(map_data, _phone_map_pose, delta, heading)
+                            heading = float((parsed.get("orientation") or {}).get("heading") or 0)
+                            if math.isfinite(heading):
+                                await _broadcast_websocket(dashboard_feed_sockets, {
+                                    "type": "INDOOR_POSITION", "data": {
+                                        "position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate", "heading_deg": heading},
+                                        "message": "Va chạm: " + collision if collision else "Vị trí ước lượng từ bước chân",
+                                        "collision": collision,
+                                    },
+                                })
+                            if collision and time.monotonic() - _phone_map_last_alert > 2:
+                                _phone_map_last_alert = time.monotonic()
+                                await _broadcast_phone_dashboard({"type": "MAP_COLLISION", "label": collision})
                         if sensor_resp is not None:
                             if sensor_resp.get("event") in ("SOS_VERIFY", "STEP_UPDATE"):
                                 await broadcast_dashboard_update()
                     elif p_type == "FALL_ALERT":
+                        caregiver_state["is_demo_data"] = False
                         _mark_device_freshness("sensor")
                         accel = parsed.get("accel") or {}
                         impact_mag = float(parsed.get("impact") or accel.get("mag") or 25.0)
@@ -1828,10 +2159,22 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
     finally:
         phone_stream_sockets.discard(websocket)
         if len(phone_stream_sockets) == 0:
+            _phone_camera_generation += 1
             _latest_phone_frame = None
+            _phone_camera_active = False
+            _phone_map_steps = None
             _active_search_target = None
+            _last_phone_localization_time = 0.0
+            _last_phone_localization_xy = None
             _phone_ai_mode = "auto"
             _search_session_id += 1
+            await _broadcast_websocket(
+                dashboard_feed_sockets,
+                {"type": "INDOOR_POSITION", "data": {
+                    "position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate"} if _phone_map_pose else None,
+                    "message": "Điện thoại ngắt kết nối; giữ vị trí minimap gần nhất.",
+                }},
+            )
         st_disc = json.dumps({"type": "PHONE_STATUS", "connected": len(phone_stream_sockets) > 0, "count": len(phone_stream_sockets)})
         cancel_msg = json.dumps({"type": "SEARCH_CANCELLED", "search_id": _search_session_id}) if len(phone_stream_sockets) == 0 else None
         for db in list(dashboard_feed_sockets):
@@ -1856,6 +2199,13 @@ async def ws_dashboard_feed_endpoint(websocket: WebSocket):
     init_st = json.dumps({"type": "PHONE_STATUS", "connected": len(phone_stream_sockets) > 0, "count": len(phone_stream_sockets)})
     try:
         await websocket.send_text(init_st)
+        await websocket.send_json({"type": "CAMERA_STATUS", "active": _phone_camera_active})
+        await websocket.send_json({"type": "INDOOR_MAP", "data": _get_indoor_minimap_payload()})
+        if _phone_map_pose is not None:
+            await websocket.send_json({"type": "INDOOR_POSITION", "data": {
+                "position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate"},
+                "message": "Vị trí minimap gần nhất",
+            }})
         if _active_search_target:
             await websocket.send_text(
                 json.dumps({"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}, ensure_ascii=False)
@@ -1885,7 +2235,6 @@ async def ws_dashboard_feed_endpoint(websocket: WebSocket):
                     await _broadcast_phone_dashboard({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
                     continue
 
-                dead = set()
                 for p in list(phone_stream_sockets):
                     try:
                         if c_type == "CMD_VIBRATE":
@@ -1893,8 +2242,10 @@ async def ws_dashboard_feed_endpoint(websocket: WebSocket):
                         elif c_type == "CMD_VOICE":
                             await p.send_text(json.dumps({"type": "VOICE_PROMPT", "text": cmd.get("text", "")}))
                     except Exception:
-                        dead.add(p)
-                phone_stream_sockets.difference_update(dead)
+                        try:
+                            await p.close(code=1011, reason="Phone stream is not responding")
+                        except Exception:
+                            pass
             except Exception:
                 pass
     except (WebSocketDisconnect, Exception):

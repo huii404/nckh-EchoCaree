@@ -27,9 +27,9 @@ class LifestyleMonitor:
         auto_load: bool = False,
     ):
         self.baseline_config = dict(baseline_config)
-        self.typical_wakeup = baseline_config.get("typical_wakeup_time") or "06:30"
+        self.typical_wakeup = baseline_config.get("typical_wakeup_time")
         self.wakeup_grace_min = self._valid_nonnegative(baseline_config.get("wakeup_grace_minutes"), 45)
-        self.typical_sleep = baseline_config.get("typical_sleep_time") or "22:00"
+        self.typical_sleep = baseline_config.get("typical_sleep_time")
         self.daily_goal_km = self._valid_positive(baseline_config.get("daily_distance_goal_km"), 2.0)
         self.max_inactivity_min = self._valid_nonnegative(baseline_config.get("max_daytime_inactivity_minutes"), 180)
 
@@ -217,12 +217,12 @@ class LifestyleMonitor:
 
     def evaluate_daily_activity(
         self,
-        distance_km: float,
-        minutes_since_last_activity: int,
+        distance_km: Optional[float],
+        minutes_since_last_activity: Optional[int],
         is_daytime: bool = True,
         actual_wakeup_time: Optional[str] = None,
         is_phone_charging: bool = False,
-        medication_adherence_rate: float = 1.0,
+        medication_adherence_rate: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Đánh giá mức độ vận động, giờ thức dậy, uống thuốc & mô hình PyOD (nếu đã nạp)."""
         reminders: List[str] = []
@@ -230,22 +230,23 @@ class LifestyleMonitor:
 
         # 1. Bất động ban ngày -> cần hỏi thăm xác minh
         effective_threshold = self.max_inactivity_min + (60 if is_phone_charging else 0)
-        if is_daytime and minutes_since_last_activity >= effective_threshold:
+        if minutes_since_last_activity is not None and is_daytime and minutes_since_last_activity >= effective_threshold:
             check_alerts.append(
                 f"Không ghi nhận hoạt động trong {minutes_since_last_activity} phút ban ngày. Cần hỏi thăm xác minh!"
             )
 
         # 2. Quá giờ thức dậy quen thuộc -> cần hỏi thăm xác minh
-        wakeup_delay_min = 0
+        wakeup_delay_min: Optional[int] = None
         if actual_wakeup_time:
-            wakeup_delay_min = self._wakeup_delay_minutes(actual_wakeup_time, self.typical_wakeup)
-            if wakeup_delay_min > self.wakeup_grace_min:
+            if self.typical_wakeup:
+                wakeup_delay_min = self._wakeup_delay_minutes(actual_wakeup_time, self.typical_wakeup)
+            if wakeup_delay_min is not None and wakeup_delay_min > self.wakeup_grace_min:
                 check_alerts.append(
                     f"Thức dậy trễ hơn thói quen {wakeup_delay_min} phút (chuẩn {self.typical_wakeup})."
                 )
 
         # 3. Tỷ lệ uống thuốc thấp -> mức nhắc nhở (REMINDER), không tự kích hoạt bất thường khẩn cấp
-        if medication_adherence_rate < 0.8:
+        if medication_adherence_rate is not None and medication_adherence_rate < 0.8:
             reminders.append(
                 f"Tỷ lệ uống thuốc đúng giờ giảm ({int(medication_adherence_rate * 100)}%). Nhắc người bệnh & lưu ý người thân."
             )
@@ -254,7 +255,13 @@ class LifestyleMonitor:
         pyod_status = "not_loaded"
         pyod_anomaly = False
         pyod_score: Optional[float] = None
-        if self.pyod_model is not None:
+        if (
+            self.pyod_model is not None
+            and distance_value is not None
+            and wakeup_delay_min is not None
+            and minutes_since_last_activity is not None
+            and medication_adherence_rate is not None
+        ):
             pyod_inactive_min = float(max(0, minutes_since_last_activity - (60 if is_phone_charging else 0)))
             x = np.asarray(
                 [[float(distance_km), float(wakeup_delay_min), pyod_inactive_min, float(medication_adherence_rate)]],
@@ -277,16 +284,29 @@ class LifestyleMonitor:
             pyod_status = "anomaly" if pyod_anomaly else "normal"
             if pyod_anomaly:
                 check_alerts.append("Mô hình PyOD phát hiện sai lệch bất thường so với chuỗi thói quen nhiều ngày.")
+        elif self.pyod_model is not None:
+            pyod_status = "input_missing"
 
-        severity = "NEEDS_CHECK" if check_alerts else ("REMINDER" if reminders else "NORMAL")
-        all_alerts = check_alerts + reminders
         try:
             parsed_distance = float(distance_km)
         except (TypeError, ValueError):
-            parsed_distance = 0.0
-        distance_value = parsed_distance if np.isfinite(parsed_distance) and parsed_distance >= 0 else 0.0
-        goal_progress = (distance_value / max(self.daily_goal_km, 0.1)) * 100
-        progress_pct = round(goal_progress, 1)
+            parsed_distance = None
+        distance_value = (
+            parsed_distance
+            if parsed_distance is not None and np.isfinite(parsed_distance) and parsed_distance >= 0
+            else None
+        )
+        progress_pct = round((distance_value / max(self.daily_goal_km, 0.1)) * 100, 1) if distance_value is not None else None
+        has_observation = (
+            distance_value is not None
+            or minutes_since_last_activity is not None
+            or actual_wakeup_time is not None
+            or medication_adherence_rate is not None
+        )
+        severity = "UNKNOWN" if not has_observation else (
+            "NEEDS_CHECK" if check_alerts else ("REMINDER" if reminders else "NORMAL")
+        )
+        all_alerts = check_alerts + reminders
 
         return {
             "timestamp": datetime.now().isoformat(),
@@ -299,7 +319,7 @@ class LifestyleMonitor:
             "pyod_score": pyod_score,
             "pyod_model_type": self.pyod_model_type,
             "severity": severity,
-            "has_anomaly": len(check_alerts) > 0,
+            "has_anomaly": len(check_alerts) > 0 if has_observation else None,
             "reminders": reminders,
             "alerts": all_alerts,
         }

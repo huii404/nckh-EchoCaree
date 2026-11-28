@@ -6,6 +6,8 @@
 
 Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an toàn cho người khiếm thị sống độc lập bằng **Web, Mobile App và Python Machine Learning** trên chính chiếc điện thoại hoặc camera sẵn có — **không phụ thuộc vào thiết bị y tế đo bên trong cơ thể** (đã loại bỏ nhịp tim, huyết áp, tiếng ho, đồng hồ chuyên dụng để đảm bảo tính thực tế và độ chính xác). Trong giai đoạn demo, máy tính chạy `FastAPI` + Python ML Core điều phối nhận diện trực tiếp qua Webcam/Camera và WebSocket với độ trễ tối ưu.
 
+> **Quy tắc runtime:** tài khoản mới không nhận bệnh án mẫu; dashboard không suy ra “bình thường” hay 100% khi chưa có dữ liệu. Minimap hiện chạy với sơ đồ test tổng hợp để kiểm tra UI và logic va chạm; muốn dùng trong nhà thật phải nạp sơ đồ đo thực, hiệu chuẩn vị trí và kiểm chứng sai số trên thiết bị.
+
 > Xem trọn bộ 7 sơ đồ chuẩn Mermaid tại `docs/diagrams/`:
 > - [01_kien_truc_tong_the.md](./docs/diagrams/01_kien_truc_tong_the.md): Kiến trúc tổng thể toàn hệ thống.
 > - [02_smart_sos_sequence.md](./docs/diagrams/02_smart_sos_sequence.md): Luồng xác minh đếm ngược SOS 15–30 giây.
@@ -27,6 +29,10 @@ Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an to�
 > **Camera iPhone qua LAN:** Trình duyệt chỉ cho phép `getUserMedia` trong secure context (HTTPS hoặc localhost trên cùng thiết bị). Mở URL LAN bằng HTTP sẽ bị chặn; trang phone giờ hiện hướng dẫn thay vì lỗi truy cập thuộc tính `undefined`.
 
 > **Mode & vị trí:** Phone chỉ chạy mode tự động và gửi `SET_MODE: auto` khi WebSocket kết nối. GPS dùng `watchPosition` tự động sau khi người dùng cấp quyền, gửi lại tọa độ mới nhất khi socket reconnect. Geolocation trên web cũng cần HTTPS/localhost. Dùng `tools/start_phone_tunnel.ps1` để mở URL HTTPS tạm qua `tools/cloudflared.exe`; script hỏi xác nhận `PUBLIC`, tự dừng tunnel bằng Ctrl+C và cảnh báo Quick Tunnel công khai ứng dụng cho bất kỳ ai có URL.
+
+> **Minimap nhà trên camera:** Dashboard phủ sơ đồ JSON gồm kích thước nhà, các đoạn tường liền/đứt và chấm vị trí khởi đầu. Bước chân cùng hướng điện thoại đẩy chấm, kiểm tra va chạm với tường và phát cảnh báo; camera/YOLO xử lý vật trong ảnh riêng. Map test là tọa độ tổng hợp nhưng chạy đúng logic như map thật. Vị trí chỉ ước lượng từ bước chân nên sai số tích lũy; cần hiệu chuẩn và đo thử thiết bị trước khi dùng thực tế. Preview camera được giới hạn nhịp và bỏ frame cũ khi kênh bận.
+
+Sơ đồ có thể nạp trực tiếp từ file JSON mẫu trên tab Camera AI, gồm tường và nội thất hình chữ nhật/tròn. Icon người quay theo hướng điện thoại hoặc nút thử hướng; khi toàn bộ sơ đồ vừa khung, icon chạy trên sơ đồ đứng yên; sơ đồ lớn thì khung nhìn cuộn theo icon với chuyển động mượt. Nét đứt có thể đánh dấu cửa/lối mở `collidable: false`.
 
 ## 2. Đặc tả Các Phân hệ Chức năng Cốt lõi & Bộ não Điều phối
 

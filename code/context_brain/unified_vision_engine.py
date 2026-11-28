@@ -271,16 +271,13 @@ class UnifiedVisionEngine:
             except Exception as exc:
                 logger.warning("Không thể nạp Model Tiền VNĐ dự phòng: %s", exc)
 
-    def _empty_currency_result(self) -> Dict[str, Any]:
-        return {"denomination_vnd": None, "confidence": 0.0, "ocr_digits": None, "agreement": False, "distance_m": None, "direction": None, "voice_prompt": "Không nhận diện được tờ tiền."}
-
     def _init_medicine_model(self) -> None:
         try:
             from medicine_ocr.blister_detector import BlisterPackDetector
             from medicine_ocr.medicine_checker import MedicineSafetyChecker
 
-            sample_cfg = CONFIGS_DIR / "medical_profile_sample.json"
-            cfg_path = str(sample_cfg) if sample_cfg.exists() else None
+            default_cfg = CONFIGS_DIR / "medical_profile_default.json"
+            cfg_path = str(default_cfg) if default_cfg.exists() else None
 
             if self.blister_detector is None:
                 self.blister_detector = BlisterPackDetector(min_pills=4)

@@ -633,14 +633,8 @@ def train_and_tune_models(
     """
     cfg = baseline_config or load_baseline_config()
     typical_wakeup = cfg.get("typical_wakeup_time", "06:30")
-    df_train_was_none = df_train is None
-
     if df_train is None:
-        df_train = generate_30d_lifestyle_dataset(
-            output_csv_path=csv_output_path,
-            seed=seed,
-            baseline_config=cfg,
-        )
+        raise ValueError("Thiếu dữ liệu huấn luyện. Truyền df_train hoặc tạo dữ liệu tổng hợp bằng --regenerate-synthetic.")
     else:
         df_train = validate_lifestyle_dataframe(df_train, source_name="df_train")
         if csv_output_path is not None and allow_csv_overwrite:
@@ -651,7 +645,7 @@ def train_and_tune_models(
     if df_heldout is not None:
         df_heldout = validate_lifestyle_dataframe(df_heldout, source_name="df_heldout")
         has_heldout = True
-    elif use_synthetic_heldout is True or (use_synthetic_heldout is None and df_train_was_none):
+    elif use_synthetic_heldout is True:
         df_heldout = generate_heldout_lifestyle_dataset(
             seed=seed + 59,
             num_days=24,
@@ -913,13 +907,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif csv_path.exists():
             df_train = load_and_validate_lifestyle_csv(csv_path)
             use_synth_heldout = False
-        elif csv_path.resolve() == DEFAULT_CSV_PATH.resolve():
-            df_train = generate_30d_lifestyle_dataset(
-                output_csv_path=csv_path,
-                seed=args.seed,
-                baseline_config=cfg,
-            )
-            use_synth_heldout = df_heldout is None
         else:
             raise FileNotFoundError(
                 f"Không tìm thấy CSV lối sống '{csv_path}'. "

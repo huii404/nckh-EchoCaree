@@ -7,6 +7,287 @@ let lastPhoneBlobUrl = null;
 let _audioCtx = null;
 let _lastVoiceSpeakAt = 0;
 const _dashTtsAudio = new Audio();
+const _dashboardMiniMapCenter = 120;
+const _dashboardMiniMapNs = "http://www.w3.org/2000/svg";
+let dashboardIndoorMap = null;
+let dashboardIndoorPosition = null;
+let dashboardIndoorPositionAt = 0;
+let dashboardMiniMapRaf = null;
+let dashboardPhoneCameraActive = false;
+let dashboardIndoorHeading = 0;
+let dashboardMapMoveBusy = false;
+
+function createMiniMapSvgElement(name, attrs = {}) {
+  const node = document.createElementNS(_dashboardMiniMapNs, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  return node;
+}
+
+document.getElementById("indoorMapFile")?.addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const status = document.getElementById("indoorMapUploadStatus");
+  try {
+    if (file.size > 256 * 1024) throw new Error("File vượt quá 256 KB.");
+    const body = await file.text();
+    JSON.parse(body);
+    const response = await fetch("/api/v1/map/upload", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    const result = await response.json();
+    if (!response.ok) throw new Error(Array.isArray(result.detail) ? result.detail.join("; ") : result.detail || "Không nạp được sơ đồ.");
+    renderDashboardIndoorMap(result);
+    if (status) status.textContent = `Đã nạp: ${result.room_name}`;
+  } catch (error) {
+    if (status) status.textContent = `Lỗi sơ đồ: ${error.message}`;
+  } finally {
+    event.target.value = "";
+  }
+});
+
+document.querySelectorAll("[data-map-heading]").forEach((button) => button.addEventListener("click", async () => {
+  if (dashboardMapMoveBusy) return;
+  dashboardMapMoveBusy = true;
+  try {
+    const response = await fetch("/api/v1/map/move", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ heading_deg: Number(button.dataset.mapHeading) }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Không di chuyển được.");
+    updateDashboardIndoorPosition(result);
+  } catch (error) {
+    setDashboardMiniMapStatus(error.message);
+  } finally {
+    dashboardMapMoveBusy = false;
+  }
+}));
+
+function setDashboardMiniMapStatus(text) {
+  const status = document.getElementById("dashboardIndoorMiniMapStatus");
+  const map = document.getElementById("dashboardIndoorMiniMap");
+  const detail = document.getElementById("indoorMapUploadStatus");
+  if (status) status.textContent = text;
+  if (map) map.setAttribute("aria-label", `Bản đồ trong nhà: ${text}`);
+  if (detail) detail.textContent = text;
+}
+
+function renderDashboardIndoorMap(data) {
+  const layer = document.getElementById("dashboardIndoorMiniMapLayer");
+  dashboardIndoorMap = data?.available && data.bounds_m ? data : null;
+  dashboardIndoorPosition = null;
+  dashboardIndoorPositionAt = 0;
+  dashboardIndoorHeading = 0;
+  if (layer) layer.replaceChildren();
+  if (!dashboardIndoorMap) {
+    const title = document.getElementById("dashboardIndoorMiniMapTitle");
+    if (title) title.textContent = "BẢN ĐỒ NHÀ";
+    setDashboardMiniMapStatus(data?.available === false ? "CẦN MAP ĐO THỰC" : "ĐANG CHỜ MAP");
+    return;
+  }
+
+  const width = Number(data.bounds_m.width);
+  const length = Number(data.bounds_m.length);
+  if (!(Number.isFinite(width) && width > 0 && Number.isFinite(length) && length > 0)) {
+    dashboardIndoorMap = null;
+    setDashboardMiniMapStatus("Kích thước bản đồ không hợp lệ");
+    return;
+  }
+  const room = createMiniMapSvgElement("rect", {
+    fill: "rgba(56, 189, 248, 0.08)", stroke: "rgba(186, 230, 253, 0.9)", "stroke-width": 1.8,
+  });
+  const grid = createMiniMapSvgElement("g", { stroke: "rgba(148, 163, 184, 0.22)", "stroke-width": 0.7, fill: "none" });
+  layer.append(room, grid);
+  for (const [index, landmark] of (data.landmarks || []).entries()) {
+    const marker = createMiniMapSvgElement("circle", {
+      r: 3.2, fill: "#bae6fd", stroke: "#0c4a6e", "stroke-width": 1,
+    });
+    marker.dataset.index = String(index);
+    const markerTitle = createMiniMapSvgElement("title");
+    markerTitle.textContent = String(landmark.label || "Mốc cố định");
+    marker.append(markerTitle);
+    layer.append(marker);
+  }
+  for (const [index, object] of (data.objects || []).entries()) {
+    const marker = createMiniMapSvgElement("path", {
+      d: "M 0 -4.5 L 4.5 0 L 0 4.5 L -4.5 0 Z",
+      fill: "#fbbf24", stroke: "#78350f", "stroke-width": 1.2,
+    });
+    marker.dataset.mapObjectIndex = String(index);
+    marker.append(createMiniMapSvgElement("title"));
+    marker.querySelector("title").textContent = String(object.label || "Vật thể");
+    layer.append(marker);
+  }
+  for (const [index, fixture] of (data.fixtures || []).entries()) {
+    const shape = fixture.shape === "circle" ? "circle" : "rect";
+    const node = createMiniMapSvgElement(shape, {
+      fill: "rgba(251, 191, 36, 0.42)", stroke: "#fbbf24", "stroke-width": 1.5,
+      "data-fixture-index": index,
+    });
+    const title = createMiniMapSvgElement("title");
+    title.textContent = String(fixture.label || "Đồ nội thất");
+    node.append(title);
+    layer.append(node);
+  }
+  for (const [index, wall] of (data.walls || []).entries()) {
+    const line = createMiniMapSvgElement("line", {
+      stroke: wall.style === "dashed" ? "#7dd3fc" : "#f8fafc",
+      "stroke-width": Math.max(2, Number(wall.thickness_m || 0.12) * 12),
+      "stroke-dasharray": wall.style === "dashed" ? "5 4" : "none",
+      "data-wall-index": index,
+    });
+    layer.append(line);
+  }
+  const player = createMiniMapSvgElement("g", { id: "dashboardIndoorMiniMapPlayer", display: "none" });
+  player.append(createMiniMapSvgElement("path", {
+    d: "M 0 -21 L -12 -34 A 22 22 0 0 1 12 -34 Z", fill: "rgba(56,189,248,.24)", stroke: "rgba(125,211,252,.45)", "stroke-width": 1,
+  }));
+  player.append(createMiniMapSvgElement("circle", { cx: 0, cy: -4, r: 4, fill: "#fff7ed", stroke: "#f97316", "stroke-width": 1.5 }));
+  player.append(createMiniMapSvgElement("path", { d: "M 0 1 L 0 11 M 0 3 L -7 8 M 0 3 L 7 8 M 0 11 L -5 18 M 0 11 L 5 18", fill: "none", stroke: "#fff7ed", "stroke-width": 3.5, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  player.append(createMiniMapSvgElement("path", { d: "M 0 -29 L -5 -22 L 5 -22 Z", fill: "#fb923c" }));
+  layer.append(player);
+  const title = document.getElementById("dashboardIndoorMiniMapTitle");
+  if (title) {
+    title.textContent = "SƠ ĐỒ NHÀ";
+    title.title = data.room_name || "Bản đồ trong nhà";
+  }
+  setDashboardMiniMapStatus(data.message || "Đang chờ định vị từ camera");
+  const initial = data.initial_position_m;
+  if (Array.isArray(initial) && initial.length === 2) {
+    updateDashboardIndoorPosition({ position: { x_m: Number(initial[0]), y_m: Number(initial[1]), confidence: "approximate" }, message: "Vị trí khởi đầu ước lượng" });
+  }
+  drawDashboardIndoorMap();
+}
+
+function drawDashboardIndoorMap() {
+  if (!dashboardIndoorMap) return;
+  const layer = document.getElementById("dashboardIndoorMiniMapLayer");
+  if (!layer) return;
+  const width = Number(dashboardIndoorMap.bounds_m.width);
+  const length = Number(dashboardIndoorMap.bounds_m.length);
+  const viewSpan = Math.min(Math.max(width, length), 6);
+  const pos = dashboardIndoorPosition;
+  const centerX = pos ? (width <= viewSpan ? width / 2 : Math.max(viewSpan / 2, Math.min(width - viewSpan / 2, pos.x_m))) : width / 2;
+  const centerY = pos ? (length <= viewSpan ? length / 2 : Math.max(viewSpan / 2, Math.min(length - viewSpan / 2, pos.y_m))) : length / 2;
+  const scale = 208 / Math.max(0.1, viewSpan);
+  const px = (x) => _dashboardMiniMapCenter + (x - centerX) * scale;
+  const py = (y) => _dashboardMiniMapCenter - (y - centerY) * scale;
+
+  const room = layer.querySelector("rect");
+  if (room) {
+    room.setAttribute("x", String(px(0)));
+    room.setAttribute("y", String(py(length)));
+    room.setAttribute("width", String(width * scale));
+    room.setAttribute("height", String(length * scale));
+  }
+  const grid = layer.querySelector("g");
+  if (grid) {
+    grid.replaceChildren();
+    for (let x = 0; x <= width; x += 1) grid.append(createMiniMapSvgElement("line", { x1: px(x), y1: py(0), x2: px(x), y2: py(length) }));
+    for (let y = 0; y <= length; y += 1) grid.append(createMiniMapSvgElement("line", { x1: px(0), y1: py(y), x2: px(width), y2: py(y) }));
+  }
+  for (const marker of layer.querySelectorAll("circle[data-index]")) {
+    const landmark = dashboardIndoorMap.landmarks?.[Number(marker.dataset.index)];
+    if (!landmark) continue;
+    marker.setAttribute("cx", String(px(Number(landmark.x_m))));
+    marker.setAttribute("cy", String(py(Number(landmark.y_m))));
+  }
+  for (const marker of layer.querySelectorAll("[data-map-object-index]")) {
+    const object = dashboardIndoorMap.objects?.[Number(marker.dataset.mapObjectIndex)];
+    if (!object) continue;
+    marker.setAttribute("transform", `translate(${px(Number(object.x_m))} ${py(Number(object.y_m))})`);
+  }
+  for (const line of layer.querySelectorAll("[data-wall-index]")) {
+    const wall = dashboardIndoorMap.walls?.[Number(line.dataset.wallIndex)];
+    if (!wall) continue;
+    line.setAttribute("x1", String(px(Number(wall.from_m[0]))));
+    line.setAttribute("y1", String(py(Number(wall.from_m[1]))));
+    line.setAttribute("x2", String(px(Number(wall.to_m[0]))));
+    line.setAttribute("y2", String(py(Number(wall.to_m[1]))));
+    line.setAttribute("stroke-width", String(Math.max(2, Number(wall.thickness_m || 0.12) * scale)));
+  }
+  for (const node of layer.querySelectorAll("[data-fixture-index]")) {
+    const fixture = dashboardIndoorMap.fixtures?.[Number(node.dataset.fixtureIndex)];
+    if (!fixture) continue;
+    const [fx, fy] = fixture.position_m.map(Number);
+    if (fixture.shape === "circle") {
+      node.setAttribute("cx", String(px(fx)));
+      node.setAttribute("cy", String(py(fy)));
+      node.setAttribute("r", String(Number(fixture.radius_m) * scale));
+    } else {
+      const w = Number(fixture.width_m) * scale;
+      const h = Number(fixture.length_m) * scale;
+      node.setAttribute("x", String(px(fx) - w / 2));
+      node.setAttribute("y", String(py(fy) - h / 2));
+      node.setAttribute("width", String(w));
+      node.setAttribute("height", String(h));
+    }
+  }
+  const player = layer.querySelector("#dashboardIndoorMiniMapPlayer");
+  if (player) {
+    if (pos) {
+      player.setAttribute("transform", `translate(${px(pos.x_m)} ${py(pos.y_m)}) rotate(${dashboardIndoorHeading})`);
+      player.setAttribute("display", "inline");
+    } else {
+      player.setAttribute("display", "none");
+    }
+  }
+}
+
+function updateDashboardIndoorPosition(data) {
+  if (!dashboardIndoorMap || !data) return;
+  const pos = data.position;
+  if (!pos || !["high", "medium", "approximate"].includes(String(pos.confidence || "").toLowerCase())) {
+    const message = data.message || "Chưa đủ mốc để định vị";
+    const explicitlyInactive = /camera.*(tắt|ngắt kết nối|mất kết nối)/i.test(message);
+    if (
+      dashboardIndoorPosition
+      && !explicitlyInactive
+      && performance.now() - dashboardIndoorPositionAt < 3500
+    ) {
+      setDashboardMiniMapStatus(`${message} · giữ vị trí gần nhất`);
+      return;
+    }
+    if (dashboardMiniMapRaf) cancelAnimationFrame(dashboardMiniMapRaf);
+    dashboardMiniMapRaf = null;
+    dashboardIndoorPosition = null;
+    drawDashboardIndoorMap();
+    setDashboardMiniMapStatus(message);
+    return;
+  }
+  const x = Number(pos.x_m);
+  const y = Number(pos.y_m);
+  const width = Number(dashboardIndoorMap.bounds_m.width);
+  const length = Number(dashboardIndoorMap.bounds_m.length);
+  if (![x, y].every(Number.isFinite) || x < 0 || y < 0 || x > width || y > length) {
+    dashboardIndoorPosition = null;
+    drawDashboardIndoorMap();
+    setDashboardMiniMapStatus("Vị trí ngoài phạm vi bản đồ; đang xác minh lại");
+    return;
+  }
+  const target = { x_m: x, y_m: y };
+  if (Number.isFinite(Number(pos.heading_deg))) dashboardIndoorHeading = Number(pos.heading_deg);
+  dashboardIndoorPositionAt = performance.now();
+  if (dashboardMiniMapRaf) cancelAnimationFrame(dashboardMiniMapRaf);
+  if (!dashboardIndoorPosition || (Math.abs(dashboardIndoorPosition.x_m - x) < 0.001 && Math.abs(dashboardIndoorPosition.y_m - y) < 0.001)) {
+    dashboardIndoorPosition = target;
+    drawDashboardIndoorMap();
+  } else {
+    const start = { ...dashboardIndoorPosition };
+    const startedAt = performance.now();
+    const animate = (now) => {
+      const t = Math.min(1, (now - startedAt) / 450);
+      const eased = t * (2 - t);
+      dashboardIndoorPosition = {
+        x_m: start.x_m + (target.x_m - start.x_m) * eased,
+        y_m: start.y_m + (target.y_m - start.y_m) * eased,
+      };
+      drawDashboardIndoorMap();
+      if (t < 1) dashboardMiniMapRaf = requestAnimationFrame(animate);
+      else dashboardMiniMapRaf = null;
+    };
+    dashboardMiniMapRaf = requestAnimationFrame(animate);
+  }
+  setDashboardMiniMapStatus(data.message || "Vị trí ước lượng từ bước chân");
+}
 
 function disconnectPhoneDashboardFeed() {
   if (phoneFeedReconnectTimer) {
@@ -18,6 +299,8 @@ function disconnectPhoneDashboardFeed() {
     phoneFeedSocket.close();
     phoneFeedSocket = null;
   }
+  if (lastPhoneBlobUrl) URL.revokeObjectURL(lastPhoneBlobUrl);
+  lastPhoneBlobUrl = null;
 }
 
 function connectPhoneDashboardFeed() {
@@ -43,6 +326,7 @@ function connectPhoneDashboardFeed() {
   };
 
   phoneFeedSocket.onclose = () => {
+    dashboardPhoneCameraActive = false;
     currentPhoneAiData = null;
     lastPhoneAiAt = 0;
     const aiBadge = document.getElementById("cameraStatusBadge");
@@ -53,6 +337,7 @@ function connectPhoneDashboardFeed() {
     const fpsBadge = document.getElementById("telemetryFps");
     if (fpsBadge) fpsBadge.textContent = "0 FPS";
     drawPhoneAiHud();
+    updateDashboardIndoorPosition({ position: null, message: "Mất kết nối luồng camera." });
     if (phoneBadge) {
       phoneBadge.textContent = "Mất kết nối luồng điện thoại";
       phoneBadge.className = "badge badge-warn";
@@ -67,6 +352,12 @@ function connectPhoneDashboardFeed() {
 
   phoneFeedSocket.onmessage = async (event) => {
     if (event.data instanceof Blob) {
+      if (!dashboardPhoneCameraActive) return;
+      const phoneBadge = document.getElementById("phoneStatusBadge");
+      if (phoneBadge) {
+        phoneBadge.textContent = "Camera điện thoại đang phát";
+        phoneBadge.className = "badge badge-safe";
+      }
       if (lastPhoneBlobUrl) URL.revokeObjectURL(lastPhoneBlobUrl);
       lastPhoneBlobUrl = URL.createObjectURL(event.data);
       if (liveFeed) liveFeed.src = lastPhoneBlobUrl;
@@ -83,6 +374,10 @@ function connectPhoneDashboardFeed() {
         lastPhoneAiAt = Date.now();
         renderPhoneAiResult(currentPhoneAiData);
         drawPhoneAiHud();
+      } else if (msg.type === "INDOOR_MAP") {
+        renderDashboardIndoorMap(msg.data);
+      } else if (msg.type === "INDOOR_POSITION") {
+        updateDashboardIndoorPosition(msg.data);
       } else if (msg.type === "PHONE_STATUS") {
         if (phoneBadge) {
           if (msg.connected) {
@@ -93,13 +388,29 @@ function connectPhoneDashboardFeed() {
             phoneBadge.className = "badge badge-neutral";
           }
         }
+      } else if (msg.type === "CAMERA_STATUS") {
+        dashboardPhoneCameraActive = Boolean(msg.active);
+        if (phoneBadge) {
+          phoneBadge.textContent = msg.active
+            ? "Camera bật · đang nối hình ảnh"
+            : "Điện thoại kết nối · camera đã tắt";
+          phoneBadge.className = "badge badge-neutral";
+        }
+        if (!msg.active) {
+          if (liveFeed) liveFeed.removeAttribute("src");
+          if (lastPhoneBlobUrl) URL.revokeObjectURL(lastPhoneBlobUrl);
+          lastPhoneBlobUrl = null;
+          currentPhoneAiData = null;
+          drawPhoneAiHud();
+        }
+      } else if (msg.type === "MAP_COLLISION") {
+        setDashboardMiniMapStatus(`Cảnh báo va chạm: ${msg.label || "vật cản"}`);
       } else if (msg.type === "GPS" || msg.type === "REAL_ADDRESS") {
         if (msg.lat != null && msg.lng != null) {
           const latVal = Number(msg.lat);
           const lngVal = Number(msg.lng);
           const accuracyVal = Number(msg.accuracy || 5);
           if (!Number.isFinite(latVal) || !Number.isFinite(lngVal)) return;
-          window.setHouseMapPhoneCameraGps?.(latVal, lngVal, accuracyVal);
           if (currentState) {
             currentState.latest_location = {
               lat: latVal,
@@ -231,8 +542,10 @@ function drawPhoneAiHud() {
   const hudCanvas = document.getElementById("hudCanvas");
   if (!liveFeed || !hudCanvas || !liveFeed.naturalWidth || !liveFeed.naturalHeight) return;
   const hudCtx = hudCanvas.getContext("2d");
-  hudCanvas.width = liveFeed.clientWidth || 480;
-  hudCanvas.height = liveFeed.clientHeight || 360;
+  const targetWidth = liveFeed.clientWidth || 480;
+  const targetHeight = liveFeed.clientHeight || 360;
+  if (hudCanvas.width !== targetWidth) hudCanvas.width = targetWidth;
+  if (hudCanvas.height !== targetHeight) hudCanvas.height = targetHeight;
   const w = hudCanvas.width;
   const h = hudCanvas.height;
   hudCtx.clearRect(0, 0, w, h);

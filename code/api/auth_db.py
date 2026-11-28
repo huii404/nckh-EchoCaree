@@ -58,10 +58,9 @@ def hash_session_token(raw_token: str) -> str:
 class AuthDatabase:
     """Lớp truy cập SQLite thread-safe cho tài khoản, phiên đăng nhập và hồ sơ y tế."""
 
-    def __init__(self, db_path: Path, default_profile_path: Optional[Path] = None):
+    def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.default_profile_path = Path(default_profile_path) if default_profile_path else None
         self._lock = threading.RLock()
         self._init_schema()
 
@@ -110,7 +109,7 @@ class AuthDatabase:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
                     full_name TEXT NOT NULL,
-                    age INTEGER DEFAULT 65,
+                    age INTEGER,
                     blood_type TEXT DEFAULT 'Chưa rõ',
                     chronic_conditions_json TEXT NOT NULL DEFAULT '[]',
                     allergies_json TEXT NOT NULL DEFAULT '[]',
@@ -130,14 +129,16 @@ class AuthDatabase:
                 );
                 """
             )
-
-    def _load_sample_defaults(self) -> Dict[str, Any]:
-        if self.default_profile_path and self.default_profile_path.exists():
-            try:
-                return json.loads(self.default_profile_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
-        return {}
+            conn.execute(
+                """
+                UPDATE medical_profiles
+                SET full_name = 'Chưa thiết lập', age = NULL, blood_type = 'Chưa rõ',
+                    chronic_conditions_json = '[]', allergies_json = '[]',
+                    current_medications_json = '[]', updated_at = ?
+                WHERE full_name = 'Nguyen Van A (Sample)'
+                """,
+                (datetime.now(timezone.utc).isoformat(),),
+            )
 
     def register_user(
         self,
@@ -166,14 +167,7 @@ class AuthDatabase:
         pw_hash = hash_password(password)
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        sample = self._load_sample_defaults()
-        sample_profile = sample.get("user_profile", {})
-        med_full_name = (patient_name or "").strip() or sample_profile.get("full_name") or f"Người thân của {clean_name}"
-        med_age = sample_profile.get("age", 68)
-        med_blood = sample_profile.get("blood_type", "O+")
-        med_conditions = sample_profile.get("chronic_conditions", [])
-        med_allergies = sample_profile.get("allergies", [])
-        med_current = sample_profile.get("current_medications", [])
+        med_full_name = (patient_name or "").strip() or "Chưa thiết lập"
 
         with self._db() as conn:
             existing = conn.execute(
@@ -203,11 +197,11 @@ class AuthDatabase:
                 (
                     user_id,
                     med_full_name,
-                    med_age,
-                    med_blood,
-                    json.dumps(med_conditions, ensure_ascii=False),
-                    json.dumps(med_allergies, ensure_ascii=False),
-                    json.dumps(med_current, ensure_ascii=False),
+                    None,
+                    "Chưa rõ",
+                    "[]",
+                    "[]",
+                    "[]",
                     now_iso,
                 ),
             )
@@ -318,7 +312,7 @@ class AuthDatabase:
             if not row:
                 return {
                     "full_name": "Chưa thiết lập",
-                    "age": 65,
+                    "age": None,
                     "blood_type": "Chưa rõ",
                     "chronic_conditions": [],
                     "allergies": [],
@@ -346,7 +340,7 @@ class AuthDatabase:
         current_medications: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
         clean_name = str(full_name or "").strip() or "Người dùng"
-        clean_age = age if isinstance(age, int) and not isinstance(age, bool) and 0 < age < 130 else 65
+        clean_age = age if isinstance(age, int) and not isinstance(age, bool) and 0 < age < 130 else None
         clean_blood = str(blood_type or "").strip() or "Chưa rõ"
         clean_conditions = [c.strip() for c in chronic_conditions if str(c).strip()]
         clean_allergies = [a.strip() for a in allergies if str(a).strip()]

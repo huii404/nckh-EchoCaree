@@ -4,8 +4,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EchoCaree Caregiver — Dashboard Người Giám Hộ</title>
-  <link rel="stylesheet" href="./styles.css?v=20261128-housemap" />
+  <title>EchoCaree Caregiver</title>
+  <link rel="stylesheet" href="./styles.css?v=20261129-minimap-fix" />
 </head>
 
 <body>
@@ -119,7 +119,7 @@
     <button class="tab-btn active" data-tab="overview" type="button">Tổng quan</button>
     <button class="tab-btn" data-tab="medicine" type="button">Thuốc &amp; Y tế</button>
     <button class="tab-btn" data-tab="camera" type="button">Camera AI</button>
-    <button class="tab-btn" data-tab="logs" type="button">Nhật ký &amp; Demo</button>
+    <button class="tab-btn" data-tab="logs" type="button">Nhật ký</button>
     <button class="tab-btn" data-tab="profile" type="button">Hồ sơ</button>
   </nav>
 
@@ -224,9 +224,8 @@
           <div class="card-header">
             <div>
               <h2>Quản lý Thuốc 2 chiều</h2>
-              <p class="card-desc">Thiết lập đơn thuốc cá nhân &amp; theo dõi lịch sử quét OCR</p>
+              <p class="card-desc">Đặt giờ theo đơn (HH:MM, giờ máy chủ); backend tự phát nhắc khi đang chạy. Điện thoại cần kết nối để nhận nhắc.</p>
             </div>
-            <button id="btnRemindMed" class="btn btn-primary btn-sm" type="button">Nhắc uống thuốc</button>
           </div>
 
           <h3 class="section-mini-title">Thêm thuốc vào đơn</h3>
@@ -234,7 +233,7 @@
             <div class="form-grid-3">
               <input id="medInputName" class="form-control form-input" type="text" required placeholder="Tên thuốc (vd: Amlodipine 5mg)" />
               <input id="medInputDosage" class="form-control form-input" type="text" placeholder="Liều dùng (vd: 1 viên/ngày)" />
-              <input id="medInputSchedule" class="form-control form-input" type="text" placeholder="Giờ uống (vd: 07:30, 20:00)" />
+              <input id="medInputSchedule" class="form-control form-input" type="text" placeholder="Giờ nhắc HH:MM (vd: 07:30, 20:00)" />
             </div>
             <button class="btn btn-secondary btn-sm" type="submit">+ Thêm thuốc</button>
           </form>
@@ -242,8 +241,6 @@
           <h3 class="section-mini-title">Đơn thuốc đang dùng</h3>
           <div id="medScheduleList" class="list-stack"></div>
 
-          <h3 class="section-mini-title">Lịch sử quét gần đây</h3>
-          <div id="medLogsList" class="list-stack"></div>
         </article>
 
         <article class="card">
@@ -334,31 +331,28 @@
           <div class="camera-stage">
             <img id="liveFeed" class="camera-video" alt="Luồng hình ảnh từ camera điện thoại" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='480'><rect width='100%25' height='100%25' fill='%23020617'/><text x='50%25' y='50%25' font-family='sans-serif' font-size='16' fill='%2394a3b8' text-anchor='middle'>Đang đợi camera điện thoại...</text></svg>" />
             <canvas id="hudCanvas" class="camera-overlay"></canvas>
+            <div id="dashboardIndoorMiniMap" class="dashboard-indoor-minimap" role="img" aria-label="Bản đồ trong nhà: đang chờ cấu hình bản đồ thực">
+              <span id="dashboardIndoorMiniMapTitle" class="dashboard-indoor-minimap-title">BẢN ĐỒ TRONG NHÀ</span>
+              <svg id="dashboardIndoorMiniMapSvg" viewBox="0 0 240 240" aria-hidden="true">
+                <defs><clipPath id="dashboardIndoorMiniMapClip"><circle cx="120" cy="120" r="116" /></clipPath></defs>
+                <circle cx="120" cy="120" r="115" fill="rgba(15, 23, 42, 0.34)" stroke="rgba(226, 232, 240, 0.28)" stroke-width="1" />
+                <g id="dashboardIndoorMiniMapLayer" clip-path="url(#dashboardIndoorMiniMapClip)"></g>
+              </svg>
+              <span id="dashboardIndoorMiniMapStatus" class="dashboard-indoor-minimap-status" aria-live="polite">Đang chờ bản đồ thực</span>
+            </div>
           </div>
-        </article>
-
-        <!-- Card 2: Map nhà giả lập -->
-        <article class="card house-map-card">
-          <header class="card-header">
-            <div>
-              <h2>Map nhà giả lập</h2>
-              <p id="houseMapState" class="card-desc">Bố cục mẫu để hình dung · số đo thực cần tự xác minh</p>
+          <div class="floorplan-controls" aria-label="Điều khiển sơ đồ nhà">
+            <label class="btn btn-secondary btn-sm" for="indoorMapFile">Nạp sơ đồ JSON</label>
+            <input id="indoorMapFile" type="file" accept=".json,application/json" hidden />
+            <a class="btn btn-secondary btn-sm" href="/api/v1/map/template" download>Tải file mẫu</a>
+            <span id="indoorMapUploadStatus">Tường liền: vật cản · nét đứt: lối mở · hình vàng: nội thất</span>
+            <div class="floorplan-directions" aria-label="Thử di chuyển icon người">
+              <button type="button" data-map-heading="0" aria-label="Đi lên phía Bắc">↑</button>
+              <button type="button" data-map-heading="270" aria-label="Đi sang trái">←</button>
+              <button type="button" data-map-heading="180" aria-label="Đi xuống phía Nam">↓</button>
+              <button type="button" data-map-heading="90" aria-label="Đi sang phải">→</button>
             </div>
-            <div class="map-actions">
-              <button id="houseMapReset" class="btn btn-secondary btn-sm" type="button">Tạo lại mẫu</button>
-              <button id="houseMapExport" class="btn btn-secondary btn-sm" type="button">Tải JSON</button>
-            </div>
-          </header>
-
-          <div id="houseMapCanvas" class="house-map-canvas" aria-label="Sơ đồ nhà giả lập"></div>
-
-          <footer class="house-map-footer">
-            <div class="house-map-legend">
-              <span><i class="legend-wall"></i>Tường minh họa</span>
-              <span><i class="legend-sample"></i>Kích thước mẫu</span>
-            </div>
-            <span class="house-map-camera-status">Luồng camera: <strong id="houseMapCameraState">Chưa có frame</strong></span>
-          </footer>
+          </div>
         </article>
 
         <!-- Card 3: Cảm biến điện thoại -->
@@ -402,7 +396,7 @@
       </div>
     </section>
 
-    <!-- TAB 4: NHẬT KÝ WEBSOCKET & GIẢ LẬP TEST -->
+    <!-- TAB 4: NHẬT KÝ WEBSOCKET -->
     <section id="tab-logs" class="tab-panel">
       <div class="two-col">
         <article class="card">
@@ -416,17 +410,12 @@
           <div id="wsLogsList" class="list-stack scroll-box"></div>
         </article>
 
-        <article class="card simulator-card">
+        <article class="card">
           <div class="card-header">
             <div>
-              <h2>Công cụ mô phỏng sự kiện</h2>
-              <p class="card-desc">Chỉ dùng để diễn tập; các nút bên dưới không đại diện cho dữ liệu/sự cố thật.</p>
+              <h2>Cảnh báo hệ thống</h2>
+              <p class="card-desc">Các cảnh báo được ghi nhận từ luồng hoạt động.</p>
             </div>
-            <button id="btnResetDemo" class="btn btn-secondary btn-sm" type="button">Reset dữ liệu</button>
-          </div>
-          <div class="sim-buttons">
-            <button id="simAllergyMed" class="btn btn-danger-outline" type="button">Quét thuốc dị ứng (Demo)</button>
-            <button id="simFallSos" class="btn btn-danger" type="button">Giả lập SOS khẩn cấp (Demo)</button>
           </div>
           <h3 class="section-mini-title">Nhật ký Cảnh báo hệ thống</h3>
           <div id="alertsList" class="list-stack scroll-box"></div>
@@ -493,8 +482,7 @@
     </section>
   </main>
 
-  <script src="./phone_feed.js?v=20261128-profile"></script>
-  <script src="./house_map_mockup.js?v=20261128-phone-gps"></script>
+  <script src="./phone_feed.js?v=20261129-floorplan-v2"></script>
   <script src="./app.js?v=20261128-housemap"></script>
 </body>
 

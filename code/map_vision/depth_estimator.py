@@ -111,7 +111,6 @@ class MetricDepthEstimator:
         device: str = "cpu",
         input_size: Optional[Tuple[int, int]] = (280, 364),
         focal_length_px: float = 750.0,
-        use_mock: bool = False,
         local_files_only: bool = True,
         preload: bool = False,
     ):
@@ -119,7 +118,6 @@ class MetricDepthEstimator:
         self.device = device
         self.input_size = input_size
         self.focal_length_px = float(focal_length_px)
-        self.use_mock = use_mock
         self.local_files_only = local_files_only
 
         self.model = None
@@ -131,21 +129,16 @@ class MetricDepthEstimator:
         self._model_lock = threading.Lock()
         self.last_depth_is_fallback = False
 
-        if preload and not self.use_mock:
+        if preload:
             self.ensure_loaded(strict=False)
 
     def ensure_loaded(self, strict: bool = False) -> bool:
         """Nạp model Depth-Anything-V2 Metric Indoor từ cache offline hoặc đường dẫn chỉ định."""
         if self.model is not None and self.processor is not None:
             return True
-        if self.use_mock:
-            return False
-
         with self._model_lock:
             if self.model is not None and self.processor is not None:
                 return True
-            if self.use_mock:
-                return False
             if self._load_attempted and not strict:
                 return False
 
@@ -206,25 +199,25 @@ class MetricDepthEstimator:
         rep_w = max(1, math.ceil(target_w / w))
         return np.repeat(np.repeat(rgb, rep_h, axis=0), rep_w, axis=1)[:target_h, :target_w]
 
-    def predict_depth_map(self, frame_bgr: Any, assume_bgr: bool = True) -> Any:
-        """Trả về bản đồ độ sâu (H, W) `np.float32` đơn vị mét (`>= 0.0`)."""
+    def predict_depth_map(self, frame_bgr: Any, assume_bgr: bool = True) -> Optional[Any]:
+        """Trả depth map (H, W) theo mét, hoặc `None` nếu frame/model không dùng được."""
         if np is None:
             self.last_depth_is_fallback = True
-            return [[2.0]]
+            return None
 
         if frame_bgr is None:
             self.last_depth_is_fallback = True
-            return np.full((480, 640), 2.0, dtype=np.float32)
+            return None
 
         rgb = _to_contiguous_rgb_uint8(frame_bgr, assume_bgr=assume_bgr)
         if rgb is None:
             self.last_depth_is_fallback = True
-            return np.full((480, 640), 2.0, dtype=np.float32)
+            return None
 
         orig_h, orig_w = rgb.shape[:2]
-        if self.use_mock or not self.ensure_loaded(strict=False):
+        if not self.ensure_loaded(strict=False):
             self.last_depth_is_fallback = True
-            return np.full((orig_h, orig_w), 2.0, dtype=np.float32)
+            return None
 
         self.last_depth_is_fallback = False
 
@@ -308,6 +301,22 @@ class MetricDepthEstimator:
         if not estimates:
             return None
         return float(sum(estimates) / len(estimates))
+
+    def estimate_reference_distance_m(
+        self,
+        bbox: Tuple[int, int, int, int],
+        label: str,
+        image_width: int,
+    ) -> Optional[float]:
+        """Estimate distance from a detected object's reference size when metric depth is unavailable."""
+        estimate = self._compute_pinhole_distance(
+            bbox=bbox,
+            label=label,
+            image_width=image_width,
+        )
+        if estimate is None or not math.isfinite(estimate) or estimate <= 0.0:
+            return None
+        return max(0.05, min(20.0, estimate * self.pinhole_scale))
 
     def estimate_object_distance_raw_m(
         self,

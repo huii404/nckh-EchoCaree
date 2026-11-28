@@ -412,6 +412,19 @@ body {
   background: #f8fafc;
 }
 .list-item-main { display: flex; flex-direction: column; gap: 2px; word-break: break-word; }
+.ws-log-payload { margin-top: 4px; color: var(--muted); font-size: 0.78rem; }
+.ws-log-payload summary { cursor: pointer; color: var(--primary); }
+.ws-log-payload pre {
+  max-height: 220px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 6px;
+  background: #0b1220;
+  color: #dbeafe;
+  font: 0.72rem/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+}
 .list-item-sub { font-size: 0.76rem; color: var(--muted); }
 .list-item-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
@@ -434,8 +447,6 @@ body {
   font-size: 0.95rem;
 }
 
-.simulator-card { border-style: dashed; border-color: #94a3b8; }
-.sim-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
 /* ===== Camera AI Tab ===== */
 .cam-grid {
@@ -480,59 +491,45 @@ body {
   pointer-events: none;
   z-index: 5;
 }
+.dashboard-indoor-minimap {
+  position: absolute;
+  z-index: 6;
+  right: 14px;
+  bottom: 14px;
+  width: 220px;
+  height: 220px;
+  overflow: hidden;
+  border: 1px solid rgba(203, 213, 225, 0.62);
+  border-radius: 50%;
+  background: rgba(8, 15, 26, 0.82);
+  box-shadow: 0 3px 20px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+}
+.dashboard-indoor-minimap svg { display: block; width: 100%; height: 100%; }
+.floorplan-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0 0; color: #a8b7cf; font-size: 12px; }
+.floorplan-controls label { cursor: pointer; }
+.floorplan-directions { display: flex; gap: 4px; margin-left: auto; }
+.floorplan-directions button { min-width: 32px; min-height: 32px; border: 1px solid #52647a; border-radius: 7px; background: #1d2938; color: #f8fafc; font-size: 18px; cursor: pointer; }
+.floorplan-directions button:hover, .floorplan-directions button:focus-visible { background: #315377; outline: 2px solid #7dd3fc; }
+.dashboard-indoor-minimap-title,
+.dashboard-indoor-minimap-status {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  max-width: 88%;
+  overflow: hidden;
+  transform: translateX(-50%);
+  color: #f1f5f9;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 4px #020617;
+  font-size: 10px;
+}
+.dashboard-indoor-minimap-title { top: 28px; font-weight: 800; letter-spacing: 0.04em; font-size: 9px; }
+.dashboard-indoor-minimap-status { bottom: 28px; color: #cbd5e1; font-size: 9px; }
 .cam-feed .card-header { margin-bottom: 0; }
 
-/* Map */
-.house-map-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.house-map-card .card-header { margin-bottom: 0; }
-.map-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-.house-map-canvas {
-  flex: 1;
-  min-height: 300px;
-  border: 1px solid #26394e;
-  border-radius: 11px;
-  overflow: hidden;
-  background-color: #0a1421;
-  background-image:
-    linear-gradient(#152538 1px, transparent 1px),
-    linear-gradient(90deg, #152538 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-.house-map-canvas svg { display: block; width: 100%; height: 100%; }
-.house-map-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.house-map-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  color: var(--muted);
-  font-size: 0.72rem;
-}
-.house-map-legend span { display: inline-flex; align-items: center; gap: 6px; }
-.house-map-legend i {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background: #8298aa;
-}
-.house-map-camera-status { color: var(--muted); font-size: 0.72rem; }
-.house-map-camera-status strong { color: var(--text); }
 
 /* Sensor panel */
 .sensor-panel {
@@ -620,9 +617,7 @@ body {
 
 @media (max-width: 700px) {
   .cam-grid { grid-template-columns: 1fr; }
-  .house-map-canvas { min-height: 260px; }
   .camera-stage { aspect-ratio: 4 / 3; }
-  .map-actions { width: 100%; justify-content: flex-start; }
 }
 
 @media (max-width: 900px) {
@@ -631,14 +626,16 @@ body {
 }
 
 @media (max-width: 560px) {
+  .dashboard-indoor-minimap { right: 8px; bottom: 8px; width: 156px; height: 156px; }
+  .dashboard-indoor-minimap-title { top: 22px; }
+  .dashboard-indoor-minimap-status { bottom: 22px; }
   .topbar { padding: 12px 14px; }
   .tabbar { padding: 8px 14px; }
   .container { padding: 12px 14px; }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .kpi-value { font-size: 1.25rem; }
-  .sim-buttons, .profile-box, .form-grid-2 { grid-template-columns: 1fr; }
+  .profile-box, .form-grid-2 { grid-template-columns: 1fr; }
   .btn { width: 100%; }
   .topbar-actions .btn, .card-header .btn, .sos-actions .btn, .list-item-actions .btn { width: auto; }
-  .map-actions .btn { width: auto; }
   .sensor-grid { grid-template-columns: 1fr; }
 }

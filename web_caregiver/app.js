@@ -18,6 +18,9 @@ function initializePhoneClientQr() {
 }
 
 let currentState = null;
+let lastNearbyLookupKey = "";
+let lastNearbyLookupAt = 0;
+const NEARBY_LOOKUP_MIN_INTERVAL_MS = 60_000;
 let currentUser = null;
 let recentWsLogs = [];
 let isBackendConnected = false;
@@ -34,6 +37,20 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function parseMedicationSchedule(value) {
+  const rawSlots = String(value || "").split(",").map((slot) => slot.trim()).filter(Boolean);
+  const validSlot = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (rawSlots.some((slot) => !validSlot.test(slot))) {
+    showToast("Giờ nhắc phải theo định dạng 24 giờ HH:MM (ví dụ 07:30, 20:00).", "warn");
+    return null;
+  }
+  if (new Set(rawSlots).size !== rawSlots.length) {
+    showToast("Mỗi giờ nhắc chỉ nhập một lần cho một thuốc.", "warn");
+    return null;
+  }
+  return rawSlots;
 }
 
 function showToast(message, type = "info") {
@@ -351,7 +368,9 @@ function renderAll() {
 
 function renderKPIs() {
   const life = currentState.latest_lifestyle || {};
-  const medRate = Math.round((life.medication_adherence_rate ?? 1.0) * 100);
+  const medRate = life.source && typeof life.medication_adherence_rate === "number" && Number.isFinite(life.medication_adherence_rate)
+    ? Math.round(Number(life.medication_adherence_rate) * 100)
+    : null;
 
   const kpiStatus = document.getElementById("kpiStatus");
   const hasSos = Boolean(currentState.sos_state && currentState.sos_state.status);
@@ -361,19 +380,25 @@ function renderKPIs() {
   } else if (hasSos) {
     kpiStatus.textContent = currentState.sos_state.status === "ESCALATED" ? "KHẨN CẤP SOS" : "Đang xác minh";
     kpiStatus.className = "kpi-value status-danger";
-  } else if (life.has_anomaly) {
+  } else if (life.has_anomaly === true) {
     kpiStatus.textContent = "Cần hỏi thăm";
     kpiStatus.className = "kpi-value status-warn";
   } else if (life.severity === "REMINDER") {
     kpiStatus.textContent = "Nhắc nhở";
     kpiStatus.className = "kpi-value status-warn";
+  } else if (!life.timestamp || life.severity === "UNKNOWN") {
+    kpiStatus.textContent = "Chưa có dữ liệu";
+    kpiStatus.className = "kpi-value";
+  } else if (life.severity === "NORMAL") {
+    kpiStatus.textContent = "Đang theo dõi";
+    kpiStatus.className = "kpi-value status-safe";
   } else {
     kpiStatus.textContent = "Bình thường";
     kpiStatus.className = "kpi-value status-safe";
   }
 
   const timeText = life.timestamp ? new Date(life.timestamp).toLocaleTimeString("vi-VN") : "--:--";
-  document.getElementById("kpiStatusSub").textContent = `Cập nhật ${timeText}`;
+  document.getElementById("kpiStatusSub").textContent = life.timestamp ? `Cập nhật ${timeText}` : "Chưa nhận dữ liệu theo dõi";
 
   const mapEl = document.getElementById("kpiMapStatus");
   const mapSubEl = document.getElementById("kpiMapSub");
@@ -389,9 +414,11 @@ function renderKPIs() {
       const bounds = mapStatus.room_bounds ? `${mapStatus.room_bounds[0]}×${mapStatus.room_bounds[1]}m` : "--";
       mapSubEl.textContent = `Phòng ${bounds} • ${mapStatus.landmark_count ?? 0} mốc cố định`;
     } else {
-      mapEl.textContent = "Lỗi Map";
-      mapEl.className = "kpi-value status-danger";
-      mapSubEl.textContent = (mapStatus.errors && mapStatus.errors[0]) || "Schema JSON không hợp lệ";
+      const mapError = (mapStatus.errors && mapStatus.errors[0]) || "Schema JSON không hợp lệ";
+      const missingMap = mapError.includes("Không tìm thấy file bản đồ");
+      mapEl.textContent = missingMap ? "Chưa cấu hình" : "Lỗi Map";
+      mapEl.className = missingMap ? "kpi-value" : "kpi-value status-danger";
+      mapSubEl.textContent = missingMap ? "Cấu hình ECHOCARE_INDOOR_MAP bằng bản đồ đo thực" : mapError;
     }
   }
 
@@ -418,7 +445,7 @@ function renderKPIs() {
     }
   }
 
-  document.getElementById("kpiMedRate").textContent = `${medRate}%`;
+  document.getElementById("kpiMedRate").textContent = medRate === null ? "—" : `${medRate}%`;
   const dangerMeds = (currentState.recent_medicine_logs || []).filter(
     (m) => m.status === "DANGER_ALLERGY" || m.status === "EXPIRED" || m.status === "NEEDS_VERIFICATION"
   ).length;
@@ -474,6 +501,7 @@ function renderProfileAndGPS() {
       }
       gpsMetaEl.textContent = parts.length ? parts.join(" · ") : "Đã nhận tọa độ";
     }
+    maybeFetchNearbyMedical(loc);
   } else {
     gpsCoordsEl.textContent = "Chưa có tín hiệu GPS từ thiết bị";
     gpsLinkEl.classList.add("hidden");
@@ -529,47 +557,26 @@ function renderMedicineSection() {
   const meds = currentState.user_profile?.current_medications || [];
   document.getElementById("medScheduleList").innerHTML =
     meds
-      .map(
-        (m, idx) => `
+      .map((m, idx) => {
+        const slots = Array.isArray(m.schedule) ? m.schedule : [];
+        const validSlots = slots.filter((slot) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(slot).trim()));
+        const invalidCount = slots.length - validSlots.length;
+        const scheduleStatus = !slots.length ? "Chưa đặt giờ" : invalidCount ? "Giờ không hợp lệ" : "Theo lịch";
+        const badgeClass = !slots.length || invalidCount ? "badge-warn" : "badge-safe";
+        return `
       <div class="list-item">
         <div class="list-item-main">
           <strong>${escapeHtml(m.name)}</strong>
-          <span class="list-item-sub">${escapeHtml(m.dosage)} • Giờ: ${escapeHtml((m.schedule || []).join(", ") || "Chưa đặt")}</span>
+          <span class="list-item-sub">${escapeHtml(m.dosage)} • Giờ nhắc: ${escapeHtml(validSlots.join(", ") || "Chưa đặt giờ")}${invalidCount ? ` • Có ${invalidCount} giờ sai định dạng, cần sửa` : ""}</span>
         </div>
         <div class="list-item-actions">
-          <span class="badge badge-safe">Theo đơn</span>
-          <button class="btn btn-primary btn-sm btn-remind-med-item" type="button" data-med-name="${escapeHtml(m.name)}">Nhắc uống</button>
+          <span class="badge ${badgeClass}">${scheduleStatus}</span>
           <button class="btn btn-danger-outline btn-sm btn-del-med" type="button" data-med-index="${idx}">Xóa</button>
         </div>
       </div>
-    `
-      )
-      .join("") || `<div class="list-item">Chưa có thuốc nào trong đơn. Hãy thêm ở form phía trên.</div>`;
-
-  const logs = [...(currentState.recent_medicine_logs || [])].reverse();
-  const statusMap = {
-    SAFE: { label: "An toàn", cls: "badge-safe" },
-    DANGER_ALLERGY: { label: "DỊ ỨNG!", cls: "badge-danger" },
-    EXPIRED: { label: "Hết hạn", cls: "badge-danger" },
-    NEEDS_VERIFICATION: { label: "Cần xác minh", cls: "badge-warn" },
-    UNLISTED: { label: "Ngoài đơn", cls: "badge-warn" },
-  };
-
-  document.getElementById("medLogsList").innerHTML =
-    logs
-      .map((log) => {
-        const badge = statusMap[log.status] || { label: log.status || "?", cls: "badge-neutral" };
-        return `
-        <div class="list-item">
-          <div class="list-item-main">
-            <strong>${escapeHtml(log.medicine_name)}</strong>
-            <span class="list-item-sub">${escapeHtml(log.voice_prompt || "")}</span>
-          </div>
-          <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
-        </div>
-      `;
+    `;
       })
-      .join("") || `<div class="list-item">Chưa có lượt quét thuốc nào.</div>`;
+      .join("") || `<div class="list-item">Chưa có thuốc nào trong đơn. Hãy thêm ở form phía trên.</div>`;
 }
 
 async function acknowledgeAlert(eventId) {
@@ -631,11 +638,17 @@ function renderWsLogs() {
         const ev = item.response?.event || "LOG";
         const cls = ev === "SOS_VERIFY" ? "badge-danger" : ev === "INVALID_PAYLOAD" ? "badge-warn" : "badge-safe";
         const time = item.logged_at ? new Date(item.logged_at).toLocaleTimeString("vi-VN") : "";
+        const payload = item.payload ?? {};
+        const payloadKeys = payload && typeof payload === "object" ? Object.keys(payload).length : 0;
         return `
         <div class="list-item">
           <div class="list-item-main">
             <strong>${escapeHtml(item.channel)} • ${escapeHtml(ev)}</strong>
-            <span class="list-item-sub">${escapeHtml(time)} • ${escapeHtml(JSON.stringify(item.payload))}</span>
+            <span class="list-item-sub">${escapeHtml(time)} • ${payloadKeys} trường dữ liệu</span>
+            <details class="ws-log-payload">
+              <summary>Xem dữ liệu sự kiện</summary>
+              <pre>${escapeHtml(JSON.stringify(payload, null, 2))}</pre>
+            </details>
           </div>
           <span class="badge ${cls}">${escapeHtml(ev)}</span>
         </div>
@@ -736,7 +749,7 @@ async function saveMedicalProfile(medicationsOverride = null) {
   const user = currentState?.user_profile || {};
   const payload = {
     full_name: document.getElementById("profFullName")?.value.trim() || user.full_name || "Người dùng",
-    age: Number(document.getElementById("profAge")?.value) || user.age || 65,
+    age: Number(document.getElementById("profAge")?.value) || user.age || null,
     blood_type: document.getElementById("profBloodType")?.value || user.blood_type || "Chưa rõ",
     chronic_conditions: (document.getElementById("profConditions")?.value || "")
       .split(",")
@@ -765,11 +778,8 @@ document.getElementById("medAddForm")?.addEventListener("submit", async (e) => {
   const name = document.getElementById("medInputName").value.trim();
   if (!name) return;
   const dosage = document.getElementById("medInputDosage").value.trim() || "Theo chỉ định";
-  const schedule = document
-    .getElementById("medInputSchedule")
-    .value.split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const schedule = parseMedicationSchedule(document.getElementById("medInputSchedule").value);
+  if (schedule === null) return;
 
   const currentMeds = [...(currentState?.user_profile?.current_medications || [])];
   currentMeds.push({ name, dosage, schedule });
@@ -778,16 +788,6 @@ document.getElementById("medAddForm")?.addEventListener("submit", async (e) => {
 });
 
 document.getElementById("medScheduleList")?.addEventListener("click", async (e) => {
-  const remindBtn = e.target.closest(".btn-remind-med-item");
-  if (remindBtn) {
-    const medName = remindBtn.dataset.medName || "thuốc theo đơn";
-    const res = await sendAction("/api/v1/medicine/remind", { medicine_name: medName });
-    if (res) {
-      ttsDispatcher.speak(res.voice_prompt || `Đến giờ uống thuốc ${medName} rồi.`, 1);
-      showToast(`Đã phát lệnh nhắc uống ${medName}`, "safe");
-    }
-    return;
-  }
   const btn = e.target.closest(".btn-del-med");
   if (!btn) return;
   const idx = Number(btn.dataset.medIndex);
@@ -801,9 +801,14 @@ async function fetchNearbyMedical(radiusKm) {
   const listEl = document.getElementById("nearbyMedicalList");
   if (!listEl) return;
   const rad = Number(radiusKm || document.getElementById("nearbyRadiusSelect")?.value || 3);
+  const loc = currentState?.latest_location;
+  const lookupKey = loc && typeof loc.lat === "number" && typeof loc.lng === "number"
+    ? `${loc.lat.toFixed(4)},${loc.lng.toFixed(4)},${rad}`
+    : `no-location,${rad}`;
+  lastNearbyLookupAt = Date.now();
+  lastNearbyLookupKey = lookupKey;
   listEl.innerHTML = `<div class="list-item">Đang dò cơ sở y tế trong bán kính ${rad} km...</div>`;
   try {
-    const loc = currentState?.latest_location;
     const qs = new URLSearchParams({ radius_km: String(rad) });
     if (loc && typeof loc.lat === "number" && typeof loc.lng === "number") {
       qs.set("lat", String(loc.lat));
@@ -842,6 +847,16 @@ async function fetchNearbyMedical(radiusKm) {
   } catch (err) {
     listEl.innerHTML = `<div class="list-item">Lỗi dò cơ sở y tế: ${escapeHtml(err.message || err)}</div>`;
   }
+}
+
+function maybeFetchNearbyMedical(loc) {
+  const sosStatus = currentState?.sos_state?.status;
+  if (!isBackendConnected || !currentUser || !loc || !["VERIFYING", "ESCALATED"].includes(sosStatus)) return;
+  const radius = Number(document.getElementById("nearbyRadiusSelect")?.value || 5);
+  const key = `${loc.lat.toFixed(4)},${loc.lng.toFixed(4)},${radius}`;
+  if (key === lastNearbyLookupKey) return;
+  if (Date.now() - lastNearbyLookupAt < NEARBY_LOOKUP_MIN_INTERVAL_MS) return;
+  fetchNearbyMedical(radius);
 }
 
 document.getElementById("btnFindNearbyMed")?.addEventListener("click", () => fetchNearbyMedical());
@@ -888,7 +903,6 @@ document.getElementById("refreshBtn")?.addEventListener("click", () => {
   fetchRecentLogs();
 });
 document.getElementById("btnReloadLogs")?.addEventListener("click", fetchRecentLogs);
-document.getElementById("btnResetDemo")?.addEventListener("click", () => sendAction("/api/v1/demo/reset"));
 document.getElementById("btnSosCancel")?.addEventListener("click", () => {
   ttsDispatcher.cancel();
   sendAction("/api/v1/sos/cancel");
@@ -896,26 +910,6 @@ document.getElementById("btnSosCancel")?.addEventListener("click", () => {
 document.getElementById("btnSosEscalate")?.addEventListener("click", () =>
   sendAction("/api/v1/sos/escalate", { force: true })
 );
-document.getElementById("btnRemindMed")?.addEventListener("click", () => {
-  const firstMed = currentState?.user_profile?.current_medications?.[0]?.name || "Amlodipine 5mg";
-  sendAction("/api/v1/medicine/remind", { medicine_name: firstMed });
-});
-
-document.getElementById("simAllergyMed")?.addEventListener("click", () => {
-  sendAction("/api/v1/medicine/scan", {
-    ocr_lines: ["Penicillin V 500mg", "HSD: 10/2027"],
-    ocr_confidence: 0.95,
-  });
-});
-
-document.getElementById("simFallSos")?.addEventListener("click", () => {
-  ttsDispatcher.speak("Cảnh báo khẩn cấp! Đang xác minh trợ giúp SOS.", "critical");
-  sendAction("/api/v1/sos/trigger", {
-    reason: "Diễn tập kích hoạt SOS khẩn cấp (Demo)",
-    lat: 21.0285,
-    lng: 105.8542,
-  });
-});
 
 // --- Smart Speech Dispatcher ---
 class SmartSpeechDispatcher {

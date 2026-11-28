@@ -287,15 +287,31 @@
 
     .alert-banner {
       display: none;
+      position: absolute;
+      z-index: 3;
+      left: 8px;
+      bottom: 8px;
+      max-width: calc(100% - 16px);
       background: #7f1d1d;
       color: #fee2e2;
-      padding: 10px;
-      border-radius: 8px;
-      text-align: center;
+      padding: 6px 10px;
+      border-radius: 999px;
+      text-align: left;
       font-weight: 700;
-      font-size: 0.9rem;
+      font-size: 0.76rem;
       border: 1px solid #ef4444;
     }
+    .alert-banner::before {
+      content: "";
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      margin-right: 7px;
+      border-radius: 50%;
+      background: #f87171;
+      vertical-align: 1px;
+    }
+
   </style>
 </head>
 
@@ -306,14 +322,13 @@
     <span id="connBadge" class="badge badge-offline">Mất Kết Nối</span>
   </div>
 
-  <div id="fallAlertBanner" class="alert-banner">
-    CẢNH BÁO TÉ NGÃ KHẨN CẤP - ĐÃ GỬI TÍN HIỆU SOS
-  </div>
-
   <!-- Khung Camera điện thoại -->
   <div class="camera-card">
     <video id="phoneVideo" autoplay playsinline muted></video>
     <canvas id="captureCanvas"></canvas>
+    <div id="fallAlertBanner" class="alert-banner" role="status" aria-live="assertive">
+      Va chạm phát hiện · Đang xác minh SOS
+    </div>
     <div class="camera-overlay">
       <span id="streamFps">FPS: 0</span> • <span id="cameraState">Camera Tắt</span>
     </div>
@@ -385,36 +400,65 @@
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${protocol}//${location.host}/ws/phone_stream`;
     let ws = null;
+    let wsReconnectTimer = null;
+    let waitingForPhoneSlot = false;
     const connBadge = document.getElementById("connBadge");
-
     let lastProximityAlertTime = 0;
     let lastCurrencyAnnounceTime = 0;
     let latestGpsPayload = null;
 
     function connectWs() {
-      ws = new WebSocket(wsUrl);
-      ws.binaryType = "arraybuffer";
+      if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
+      const socket = new WebSocket(wsUrl);
+      ws = socket;
+      socket.binaryType = "arraybuffer";
 
-      ws.onopen = () => {
-        connBadge.textContent = "Đã Kết Nối";
-        connBadge.className = "badge badge-online";
-        log("WebSocket đã kết nối máy chủ EchoCare.");
-        ws.send(JSON.stringify({ type: "SET_MODE", mode: "auto" }));
-        if (latestGpsPayload) ws.send(JSON.stringify(latestGpsPayload));
-      };
-
-      ws.onclose = () => {
-        connBadge.textContent = "Mất Kết Nối";
+      socket.onopen = () => {
+        if (ws !== socket) return;
+        connBadge.textContent = "Đang xác nhận phiên...";
         connBadge.className = "badge badge-offline";
-        setTimeout(connectWs, 2000);
       };
 
-      ws.onmessage = (event) => {
+      socket.onclose = () => {
+        if (ws !== socket) return;
+        connBadge.textContent = waitingForPhoneSlot ? "Đang chờ điện thoại hiện tại" : "Mất Kết Nối";
+        connBadge.className = "badge badge-offline";
+        if (!wsReconnectTimer) {
+          wsReconnectTimer = setTimeout(() => {
+            wsReconnectTimer = null;
+            connectWs();
+          }, waitingForPhoneSlot ? 5000 : 2000);
+        }
+      };
+
+      socket.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
           const now = Date.now();
 
-          if (msg.type === "MED_REMINDER" || msg.event === "MED_REMINDER") {
+          if (msg.type === "PHONE_REJECTED") {
+            if (!waitingForPhoneSlot) log(msg.reason || "Máy chủ đang được một điện thoại khác sử dụng; thiết bị này sẽ tự thử lại.");
+            waitingForPhoneSlot = true;
+            connBadge.textContent = "Đang chờ điện thoại hiện tại";
+            connBadge.className = "badge badge-offline";
+            const cameraButton = document.getElementById("btnToggleCam");
+            if (cameraButton) cameraButton.disabled = true;
+            if (isStreaming) stopStreaming();
+            return;
+          } else if (msg.type === "PHONE_CONNECTED") {
+            waitingForPhoneSlot = false;
+            connBadge.textContent = "Đã Kết Nối";
+            connBadge.className = "badge badge-online";
+            const cameraButton = document.getElementById("btnToggleCam");
+            if (cameraButton) cameraButton.disabled = false;
+            log("Điện thoại này đã được cấp phiên camera.");
+            if (socket.readyState === WebSocket.OPEN) {
+              socket.send(JSON.stringify({ type: "SET_MODE", mode: "auto" }));
+              if (isStreaming) socket.send(JSON.stringify({ type: "CAMERA_STATUS", active: true }));
+            }
+            if (latestGpsPayload && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(latestGpsPayload));
+            return;
+          } else if (msg.type === "MED_REMINDER" || msg.event === "MED_REMINDER") {
             const reminder = msg.voice_prompt || `Đến giờ uống thuốc ${msg.medicine_name || ""}`;
             log(`[NHẮC THUỐC] ${reminder}`);
             speakPhoneVi(reminder);
@@ -426,6 +470,12 @@
               playAudioEarcon('CURRENCY_FOUND');
               if (navigator.vibrate) navigator.vibrate([150, 60, 150]);
               speakPhoneVi(`Phát hiện ${msg.text}, cách ${msg.distance} mét`);
+            }
+          } else if (msg.type === "MAP_COLLISION") {
+            if (now - lastProximityAlertTime > 1800) {
+              lastProximityAlertTime = now;
+              speakPhoneVi(`Cảnh báo va chạm ${msg.label || "vật cản"}`);
+              if (navigator.vibrate) navigator.vibrate([180, 80, 180]);
             }
           } else if (msg.type === "PROXIMITY_ALERT") {
             if (now - lastProximityAlertTime > 1800) {
@@ -695,8 +745,10 @@
     }
 
     let isStreaming = false;
+    let cameraStartInProgress = false;
     let isSendingFrame = false;
     let streamTimer = null;
+    let streamGeneration = 0;
     let frameCount = 0;
     let lastFpsTs = performance.now();
 
@@ -704,6 +756,9 @@
       getAudioCtx();
       startSensors(true);
       if (!isStreaming) {
+        if (cameraStartInProgress) return;
+        cameraStartInProgress = true;
+        btnToggleCam.disabled = true;
         try {
           const mediaDevices = navigator.mediaDevices;
           if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
@@ -722,7 +777,14 @@
             audio: false
           });
           video.srcObject = stream;
+          await video.play();
+          stream.getVideoTracks().forEach((track) => {
+            track.addEventListener("ended", () => {
+              if (isStreaming) stopStreaming();
+            }, { once: true });
+          });
           isStreaming = true;
+          if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "CAMERA_STATUS", active: true }));
           btnToggleCam.textContent = "Dừng Camera";
           btnToggleCam.style.borderColor = "#94a3b8";
           cameraStateEl.textContent = "Đang Chạy";
@@ -730,8 +792,16 @@
           speakPhoneVi("Camera đã bật");
           startAdaptiveStreaming();
         } catch (err) {
+          if (video.srcObject) {
+            video.srcObject.getTracks().forEach((track) => track.stop());
+            video.srcObject = null;
+          }
+          isStreaming = false;
           log("Lỗi quyền Camera: " + err.message);
           alert("Không thể mở Camera: " + err.message);
+        } finally {
+          cameraStartInProgress = false;
+          btnToggleCam.disabled = waitingForPhoneSlot;
         }
       } else {
         stopStreaming();
@@ -739,7 +809,10 @@
     });
 
     function stopStreaming() {
+      streamGeneration++;
       if (streamTimer) clearTimeout(streamTimer);
+      streamTimer = null;
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "CAMERA_STATUS", active: false }));
       if (video.srcObject) {
         video.srcObject.getTracks().forEach(t => t.stop());
         video.srcObject = null;
@@ -756,7 +829,10 @@
 
     // VÒNG LẶP GỬI FRAME THÍCH ỨNG: KHÔNG BAO GIỜ BỊ DỒN TOA BUFFER
     function startAdaptiveStreaming() {
+      const generation = ++streamGeneration;
+      isSendingFrame = false;
       function sendFrame() {
+        if (generation !== streamGeneration || !isStreaming) return;
         if (!isStreaming || !video.videoWidth || !ws || ws.readyState !== WebSocket.OPEN) {
           streamTimer = setTimeout(sendFrame, 100);
           return;
@@ -773,7 +849,7 @@
         // GIỮ NGUYÊN TỈ LỆ KHÔNG GIAN CỦA CAMERA (CHỐNG BÓP MÉO TỜ TIỀN)
         const vW = video.videoWidth;
         const vH = video.videoHeight;
-        const maxSide = 480;
+        const maxSide = 400;
         if (vH >= vW) {
           canvas.height = maxSide;
           canvas.width = Math.round(maxSide * (vW / vH));
@@ -786,6 +862,7 @@
 
         canvas.toBlob((blob) => {
           try {
+            if (generation !== streamGeneration || !isStreaming) return;
             if (blob && ws && ws.readyState === WebSocket.OPEN) {
               ws.send(blob);
               frameCount++;
@@ -797,9 +874,11 @@
               }
             }
           } finally {
-            isSendingFrame = false;
-            // Nhịp gửi ổn định ~10-12 FPS mượt mà
-            streamTimer = setTimeout(sendFrame, 80);
+            if (generation === streamGeneration) {
+              isSendingFrame = false;
+              // Giữ tối đa khoảng 6 FPS; bỏ khung cũ khi mạng hoặc AI đang bận.
+              if (isStreaming) streamTimer = setTimeout(sendFrame, 160);
+            }
           }
         }, "image/jpeg", 0.65);
       }
@@ -968,10 +1047,10 @@
       }
     }, 1000);
 
-    // Gửi Telemetry đều đặn 10Hz
+    // Gửi telemetry 4Hz; bước chân vẫn được gửi ngay khi phát hiện.
     setInterval(() => {
       sendTelemetryNow();
-    }, 100);
+    }, 250);
 
     // 7. Theo dõi GPS thật liên tục khi trang được mở và quyền vị trí được cấp.
     function startRealGpsTracking() {

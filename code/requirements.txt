@@ -8,6 +8,7 @@ pyod>=2.0.0,<4.0.0
 
 # Backend API & Real-time WebSocket
 fastapi>=0.115.0,<1.0.0
+pydantic>=2.7.0,<3.0.0
 uvicorn[standard]>=0.30.0,<1.0.0
 websockets>=12.0,<18.0
 python-multipart>=0.0.12,<1.0.0

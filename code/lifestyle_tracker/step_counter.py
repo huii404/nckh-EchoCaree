@@ -151,6 +151,7 @@ class PhoneSensorStepCounter:
         az: float,
         timestamp_sec: Optional[float] = None,
         unit: Optional[str] = None,
+        count_steps: bool = True,
     ) -> Dict[str, Any]:
         """Xử lý từng mẫu gia tốc (ax, ay, az) theo thời gian thực."""
         raw_unit = unit if unit is not None else self.unit
@@ -162,6 +163,16 @@ class PhoneSensorStepCounter:
 
         scale = GRAVITY_MS2 if active_unit == "g" else 1.0
         raw_mag = math.sqrt(ax * ax + ay * ay + az * az) * scale
+        if not math.isfinite(raw_mag):
+            return {
+                "magnitude_ms2": 0.0,
+                "filtered_magnitude_ms2": round(self._filtered_mag or GRAVITY_MS2, 2),
+                "step_detected": False,
+                "total_steps": self.total_steps,
+                "distance_km": round((self.total_steps * self.stride_length_m) / 1000.0, 3),
+                "activity_state": "STILL",
+                "fall_suspected": False,
+            }
 
         now_ts = float(timestamp_sec) if timestamp_sec is not None else time.monotonic()
 
@@ -175,6 +186,7 @@ class PhoneSensorStepCounter:
             self._post_impact_active_samples = 0
             self._baseline_mag = GRAVITY_MS2
             self._recent_valley_mag = GRAVITY_MS2
+            self._last_sample_ts = None
 
         dt = 0.1 if self._last_sample_ts is None else (now_ts - self._last_sample_ts)
         self._last_sample_ts = now_ts
@@ -206,13 +218,11 @@ class PhoneSensorStepCounter:
         is_impact_spike = raw_mag >= self.fall_impact_threshold
 
         if is_impact_spike:
-            if (
-                self._impact_candidate_ts is None
-                or ((now_ts - self._impact_candidate_ts) > 0.35 and self._impact_still_samples == 0)
-            ):
-                self._impact_candidate_ts = now_ts
-                self._impact_still_samples = 0
-                self._post_impact_active_samples = 0
+            # A later impact starts a fresh confirmation window; never reuse an
+            # earlier candidate's elapsed time after another movement/impact.
+            self._impact_candidate_ts = now_ts
+            self._impact_still_samples = 0
+            self._post_impact_active_samples = 0
             activity_state = "IMPACT_CANDIDATE"
         elif self._impact_candidate_ts is not None:
             elapsed_since_impact = now_ts - self._impact_candidate_ts
@@ -255,6 +265,8 @@ class PhoneSensorStepCounter:
         enough_gap = self._last_step_ts is None or (now_ts - self._last_step_ts) >= self.min_step_interval_sec
         step_detected = False
         if (
+            count_steps
+            and
             not is_impact_spike
             and filt_mag >= dyn_peak
             and prominence_ok

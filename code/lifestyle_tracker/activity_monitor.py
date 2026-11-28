@@ -27,11 +27,11 @@ class LifestyleMonitor:
         auto_load: bool = False,
     ):
         self.baseline_config = dict(baseline_config)
-        self.typical_wakeup = baseline_config.get("typical_wakeup_time", "06:30")
-        self.wakeup_grace_min = baseline_config.get("wakeup_grace_minutes", 45)
-        self.typical_sleep = baseline_config.get("typical_sleep_time", "22:00")
-        self.daily_goal_km = baseline_config.get("daily_distance_goal_km", 2.0)
-        self.max_inactivity_min = baseline_config.get("max_daytime_inactivity_minutes", 180)
+        self.typical_wakeup = baseline_config.get("typical_wakeup_time") or "06:30"
+        self.wakeup_grace_min = self._valid_nonnegative(baseline_config.get("wakeup_grace_minutes"), 45)
+        self.typical_sleep = baseline_config.get("typical_sleep_time") or "22:00"
+        self.daily_goal_km = self._valid_positive(baseline_config.get("daily_distance_goal_km"), 2.0)
+        self.max_inactivity_min = self._valid_nonnegative(baseline_config.get("max_daytime_inactivity_minutes"), 180)
 
         self.pyod_model = None
         self.pyod_scaler = None
@@ -50,6 +50,19 @@ class LifestyleMonitor:
         self.pyod_threshold = None
         self.pyod_model_type = None
         self.pyod_metadata = {}
+
+    @staticmethod
+    def _valid_nonnegative(value: Any, default: float) -> float:
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return default
+        return parsed if np.isfinite(parsed) and parsed >= 0 else default
+
+    @classmethod
+    def _valid_positive(cls, value: Any, default: float) -> float:
+        parsed = cls._valid_nonnegative(value, default)
+        return parsed if parsed > 0 else default
 
     def load_pyod_model(self, path: Optional[str] = None) -> bool:
         """Nạp bundle PyOD (scaler, model, threshold) từ đĩa. Trả về False nếu file không hợp lệ."""
@@ -130,8 +143,16 @@ class LifestyleMonitor:
 
     @staticmethod
     def _time_to_minutes(hhmm: str) -> int:
-        h, m = map(int, hhmm.split(":"))
-        return (h * 60 + m) % 1440
+        try:
+            parts = str(hhmm).split(":")
+            if len(parts) != 2:
+                raise ValueError
+            h, m = map(int, parts)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Time must use HH:MM format") from exc
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            raise ValueError("Time must be within 00:00 and 23:59")
+        return h * 60 + m
 
     @classmethod
     def _wakeup_delay_minutes(cls, actual_hhmm: str, typical_hhmm: str) -> int:
@@ -244,8 +265,12 @@ class LifestyleMonitor:
 
             if hasattr(self.pyod_model, "decision_function"):
                 pyod_score = float(self.pyod_model.decision_function(x)[0])
-            if self.pyod_threshold is not None and pyod_score is not None:
+            if self.pyod_threshold is not None and np.isfinite(self.pyod_threshold) and pyod_score is not None and np.isfinite(pyod_score):
                 pyod_anomaly = pyod_score > float(self.pyod_threshold)
+            elif pyod_score is not None and not np.isfinite(pyod_score):
+                pyod_anomaly = True
+            elif self.pyod_threshold is None or not np.isfinite(self.pyod_threshold):
+                pyod_anomaly = False
             else:
                 pyod_anomaly = int(self.pyod_model.predict(x)[0]) == 1
 
@@ -255,11 +280,17 @@ class LifestyleMonitor:
 
         severity = "NEEDS_CHECK" if check_alerts else ("REMINDER" if reminders else "NORMAL")
         all_alerts = check_alerts + reminders
-        progress_pct = round((distance_km / max(self.daily_goal_km, 0.1)) * 100, 1)
+        try:
+            parsed_distance = float(distance_km)
+        except (TypeError, ValueError):
+            parsed_distance = 0.0
+        distance_value = parsed_distance if np.isfinite(parsed_distance) and parsed_distance >= 0 else 0.0
+        goal_progress = (distance_value / max(self.daily_goal_km, 0.1)) * 100
+        progress_pct = round(goal_progress, 1)
 
         return {
             "timestamp": datetime.now().isoformat(),
-            "distance_km": distance_km,
+            "distance_km": distance_value,
             "goal_progress_pct": progress_pct,
             "wakeup_delay_min": wakeup_delay_min,
             "medication_adherence_rate": medication_adherence_rate,

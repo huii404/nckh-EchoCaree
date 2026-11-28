@@ -151,10 +151,12 @@ class AuthDatabase:
         patient_name: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Tạo tài khoản mới, đồng thời khởi tạo hồ sơ y tế & liên hệ người thân mặc định."""
-        clean_username = username.strip()
-        clean_name = full_name.strip()
-        clean_phone = phone.strip()
-        clean_email = email.strip() if email and email.strip() else None
+        clean_username = str(username or "").strip()
+        clean_name = str(full_name or "").strip()
+        clean_phone = str(phone or "").strip()
+        clean_email_value = str(email or "").strip()
+        clean_email = clean_email_value or None
+        clean_relationship = str(relationship or "").strip() or "Người giám hộ chính"
 
         if len(clean_username) < 3:
             raise ValueError("Tên đăng nhập phải có ít nhất 3 ký tự.")
@@ -219,7 +221,7 @@ class AuthDatabase:
                 (
                     user_id,
                     clean_name,
-                    relationship.strip() or "Người giám hộ chính",
+                    clean_relationship,
                     clean_phone or "Chưa cập nhật SĐT",
                     clean_email or "",
                     now_iso,
@@ -230,7 +232,7 @@ class AuthDatabase:
 
     def authenticate_user(self, username: str, password: str) -> Optional[Dict[str, Any]]:
         """Xác thực tài khoản bằng username hoặc email."""
-        clean = username.strip()
+        clean = str(username or "").strip()
         if not clean or not password:
             return None
         with self._db() as conn:
@@ -343,9 +345,9 @@ class AuthDatabase:
         allergies: List[str],
         current_medications: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
-        clean_name = full_name.strip() or "Người dùng"
-        clean_age = age if (age is not None and 0 < age < 130) else 65
-        clean_blood = blood_type.strip() or "Chưa rõ"
+        clean_name = str(full_name or "").strip() or "Người dùng"
+        clean_age = age if isinstance(age, int) and not isinstance(age, bool) and 0 < age < 130 else 65
+        clean_blood = str(blood_type or "").strip() or "Chưa rõ"
         clean_conditions = [c.strip() for c in chronic_conditions if str(c).strip()]
         clean_allergies = [a.strip() for a in allergies if str(a).strip()]
         clean_meds: List[Dict[str, Any]] = []
@@ -417,8 +419,10 @@ class AuthDatabase:
         relationship: str = "",
         priority: int = 1,
     ) -> Dict[str, Any]:
-        clean_name = name.strip()
-        clean_phone = phone.strip()
+        clean_name = str(name or "").strip()
+        clean_phone = str(phone or "").strip()
+        clean_relationship = str(relationship or "").strip()
+        clean_email = str(email or "").strip()
         if not clean_name:
             raise ValueError("Tên người thân không được để trống.")
         if not clean_phone:
@@ -431,7 +435,7 @@ class AuthDatabase:
                 INSERT INTO emergency_contacts (user_id, priority, name, relationship, phone, email, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (user_id, prio, clean_name, relationship.strip(), clean_phone, email.strip(), now_iso),
+                (user_id, prio, clean_name, clean_relationship, clean_phone, clean_email, now_iso),
             )
             row = conn.execute(
                 "SELECT id, priority, name, relationship, phone, email, created_at FROM emergency_contacts WHERE id = ?",

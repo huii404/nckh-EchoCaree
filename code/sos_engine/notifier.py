@@ -35,11 +35,7 @@ class CaregiverNotifier:
         if load_env and load_dotenv is not None:
             load_dotenv(override=False)
 
-        raw_endpoint = (
-            endpoint
-            if (endpoint is not None and str(endpoint).strip() != "")
-            else os.getenv("CAREGIVER_WEBHOOK_URL", "")
-        )
+        raw_endpoint = endpoint if endpoint is not None else os.getenv("CAREGIVER_WEBHOOK_URL", "")
         self.endpoint: str = str(raw_endpoint).strip()
 
         raw_token = push_token if push_token is not None else os.getenv("CAREGIVER_PUSH_TOKEN", "")

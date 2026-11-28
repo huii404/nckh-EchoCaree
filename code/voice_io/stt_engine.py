@@ -197,6 +197,7 @@ class VoiceSTTEngine:
         "hạn sử dụng",
         "hạn dùng",
         "liều dùng",
+        "xem thuoc",
         "thuốc",
     ]
     _MEDICINE_UNACCENTED: List[str] = [
@@ -227,6 +228,7 @@ class VoiceSTTEngine:
         "nghìn đồng",
         "vnđ",
         "vnd",
+        "cam tien",
         "tiền",
     ]
     _CURRENCY_UNACCENTED: List[str] = [
@@ -291,6 +293,7 @@ class VoiceSTTEngine:
         "vi tri",
         "o dau",
         "cach bao nhieu",
+        "ra cua",
     ]
 
     _CONTAINER_MAGIC = (b"RIFF", b"OggS", b"fLaC", b"ID3")
@@ -549,7 +552,7 @@ class VoiceSTTEngine:
                 audio_path_or_buffer.seek(0)
             data = audio_path_or_buffer.read()
             if isinstance(data, str):
-                data = data.encode("latin1")
+                data = data.encode("utf-8")
             return self._prepare_bytes(bytes(data), sample_rate)
 
         if isinstance(audio_path_or_buffer, (bytes, bytearray, memoryview)):

@@ -39,6 +39,8 @@ def haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> 
         math.sin(delta_phi / 2.0) ** 2
         + math.cos(phi1) * math.cos(phi2) * (math.sin(delta_lambda / 2.0) ** 2)
     )
+    # Floating-point rounding can put a slightly outside [0, 1] for antipodal points.
+    a = max(0.0, min(1.0, a))
     c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
     return earth_radius_m * c
 

@@ -1,10 +1,35 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
+## Ngày 2026-11-28 (Đợt Review Mã Nguồn Toàn Diện & Báo Cáo Phân Hệ)
+- **[AI / Antigravity] | 2026-11-28 06:20:** Tiếp thu và hiệu chỉnh toàn diện hai báo cáo kiểm toán tại [tests/bao_cao_danh_gia_chuyen_sau.md](../tests/bao_cao_danh_gia_chuyen_sau.md) và [tests/bao_cao_review_code.md](../tests/bao_cao_review_code.md) theo kết quả đối chứng mã nguồn từ [tests/chat_gpt_bao_cao.md](../tests/chat_gpt_bao_cao.md): sửa số lượng nhãn _NAV_OBSTACLE_LABELS (12 nhãn thay vì 14), sửa ngưỡng Haptic theo code thực tế (critical=1.0m, warning=1.5m), chuẩn hóa thuật ngữ luồng WebSocket binary frames, ghi nhận cơ chế lưu snapshot JSON nguyên tử os.replace của event_logger.py, và định danh các chỉ số hiệu năng là ước lượng lý thuyết cần benchmark độc lập. Chạy kiểm tra offline đạt 4/4 PASS với 	ests/benchmark_report_checks.py.
+- **[AI / Antigravity] | 2026-11-28 06:05:** Bổ sung phân tích toàn diện 9 điểm nâng cấp cho code/api/server.py (Multi-tenant state, WebSocket authentication, Worker supervision, Concurrency lock, DoS protection, Perceptual cache); chuẩn hóa lại ranh giới giữa Tính năng sản phẩm của dự án (End-user features) và Hạ tầng kỹ thuật, rà soát 6 tính năng sản phẩm của dự án tại [tests/bao_cao_danh_gia_chuyen_sau.md](../tests/bao_cao_danh_gia_chuyen_sau.md).
+- **[AI / Antigravity] | 2026-11-28 05:55:** Tạo báo cáo đánh giá chuyên sâu tại [tests/bao_cao_danh_gia_chuyen_sau.md](../tests/bao_cao_danh_gia_chuyen_sau.md): so sánh chi tiết YOLOv8 (COCO 80 lớp) vs YOLOv8s-OIV7 (600 lớp), phân tích 6 điểm nghẽn code cần tối ưu, sơ đồ hóa kiến trúc 5 nhóm file và đối soát phát hiện 8 tính năng code có nhưng docs/DANH_SACH_TINH_NANG.md còn thiếu.
+- **[AI / Antigravity] | 2026-11-28 05:40:** Thực hiện đợt rà soát toàn bộ 52 file mã nguồn trong dự án (Python, C++, JS, HTML, CSS, PowerShell, Data Scripts); lập bảng danh mục file - chức năng và phân tích logic chi tiết từng phân hệ tại [tests/bao_cao_review_code.md](../tests/bao_cao_review_code.md) phục vụ công tác kiểm thử và nghiệm thu.
+
+## Ngày 2026-11-28 (QR kết nối giao diện điện thoại)
+- **[Codex] | 2026-11-28 16:00:** Bổ sung QR/link động tới `/phone` từ host hiện tại tại `web_caregiver/index.html`, `web_caregiver/app.js`, `web_caregiver/styles.css`; ghi chú fallback URL và cập nhật sơ đồ kết nối, README, tài liệu kỹ thuật cùng test frontend. QR render qua QuickChart khi có Internet.
+- **[Codex] | 2026-11-28 16:35:** Xử lý lỗi mở camera trên `web_caregiver/phone_client.html`: kiểm tra hỗ trợ `navigator.mediaDevices.getUserMedia` trước khi gọi và giải thích rõ yêu cầu HTTPS/localhost; thêm regression check trong `tests/test_bugs_frontend_contracts.py`.
+- **[Codex] | 2026-11-28 17:00:** Hiển thị cảnh báo secure-context ngay khi tải trang phone, giữ nút camera hoạt động để tương thích môi trường cấp `getUserMedia`; thêm assertion regression cho banner khởi động (`tests/test_bugs_frontend_contracts.py`).
+- **[Codex] | 2026-11-28 17:40:** Gỡ chọn mode Tiền/Thuốc, ép WebSocket khởi động mode `auto`; bỏ nút GPS thủ công và tự theo dõi bằng `watchPosition`, gửi lại vị trí gần nhất khi WebSocket kết nối lại. Thêm regression checks trong `tests/test_bugs_frontend_contracts.py`.
+- **[Codex] | 2026-11-28 17:55:** Đặt `Cache-Control: no-store` cho `/phone` để trình duyệt luôn nhận bản mới; cập nhật cảnh báo secure-context/GPS trong tài liệu. Đã xác định `tools/cloudflared.exe` là Cloudflare Tunnel; chưa khởi chạy Quick Tunnel vì URL công khai cho phép người có link truy cập server.
+- **[Codex] | 2026-11-28 18:10:** Tạo `tools/start_phone_tunnel.ps1` để chạy FastAPI loopback nếu cần, tạo URL HTTPS Quick Tunnel, in link Dashboard/phone, xác nhận `PUBLIC` trước khi expose và dọn tiến trình khi Ctrl+C. Cập nhật hướng dẫn ở README, `plan.md`, tài liệu kỹ thuật và sơ đồ kết nối.
+- **[Codex] | 2026-11-28 18:18:** Lưu script tunnel với UTF-8 BOM để Windows PowerShell đọc đúng chuỗi tiếng Việt; khởi chạy helper thành công và lấy URL HTTPS tạm.
+
+## Ngày 2026-11-27 (Rà soát mã nguồn toàn dự án)
+- **[Codex] | 2026-11-27 00:00:** Tạo `tests/` gồm test hồi quy nhẹ, hướng dẫn, checklist và báo cáo rà soát tĩnh; xóa bản helper địa lý trùng trong `code/api/server.py` sau khi xác minh module `api/medical_geo.py` đang được dùng. Rà soát lại test imports. Không chạy test.
+
 ## Ngày 2026-11-23 (Rà soát chất lượng camera)
 - **Ghi chú:** Các mục từng trỏ tới `docs/bao_cao_phan_tich_loi_camera_nhan_dien_2026-11-23.md` được giữ làm lịch sử, nhưng file đó hiện không có trong repo; không dùng các liên kết này làm nguồn hiện hành.
 
 
 > Quy chuẩn ghi log theo `quy_tac_lam_viec.md`: `**[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / dòng / lý do).`
+
+## Ngày 2026-11-26 (`feature/yolo-currency-training`)
+- **[Đức Huy / AI] | 2026-11-26 23:45:** Nâng cấp toàn diện phân hệ nhận diện tiền tệ VNĐ sang mô hình YOLOv8 Object Detection chuyên biệt:
+  - Khảo sát và tích hợp tập dữ liệu 12.022 ảnh gán nhãn YOLOv8 đa góc độ (`train_data/raw/vnd_currency_yolo/`) bao phủ 9 mệnh giá (1k, 2k, 5k, 10k, 20k, 50k, 100k, 200k, 500k), loại bỏ tập ảnh phân loại mất cân bằng cũ `vnd_currency/`.
+  - Tạo `code/vnd_currency/train_yolo_currency.py`: kịch bản fine-tuning YOLOv8n trên tập dữ liệu tiền Việt, lưu checkpoint xuất xưởng vào `models/vnd_currency_yolo.pt` (6.47MB, mAP50 đạt 51.1% ngay epoch 1, tốc độ suy luận ~20.6ms/ảnh trên CPU).
+  - Tích hợp mô hình YOLO tiền riêng biệt vào `code/context_brain/unified_vision_engine.py`: `_init_currency_model()` tự động nạp `vnd_currency_yolo.pt`, `detect_currency()` ưu tiên quét trực tiếp bounding box thực của tờ tiền, triệt tiêu lỗi nhận nhầm mặt bàn/mặt sàn gỗ (background bias) và hỗ trợ ước lượng cự ly camera pinhole chính xác.
+  - Bổ sung `test_yolo_currency_model_and_inference` vào `code/evaluation/test_merged_logic.py`, toàn bộ 7/7 test hệ thống chạy thành công (Ran 7 tests in 9.095s - OK).
 
 ## Ngày 2026-11-26 (`feature/merge-test-to-core`)
 - **[Đức Huy / AI] | 2026-11-26 12:25:** Triển khai gộp code quy mô lớn từ `test/` vào hệ thống chính (`code/`, `web_caregiver/`):
@@ -133,3 +158,9 @@
 
 ## Ngày 2026-11-20 (Chuyển hướng sang Theo dõi Lối sống Web–App)
 - **[Đức Huy / AI] | 2026-11-20 21:28:** Xóa các phân hệ không phù hợp (nhịp tim, huyết áp, tiếng ho, smartwatch: `code/audio_health/`, `code/smartwatch_vitals/`, 7 file `docs/` cũ); tạo `quy_tac_lam_viec.md`, `.gitignore`, `code/lifestyle_tracker/activity_monitor.py`, `docs/chat_logs/2026-11-20_chuyen_huong_loi_song.md`; chốt 6 repo GitHub Core và đồng bộ toàn bộ tài liệu + `tree.txt`.
+
+- **[Codex] | 2026-11-27:** Sửa một số lỗi an toàn dữ liệu, xử lý đầu vào biên, trạng thái SOS, đồng bộ frontend/backend và giới hạn bộ nhớ; cập nhật tests/bao_cao_ra_soat.md theo kết quả chạy thực tế. Chưa nghiệm thu các suite bug/benchmark còn test assertion cũ hoặc bị treo.
+
+## Ngày 2026-11-27 (Regression fixes và kiểm chứng)
+- **[Codex] | 2026-11-27 23:20:** Sửa các regression đã xác nhận trong code/api/server.py, code/map_vision/, code/lifestyle_tracker/, code/medicine_ocr/blister_detector.py, code/api/cpp_core.py, code/api/echocaree_core.cpp, code/evaluation/run_benchmarks.py và 	rain_data/scripts/; điều chỉnh các 	ests/test_bugs_*.py từ kỳ vọng lỗi cũ sang hành vi mong đợi. .venv: quality/vision/lifestyle/frontend đạt 35/35; nhóm class server/geo 10 pass, 1 skip do DLL cũ. Một số server HTTP/worker tests chưa xác minh vì treo sandbox; benchmark chưa đo lại. Cập nhật 	ests/bao_cao_ra_soat.md, README.md, y_tuong_vide_coding_chi_tiet.md, sơ đồ kiến trúc và chat log.
+

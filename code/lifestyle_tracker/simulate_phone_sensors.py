@@ -43,6 +43,8 @@ def generate_noisy_standing_trace(
     seed: int = 42,
 ) -> List[Dict[str, Any]]:
     """Đứng yên kèm nhiễu rung tay tần số cao quanh trọng lực (0 bước, không té ngã)."""
+    if not math.isfinite(hz) or hz <= 0:
+        raise ValueError("hz must be > 0")
     rng = random.Random(seed)
     dt = 1.0 / hz
     n_samples = int(round(duration_sec * hz))
@@ -62,6 +64,8 @@ def generate_gentle_walking_trace(
     unit: str = "m/s2",
 ) -> List[Dict[str, Any]]:
     """Đi bộ chậm nhẹ của người cao tuổi (~1.6 Hz, biên độ nhỏ 1.3–1.4 m/s²)."""
+    if not math.isfinite(hz) or hz <= 0:
+        raise ValueError("hz must be > 0")
     dt = 1.0 / hz
     n_samples = int(round(duration_sec * hz))
     samples: List[Dict[str, Any]] = []
@@ -81,6 +85,8 @@ def generate_noisy_walking_trace(
     seed: int = 42,
 ) -> List[Dict[str, Any]]:
     """Đi bộ kèm nhiễu rung tay tần số cao trên nhiều tần số lấy mẫu (10/20/50 Hz)."""
+    if not math.isfinite(hz) or hz <= 0:
+        raise ValueError("hz must be > 0")
     rng = random.Random(seed)
     duration_sec = steps / cadence_hz
     dt = 1.0 / hz
@@ -104,6 +110,8 @@ def generate_running_stairs_trace(
     unit: str = "m/s2",
 ) -> List[Dict[str, Any]]:
     """Chạy bộ hoặc leo cầu thang nhịp nhanh (~2.8 Hz, nền cao ~14.5 m/s²) kèm xung tiếp đất."""
+    if not math.isfinite(hz) or hz <= 0:
+        raise ValueError("hz must be > 0")
     dt = 1.0 / hz
     n_samples = int(round(duration_sec * hz))
     samples: List[Dict[str, Any]] = []
@@ -161,6 +169,8 @@ def generate_fall_stillness_trace(
     pre_walk_steps: int = 3,
 ) -> List[Dict[str, Any]]:
     """Mô phỏng té ngã thật: đi vài bước -> mất thăng bằng -> va đập mạnh -> bất động >= 0.6s."""
+    if not math.isfinite(hz) or hz <= 0:
+        raise ValueError("hz must be > 0")
     samples: List[Dict[str, Any]] = []
     t = 0.0
     dt = 1.0 / hz

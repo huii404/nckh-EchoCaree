@@ -10,18 +10,10 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple, Union
-
-VALID_CANONICAL_LABELS = {
-    "door", "doorway", "entrance",
-    "table", "dining_table", "desk",
-    "chair", "sofa", "couch", "armchair",
-    "bed", "wardrobe", "cabinet",
-    "refrigerator", "fridge", "tv", "television",
-    "clock", "wall_clock", "fan", "stairs", "window",
-}
 
 
 def canonicalize_landmark_label(label: str) -> str:
@@ -57,9 +49,11 @@ def validate_indoor_map(data: Dict[str, Any]) -> Tuple[bool, List[str]]:
         raw_w = room_size.get("width")
         raw_l = room_size.get("length")
         try:
+            if isinstance(raw_w, bool) or isinstance(raw_l, bool):
+                raise ValueError("boolean room dimension")
             width = float(raw_w)
             length = float(raw_l)
-            if width <= 0 or length <= 0:
+            if not math.isfinite(width) or not math.isfinite(length) or width <= 0 or length <= 0:
                 errors.append(f"Kích thước phòng phải lớn hơn 0 (hiện tại: width={width}, length={length}).")
         except (ValueError, TypeError):
             errors.append(f"Giá trị width ({raw_w}) hoặc length ({raw_l}) không phải là số hợp lệ.")
@@ -83,7 +77,11 @@ def validate_indoor_map(data: Dict[str, Any]) -> Tuple[bool, List[str]]:
                 errors.append(f"Mốc '{lbl or idx}' có tọa độ position_m không đúng định dạng [x, y].")
             else:
                 try:
+                    if isinstance(pos[0], bool) or isinstance(pos[1], bool):
+                        raise ValueError("boolean coordinate")
                     x, y = float(pos[0]), float(pos[1])
+                    if not math.isfinite(x) or not math.isfinite(y):
+                        raise ValueError("non-finite coordinate")
                     if width > 0 and (x < 0.0 or x > width + 0.5):
                         errors.append(f"Mốc '{lbl}' có tọa độ X={x} vượt ra ngoài biên phòng (0 đến {width}m).")
                     if length > 0 and (y < 0.0 or y > length + 0.5):
@@ -104,6 +102,19 @@ def validate_indoor_map(data: Dict[str, Any]) -> Tuple[bool, List[str]]:
             if pos is not None:
                 if not isinstance(pos, (list, tuple)) or len(pos) != 2:
                     errors.append(f"Vật thể số {idx + 1} có position_m không đúng định dạng [x, y].")
+                else:
+                    try:
+                        if any(isinstance(value, bool) for value in pos):
+                            raise ValueError("boolean coordinate")
+                        x, y = float(pos[0]), float(pos[1])
+                        if not math.isfinite(x) or not math.isfinite(y):
+                            raise ValueError("non-finite coordinate")
+                        if width > 0 and not 0.0 <= x <= width + 0.5:
+                            errors.append(f"Vật thể số {idx + 1} có tọa độ X vượt biên phòng.")
+                        if length > 0 and not 0.0 <= y <= length + 0.5:
+                            errors.append(f"Vật thể số {idx + 1} có tọa độ Y vượt biên phòng.")
+                    except (ValueError, TypeError):
+                        errors.append(f"Vật thể số {idx + 1} có position_m không phải số thực hữu hạn.")
 
     return (len(errors) == 0), errors
 
@@ -138,13 +149,15 @@ def parse_map_from_csv(csv_content: str) -> Dict[str, Any]:
             if len(row) >= 3 and row[2].strip():
                 try:
                     width = float(row[2].strip())
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    raise ValueError("ROOM width không phải số hợp lệ") from exc
             if len(row) >= 4 and row[3].strip():
                 try:
                     length = float(row[3].strip())
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    raise ValueError("ROOM length không phải số hợp lệ") from exc
+            if not math.isfinite(width) or not math.isfinite(length) or width <= 0 or length <= 0:
+                raise ValueError("ROOM width và length phải là số hữu hạn lớn hơn 0")
 
         elif row_type in ("LANDMARK", "STATIC", "STATIC_LANDMARK"):
             if len(row) >= 4:
@@ -199,7 +212,7 @@ def generate_sample_csv_template() -> str:
         "ROOM,Phong khach mau (Demo 30/11),5.0,6.0,Phong khach co dien tich 30m2\n"
         "#\n"
         "# Các dòng quy định mốc cố định: LANDMARK, <nhãn>, <Tọa độ X (mét)>, <Tọa độ Y (mét)>, <Ghi chú>\n"
-        "# (Nhãn hỗ trợ: door, dining_table, sofa, bed, clock, window, stairs, tv)\n"
+        "# (Nhãn hỗ trợ: door, dining_table, coffee_table, desk, sofa, bed, clock, window, stairs, tv)\n"
         "LANDMARK,door,2.5,6.0,Cua chinh ra vao\n"
         "LANDMARK,dining_table,4.0,3.0,Ban an co dinh ben phai\n"
         "LANDMARK,sofa,1.0,2.5,Ghe sofa sat tuong ben trai\n"

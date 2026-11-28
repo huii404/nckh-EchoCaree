@@ -2,6 +2,7 @@
 
 ```mermaid
 flowchart LR
+    QR["QR trên Dashboard PC<br/>URL /phone cùng host hiện tại"] -->|Quét bằng điện thoại cùng Wi-Fi| PATIENT
     subgraph PATIENT["1. ĐIỆN THOẠI NGƯỜI KHIẾM THỊ (web_caregiver/phone_client.html tại /phone)"]
         CAM["Camera Điện thoại (HTTPS)<br/>Stream JPEG nhị phân, không chạy AI nặng trên phone"]
         MIC["Micro & Loa / Tai nghe<br/>Tìm đồ vật bằng giọng nói, Audio Earcons, TTS, Haptic"]
@@ -45,4 +46,8 @@ flowchart LR
 
 ## Ghi chú
 - Giao diện Dashboard (`web_caregiver/`) đã loại bỏ hoàn toàn camera PC (`getUserMedia`); toàn bộ hình ảnh và dữ liệu cảm biến/GPS được truyền từ điện thoại qua `/phone`.
+- Tab Camera AI hiển thị QR tạo từ URL server hiện tại để mở `/phone` thuận tiện trên điện thoại cùng mạng; nếu dịch vụ QR bên ngoài không tải được, URL vẫn hiện để nhập thủ công.
+- Camera điện thoại dùng `getUserMedia`, yêu cầu secure context: HTTPS trên LAN hoặc localhost trên chính thiết bị. Truy cập HTTP qua IP LAN không mở được camera trên iOS Safari.
+- Điện thoại chạy duy nhất mode tự động; trang gửi `SET_MODE: auto` khi WebSocket kết nối. GPS bắt đầu theo dõi tự động bằng `watchPosition` sau khi người dùng cấp quyền; tọa độ mới nhất được gửi lại khi WebSocket kết nối lại.
+- Trên Windows, `tools/start_phone_tunnel.ps1` mở FastAPI loopback nếu cần rồi tạo URL HTTPS tạm bằng `cloudflared.exe`; yêu cầu xác nhận `PUBLIC`, và Ctrl+C sẽ dừng tiến trình do script tạo. Quick Tunnel vẫn công khai server với mọi người có URL.
 - Các endpoint `/ws/camera` và `/ws/sensors` vẫn được giữ trong `server.py` để tương thích ngược với các bài kiểm thử cũ.

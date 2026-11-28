@@ -37,6 +37,7 @@ DEFAULT_REFERENCE_WIDTHS_M: Dict[str, float] = {
     "sofa": 1.40,
     "dining_table": 1.10,
     "table": 1.10,
+    "coffee_table": 0.80,
     "bed": 1.60,
     "stairs": 1.00,
     "fan": 0.42,
@@ -70,6 +71,7 @@ DEFAULT_REFERENCE_HEIGHTS_M: Dict[str, float] = {
     "chair": 0.85,
     "dining_table": 0.75,
     "table": 0.75,
+    "coffee_table": 0.45,
     "sofa": 0.80,
     "bed": 0.55,
     "stairs": 1.80,
@@ -127,6 +129,7 @@ class MetricDepthEstimator:
         self._load_attempted: bool = False
         self._load_error: Optional[str] = None
         self._model_lock = threading.Lock()
+        self.last_depth_is_fallback = False
 
         if preload and not self.use_mock:
             self.ensure_loaded(strict=False)
@@ -255,7 +258,15 @@ class MetricDepthEstimator:
                 if depth_map.size == orig_h * orig_w:
                     depth_map = depth_map.reshape((orig_h, orig_w))
                 else:
-                    depth_map = np.resize(depth_map, (orig_h, orig_w)).astype(np.float32)
+                    if cv2 is not None:
+                        depth_map = cv2.resize(depth_map, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
+                    elif PILImage is not None:
+                        depth_map = np.asarray(
+                            PILImage.fromarray(depth_map).resize((orig_w, orig_h), resample=PILImage.Resampling.BILINEAR),
+                            dtype=np.float32,
+                        )
+                    else:
+                        raise RuntimeError("Depth map shape mismatch and no spatial resize backend is available")
 
         depth_map = np.nan_to_num(depth_map, nan=0.0, posinf=20.0, neginf=0.0)
         return np.clip(depth_map, 0.0, None).astype(np.float32)
@@ -422,6 +433,7 @@ class MetricDepthEstimator:
         label: Optional[str] = None,
         ema_alpha: float = 1.0,
         update_state: bool = True,
+        image_width: Optional[int] = None,
     ) -> float:
         """
         Tự hiệu chuẩn hệ số tỷ lệ Pinhole từ vật mốc có kích thước thực đã biết (vd: cửa 0.85m).
@@ -435,6 +447,7 @@ class MetricDepthEstimator:
             real_height_m=reference_real_height_m,
             label=label,
             focal_length_px=focal_length_px,
+            image_width=image_width,
         )
         if d_pinhole is None or not math.isfinite(d_pinhole) or d_pinhole <= 0.0:
             return self.pinhole_scale
@@ -488,4 +501,11 @@ class MetricDepthEstimator:
         if valid.size == 0:
             return 0.0
 
-        return float(np.percentile(valid, percentile)) * scale
+        try:
+            percentile_value = float(percentile)
+        except (TypeError, ValueError):
+            percentile_value = 5.0
+        if not math.isfinite(percentile_value):
+            percentile_value = 5.0
+        percentile_value = max(0.0, min(100.0, percentile_value))
+        return float(np.percentile(valid, percentile_value)) * scale

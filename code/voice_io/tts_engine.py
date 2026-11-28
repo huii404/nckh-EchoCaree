@@ -57,7 +57,6 @@ class VoiceTTSEngine:
         # Chống delay & dồn toa (De-duplication & Stale Drop)
         self._last_spoken_text: str = ""
         self._last_spoken_time: float = 0.0
-        self._last_spoken_priority: int = PriorityLevel.INFO
 
     def _append_bounded(self, target: List[Dict[str, Any]], entry: Dict[str, Any]) -> None:
         with self._lock:
@@ -148,7 +147,6 @@ class VoiceTTSEngine:
 
             self._last_spoken_text = clean
             self._last_spoken_time = now
-            self._last_spoken_priority = priority
 
         self._append_bounded(
             self.spoken_history,

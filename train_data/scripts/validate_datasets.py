@@ -223,10 +223,10 @@ def _validate_image_folder_dataset(
 
                         if not resolved.exists():
                             errors.append(f"{splits_csv}:{idx}: ảnh không tồn tại trên đĩa: {resolved}")
-                        else:
-                            img_err = _check_image_readable(resolved)
-                            if img_err is not None:
-                                errors.append(f"{splits_csv}:{idx}: {img_err}")
+                            continue
+                        img_err = _check_image_readable(resolved)
+                        if img_err is not None:
+                            errors.append(f"{splits_csv}:{idx}: {img_err}")
 
                         try:
                             rel_parts = resolved.resolve().relative_to(dataset_dir.resolve()).parts

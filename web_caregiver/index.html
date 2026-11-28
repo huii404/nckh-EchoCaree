@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EchoCaree Caregiver — Dashboard Người Giám Hộ</title>
-  <link rel="stylesheet" href="./styles.css?v=20261124" />
+  <link rel="stylesheet" href="./styles.css?v=20261128-housemap" />
 </head>
 
 <body>
@@ -106,7 +106,7 @@
     </div>
 
     <div class="topbar-actions">
-      <span id="connectionBadge" class="badge badge-neutral">Đang kết nối...</span>
+      <span id="connectionBadge" class="badge badge-neutral" aria-live="polite" title="Trạng thái kết nối">◌</span>
       <span id="userAuthBadge" class="badge badge-safe hidden"></span>
       <button id="refreshBtn" class="btn btn-secondary" type="button">Làm mới</button>
       <button id="btnOpenAuth" class="btn btn-primary" type="button">Đăng nhập</button>
@@ -120,6 +120,7 @@
     <button class="tab-btn" data-tab="medicine" type="button">Thuốc &amp; Y tế</button>
     <button class="tab-btn" data-tab="camera" type="button">Camera AI</button>
     <button class="tab-btn" data-tab="logs" type="button">Nhật ký &amp; Demo</button>
+    <button class="tab-btn" data-tab="profile" type="button">Hồ sơ</button>
   </nav>
 
   <main class="container">
@@ -197,14 +198,14 @@
 
           <div class="card-header" style="margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(148,163,184,0.2);">
             <div>
-              <h3>Cơ sở y tế xung quanh (2–5 km)</h3>
-              <p class="card-desc">Bệnh viện, phòng khám, nhà thuốc gần vị trí hiện tại</p>
+              <h3>Cơ sở y tế xung quanh (dò trực tiếp)</h3>
+              <p class="card-desc">Dò OpenStreetMap quanh vị trí hiện tại; cần kết nối mạng</p>
             </div>
             <div style="display:flex; gap:8px; align-items:center;">
               <select id="nearbyRadiusSelect" class="form-control form-select" style="width:auto; padding:4px 8px;">
                 <option value="2">2 km</option>
-                <option value="3" selected>3 km</option>
-                <option value="5">5 km</option>
+                <option value="3">3 km</option>
+                <option value="5" selected>5 km</option>
               </select>
               <button id="btnFindNearbyMed" class="btn btn-secondary btn-sm" type="button">Dò ngay</button>
             </div>
@@ -312,129 +313,92 @@
             <button class="btn btn-primary btn-sm" type="submit">Lưu hồ sơ y tế</button>
           </form>
 
-          <h3 class="section-mini-title">Thêm thông tin Người thân / Liên hệ Khẩn cấp</h3>
-          <form id="contactAddForm" class="setup-form">
-            <div class="form-grid-2">
-              <div class="form-group">
-                <label for="contactName">Tên người thân *</label>
-                <input id="contactName" class="form-control form-input" type="text" required placeholder="vd: Anh B (Con trai)" />
-              </div>
-              <div class="form-group">
-                <label for="contactRelation">Mối quan hệ</label>
-                <select id="contactRelation" class="form-control form-select">
-                  <option value="Con trai">Con trai</option>
-                  <option value="Con gái">Con gái</option>
-                  <option value="Vợ/Chồng">Vợ/Chồng</option>
-                  <option value="Bác sĩ gia đình">Bác sĩ gia đình</option>
-                  <option value="Hàng xóm">Hàng xóm</option>
-                  <option value="Khác">Khác</option>
-                </select>
-              </div>
-            </div>
-            <div class="form-grid-3">
-              <div class="form-group">
-                <label for="contactPhone">Số điện thoại *</label>
-                <input id="contactPhone" class="form-control form-input" type="tel" required placeholder="090xxxxxxx" />
-              </div>
-              <div class="form-group">
-                <label for="contactEmail">Email</label>
-                <input id="contactEmail" class="form-control form-input" type="email" placeholder="nguoithan@gmail.com" />
-              </div>
-              <div class="form-group">
-                <label for="contactPriority">Độ ưu tiên</label>
-                <select id="contactPriority" class="form-control form-select">
-                  <option value="1">Ưu tiên 1 (Cao nhất)</option>
-                  <option value="2">Ưu tiên 2</option>
-                  <option value="3">Ưu tiên 3</option>
-                  <option value="4">Ưu tiên 4</option>
-                  <option value="5">Ưu tiên 5</option>
-                </select>
-              </div>
-            </div>
-            <button class="btn btn-secondary btn-sm" type="submit">+ Thêm người thân</button>
-          </form>
-
-          <h3 class="section-mini-title">Liên hệ Khẩn cấp Ưu tiên</h3>
-          <div id="contactsList" class="list-stack"></div>
         </article>
       </div>
     </section>
 
-    <!-- TAB 3: CAMERA AI TRỰC TIẾP TỪ ĐIỆN THOẠI -->
+        <!-- TAB 3: CAMERA AI TRỰC TIẾP TỪ ĐIỆN THOẠI -->
     <section id="tab-camera" class="tab-panel">
-      <div class="two-col">
-        <article class="card">
-          <div class="card-header">
+      <div class="cam-grid">
+
+        <!-- Card 1: Camera điện thoại -->
+        <article class="card cam-feed">
+          <header class="card-header">
             <div>
-              <h2>Luồng Camera Trực Tiếp từ Điện Thoại (AI HUD)</h2>
-              <p class="card-desc">Nhận video &amp; dữ liệu trực tiếp qua <code>/ws/dashboard_feed</code> (đã bỏ camera PC)</p>
+              <h2>Camera điện thoại</h2>
+              <p class="card-desc">Luồng hình ảnh và nhận diện vật thể theo thời gian thực</p>
             </div>
             <span id="phoneStatusBadge" class="badge badge-neutral">Đang chờ điện thoại...</span>
-          </div>
+          </header>
 
-          <div class="camera-stage" style="position:relative; background:#020617; border-radius:10px; overflow:hidden;">
-            <img id="liveFeed" class="camera-video" alt="Đang chờ tín hiệu camera từ điện thoại" style="width:100%; height:100%; object-fit:cover; display:block;" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='480'><rect width='100%25' height='100%25' fill='%23020617'/><text x='50%25' y='50%25' font-family='sans-serif' font-size='16' fill='%2394a3b8' text-anchor='middle'>Đang đợi luồng video từ điện thoại (/phone)...</text></svg>" />
-            <canvas id="hudCanvas" class="camera-overlay" style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none;"></canvas>
-            <div id="hudMetaTag" style="position:absolute; bottom:8px; left:8px; background:rgba(15,23,42,0.78); color:#38bdf8; padding:4px 10px; border-radius:6px; font-size:0.75rem; font-family:monospace;">Độ trễ: 0 ms • AI Brain: Auto Nav</div>
-          </div>
-
-          <!-- TÌM ĐỒ VẬT BẰNG GIỌNG NÓI & DẪN HƯỚNG KHÔNG GIAN -->
-          <div style="margin-top:12px; background:#0f172a; border-radius:8px; padding:10px; border:1px solid #38bdf8; color:#f8fafc;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <span style="font-size:0.85rem; font-weight:bold; color:#38bdf8;">Tìm Đồ Vật Bằng Giọng Nói (Chỉ hướng &amp; mét)</span>
-              <span id="dashSearchBadge" class="badge badge-neutral">Sẵn sàng</span>
-            </div>
-            <div style="display:flex; gap:6px;">
-              <input id="dashSearchInput" class="form-control form-input" type="text" placeholder="Nhập hoặc nói: laptop, chuột, bàn phím, bút, thuốc, tiền..." style="flex:1;" />
-              <button id="btnDashSearchMic" class="btn btn-primary btn-sm" type="button">🎤 Nói</button>
-              <button id="btnDashSearchGo" class="btn btn-secondary btn-sm" type="button">Tìm</button>
-              <button id="btnDashSearchCancel" class="btn btn-danger-outline btn-sm" type="button">Hủy</button>
-            </div>
-            <div id="dashSearchGuide" style="display:none; margin-top:8px; background:#020617; border-radius:8px; padding:10px; border:1px solid #38bdf8; text-align:center;">
-              <div id="dashTargetTitle" style="font-size:0.8rem; color:#94a3b8; text-transform:uppercase;">MỤC TIÊU: --</div>
-              <div id="dashDirectionArrow" style="font-size:1.3rem; font-weight:bold; color:#38bdf8; margin:4px 0;">🔄 ĐANG QUÉT CAMERA...</div>
-              <div id="dashGuideDist" style="font-size:0.95rem; font-weight:600; color:#f8fafc;">Hãy bảo người dùng lia nhẹ camera</div>
-              <div id="dashGuideSub" style="font-size:0.75rem; color:#a5f3fc; margin-top:2px;">Đang đồng bộ chỉ dẫn âm thanh &amp; giọng nói về điện thoại</div>
-            </div>
+          <div class="camera-stage">
+            <img id="liveFeed" class="camera-video" alt="Luồng hình ảnh từ camera điện thoại" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='480'><rect width='100%25' height='100%25' fill='%23020617'/><text x='50%25' y='50%25' font-family='sans-serif' font-size='16' fill='%2394a3b8' text-anchor='middle'>Đang đợi camera điện thoại...</text></svg>" />
+            <canvas id="hudCanvas" class="camera-overlay"></canvas>
           </div>
         </article>
 
-        <article class="card">
-          <div class="card-header">
+        <!-- Card 2: Map nhà giả lập -->
+        <article class="card house-map-card">
+          <header class="card-header">
             <div>
-              <h2>Sinh Trắc Học &amp; Phân Tích Thị Giác Từ Điện Thoại</h2>
+              <h2>Map nhà giả lập</h2>
+              <p id="houseMapState" class="card-desc">Bố cục mẫu để hình dung · số đo thực cần tự xác minh</p>
             </div>
-          </div>
-          <div id="cameraResultStatus" class="camera-status-row">
-            <span id="cameraStatusBadge" class="badge badge-neutral">Chưa có kết quả</span>
-            <span id="telemetryFps" class="badge badge-safe">0.0 FPS</span>
-          </div>
+            <div class="map-actions">
+              <button id="houseMapReset" class="btn btn-secondary btn-sm" type="button">Tạo lại mẫu</button>
+              <button id="houseMapExport" class="btn btn-secondary btn-sm" type="button">Tải JSON</button>
+            </div>
+          </header>
 
-          <div class="kpi-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top:10px;">
-            <div class="card kpi-card">
-              <span class="kpi-label">Tổng số bước chân</span>
-              <strong id="dispSteps" class="kpi-value">0</strong>
-              <span id="dispCadence" class="kpi-sub">Nhịp: Đứng yên</span>
-            </div>
-            <div class="card kpi-card">
-              <span class="kpi-label">Gia tốc tổng |a|</span>
-              <strong id="dispAccel" class="kpi-value">9.81 m/s²</strong>
-              <span id="dispFallState" class="kpi-sub">Trạng thái: An toàn</span>
-            </div>
-            <div class="card kpi-card">
-              <span class="kpi-label">Tư thế / Góc nghiêng</span>
-              <strong id="dispPitch" class="kpi-value">Thẳng đứng (0°)</strong>
-              <span id="dispOrientation" class="kpi-sub">Heading: 0°</span>
-            </div>
-            <div class="card kpi-card">
-              <span class="kpi-label">Mở giao diện Điện thoại</span>
-              <a href="/phone" target="_blank" rel="noopener" class="btn btn-primary btn-sm" style="margin-top:6px;">Mở /phone</a>
-              <span class="kpi-sub">Truyền Camera, GPS &amp; Cảm biến</span>
-            </div>
-          </div>
+          <div id="houseMapCanvas" class="house-map-canvas" aria-label="Sơ đồ nhà giả lập"></div>
 
-          <div id="cameraResultBox" class="camera-result-box scroll-box" style="margin-top:12px;">Đang chờ luồng camera &amp; dữ liệu từ điện thoại (/phone)...</div>
+          <footer class="house-map-footer">
+            <div class="house-map-legend">
+              <span><i class="legend-wall"></i>Tường minh họa</span>
+              <span><i class="legend-sample"></i>Kích thước mẫu</span>
+            </div>
+            <span class="house-map-camera-status">Luồng camera: <strong id="houseMapCameraState">Chưa có frame</strong></span>
+          </footer>
         </article>
+
+        <!-- Card 3: Cảm biến điện thoại -->
+        <aside class="card sensor-panel">
+          <header class="sensor-head">
+            <h2>Cảm biến điện thoại</h2>
+            <div class="sensor-status">
+              <span id="cameraStatusBadge" class="badge badge-neutral">Chưa có KQ</span>
+              <span id="telemetryFps" class="badge badge-safe">0.0 FPS</span>
+            </div>
+          </header>
+
+          <div class="sensor-grid">
+            <div class="sensor-tile">
+              <span class="sensor-label">Bước chân</span>
+              <strong id="dispSteps" class="sensor-value">0</strong>
+              <span id="dispCadence" class="sensor-sub">Nhịp: Đứng yên</span>
+            </div>
+            <div class="sensor-tile">
+              <span class="sensor-label">Gia tốc</span>
+              <strong id="dispAccel" class="sensor-value">9.81 m/s²</strong>
+              <span id="dispFallState" class="sensor-sub">An toàn</span>
+            </div>
+            <div class="sensor-tile sensor-tile-wide">
+              <span class="sensor-label">Tư thế</span>
+              <strong id="dispPitch" class="sensor-value">Thẳng đứng (0°)</strong>
+              <span id="dispOrientation" class="sensor-sub">Hướng: 0°</span>
+            </div>
+          </div>
+
+          <div class="phone-connect-card" aria-label="Mã QR kết nối điện thoại">
+            <div class="phone-connect-text">
+              <h3>Mở camera điện thoại</h3>
+              <p class="card-desc">Quét mã QR bằng điện thoại để bắt đầu truyền hình ảnh</p>
+              <p id="phoneClientAddress" class="phone-client-address"></p>
+            </div>
+            <img id="phoneClientQr" class="phone-client-qr" alt="Mã QR mở giao diện điện thoại EchoCaree" width="160" height="160" loading="lazy" />
+          </div>
+        </aside>
+
       </div>
     </section>
 
@@ -469,9 +433,69 @@
         </article>
       </div>
     </section>
+
+    <!-- TAB 5: HỒ SƠ NGƯỜI GIÁM HỘ VÀ HỖ TRỢ -->
+    <section id="tab-profile" class="tab-panel">
+      <div class="two-col profile-overview-grid">
+        <article class="card">
+          <div class="card-header"><h2>Người giám hộ</h2></div>
+          <div id="caregiverAccountBox" class="profile-box"></div>
+        </article>
+        <article class="card">
+          <div class="card-header"><h2>Người được hỗ trợ</h2></div>
+          <div id="careRecipientBox" class="profile-box"></div>
+        </article>
+      </div>
+      <article class="card">
+        <div class="card-header"><h2>Người thân &amp; liên hệ khẩn cấp</h2></div>
+        <form id="contactAddForm" class="setup-form">
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="contactName">Tên người thân *</label>
+              <input id="contactName" class="form-control form-input" type="text" required placeholder="Tên người liên hệ" />
+            </div>
+            <div class="form-group">
+              <label for="contactRelation">Mối quan hệ</label>
+              <select id="contactRelation" class="form-control form-select">
+                <option value="Con trai">Con trai</option>
+                <option value="Con gái">Con gái</option>
+                <option value="Vợ/Chồng">Vợ/Chồng</option>
+                <option value="Bác sĩ gia đình">Bác sĩ gia đình</option>
+                <option value="Hàng xóm">Hàng xóm</option>
+                <option value="Khác">Khác</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="contactPhone">Số điện thoại *</label>
+              <input id="contactPhone" class="form-control form-input" type="tel" required placeholder="Số điện thoại" />
+            </div>
+            <div class="form-group">
+              <label for="contactEmail">Email</label>
+              <input id="contactEmail" class="form-control form-input" type="email" placeholder="Email (không bắt buộc)" />
+            </div>
+            <div class="form-group">
+              <label for="contactPriority">Độ ưu tiên</label>
+              <select id="contactPriority" class="form-control form-select">
+                <option value="1">Ưu tiên 1 (Cao nhất)</option>
+                <option value="2">Ưu tiên 2</option>
+                <option value="3">Ưu tiên 3</option>
+                <option value="4">Ưu tiên 4</option>
+                <option value="5">Ưu tiên 5</option>
+              </select>
+            </div>
+          </div>
+          <button class="btn btn-secondary btn-sm" type="submit">+ Thêm người thân</button>
+        </form>
+        <div id="contactsList" class="list-stack profile-contacts-list"></div>
+      </article>
+    </section>
   </main>
 
-  <script src="./app.js?v=20261124"></script>
+  <script src="./phone_feed.js?v=20261128-profile"></script>
+  <script src="./house_map_mockup.js?v=20261128-phone-gps"></script>
+  <script src="./app.js?v=20261128-housemap"></script>
 </body>
 
 </html>

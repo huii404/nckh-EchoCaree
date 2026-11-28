@@ -155,8 +155,6 @@ class MedicineOCREngine:
         self.ocr_backend = str(ocr_backend or "auto").strip().lower()
         self.ocr: Any = None
         self._ocr_load_error: Optional[str] = None
-        self._vietocr: Any = None
-        self._vietocr_load_error: Optional[str] = None
 
         # Khớp cả dạng đủ dấu, không dấu và khuyết nguyên âm nặng của PP-OCRv6_medium_rec
         self.exp_keywords = [
@@ -232,20 +230,6 @@ class MedicineOCREngine:
         # Tránh gọi OCR vô ích trên ảnh đồng nhất hoàn toàn (ví dụ ảnh trắng tinh)
         if float(np.std(img)) < 1.5:
             return {"lines": [], "avg_confidence": 0.0, "scores": [], "raw_text": "", "backend_used": backend_name}
-
-        # Kiểm tra cấu hình VietOCR nếu yêu cầu hoặc chế độ auto
-        use_vietocr = False
-        if self.ocr_backend in ("auto", "vietocr"):
-            vietocr_cfg_path = os.getenv("VIETOCR_CONFIG_PATH")
-            if vietocr_cfg_path and not Path(vietocr_cfg_path).exists():
-                use_vietocr = False
-            else:
-                try:
-                    import vietocr
-                    if vietocr is not None:
-                        use_vietocr = True
-                except Exception:
-                    use_vietocr = False
 
         if self.ocr is None and self._enable_paddle:
             self._ensure_ocr()

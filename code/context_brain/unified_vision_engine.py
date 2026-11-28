@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import deque
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -23,8 +24,41 @@ MODELS_DIR = REPO_ROOT / "models"
 CONFIGS_DIR = REPO_ROOT / "configs"
 
 YOLO_MODEL_PATH = MODELS_DIR / "yolov8s-oiv7.pt"
+CURRENCY_YOLO_PATH = MODELS_DIR / "vnd_currency_yolo.pt"
 CURRENCY_MODEL_PATH = MODELS_DIR / "vnd_currency_mobilenet.pth"
 MEDICINE_MODEL_PATH = MODELS_DIR / "medicine_box_classifier.pth"
+
+# Temporal obstacle association settings. At the phone worker's 0.20 s cadence,
+# two hits confirm a normal obstacle in about 0.20 s; danger alerts bypass this.
+OBSTACLE_MATCH_IOU = 0.30
+OBSTACLE_CONFIRM_HITS = 2
+OBSTACLE_CONFIRM_WINDOW_S = 0.40
+OBSTACLE_TRACK_MAX_AGE_S = 0.35
+OBSTACLE_BBOX_OLD_WEIGHT = 0.35
+DETECTION_CONFIRM_WINDOW_S = 0.60
+DETECTION_MATCH_IOU = 0.30
+DETECTION_HOLD_MAX_AGE_S = 0.50
+
+DENOM_STR_MAP: Dict[str, int] = {
+    "1k": 1000,
+    "2k": 2000,
+    "5k": 5000,
+    "10k": 10000,
+    "20k": 20000,
+    "50k": 50000,
+    "100k": 100000,
+    "200k": 200000,
+    "500k": 500000,
+    "1000": 1000,
+    "2000": 2000,
+    "5000": 5000,
+    "10000": 10000,
+    "20000": 20000,
+    "50000": 50000,
+    "100000": 100000,
+    "200000": 200000,
+    "500000": 500000,
+}
 
 logger = logging.getLogger(__name__)
 
@@ -172,9 +206,11 @@ class UnifiedVisionEngine:
         medicine_checker: Any = None,
         blister_detector: Any = None,
         yolo_model: Any = None,
+        yolo_currency: Any = None,
     ):
         self.device = torch.device("cuda" if use_gpu and torch.cuda.is_available() else "cpu")
         self.yolo_model = yolo_model
+        self.yolo_currency = yolo_currency
         self.currency_recognizer = currency_recognizer
         self.medicine_checker = medicine_checker
         self.blister_detector = blister_detector
@@ -182,8 +218,7 @@ class UnifiedVisionEngine:
         if load_models:
             if self.yolo_model is None:
                 self._init_yolo_model()
-            if self.currency_recognizer is None:
-                self._init_currency_model()
+            self._init_currency_model()
             if self.medicine_checker is None or self.blister_detector is None:
                 self._init_medicine_model()
 
@@ -192,6 +227,8 @@ class UnifiedVisionEngine:
             "medicine": deque(maxlen=5),
         }
         self._last_confirmed: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._obstacle_tracks: Dict[int, Dict[str, Any]] = {}
+        self._next_obstacle_track_id = 1
 
         self._last_search_query: Optional[str] = None
         self._pinned_box: Optional[List[int]] = None
@@ -211,16 +248,31 @@ class UnifiedVisionEngine:
             logger.warning("Không thể nạp YOLOv8: %s", exc)
 
     def _init_currency_model(self) -> None:
-        try:
-            from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
+        if self.yolo_currency is None and CURRENCY_YOLO_PATH.exists():
+            try:
+                from ultralytics import YOLO
 
-            self.currency_recognizer = VNDCurrencyRecognizer(
-                model_path=str(CURRENCY_MODEL_PATH) if CURRENCY_MODEL_PATH.exists() else None,
-                confidence_threshold=0.65,
-                enable_ocr=False,
-            )
-        except Exception as exc:
-            logger.warning("Không thể nạp Model Tiền VNĐ: %s", exc)
+                self.yolo_currency = YOLO(str(CURRENCY_YOLO_PATH))
+                dummy = np.zeros((320, 320, 3), dtype=np.uint8)
+                self.yolo_currency.predict(dummy, verbose=False)
+                logger.info("Đã nạp YOLO Currency Model riêng biệt: %s", CURRENCY_YOLO_PATH)
+            except Exception as exc:
+                logger.warning("Không thể nạp YOLO Currency: %s", exc)
+
+        if self.currency_recognizer is None:
+            try:
+                from vnd_currency.currency_recognizer import VNDCurrencyRecognizer
+
+                self.currency_recognizer = VNDCurrencyRecognizer(
+                    model_path=str(CURRENCY_MODEL_PATH) if CURRENCY_MODEL_PATH.exists() else None,
+                    confidence_threshold=0.65,
+                    enable_ocr=False,
+                )
+            except Exception as exc:
+                logger.warning("Không thể nạp Model Tiền VNĐ dự phòng: %s", exc)
+
+    def _empty_currency_result(self) -> Dict[str, Any]:
+        return {"denomination_vnd": None, "confidence": 0.0, "ocr_digits": None, "agreement": False, "distance_m": None, "direction": None, "voice_prompt": "Không nhận diện được tờ tiền."}
 
     def _init_medicine_model(self) -> None:
         try:
@@ -247,11 +299,11 @@ class UnifiedVisionEngine:
         if self.yolo_model is None or frame_bgr is None or frame_bgr.size == 0:
             return []
 
-        h, _ = frame_bgr.shape[:2]
+        h, w = frame_bgr.shape[:2]
         results = self.yolo_model.predict(
             source=frame_bgr,
             conf=conf_threshold,
-            imgsz=480,
+            imgsz=352,
             verbose=False,
             device=0 if self.device.type == "cuda" else "cpu",
         )
@@ -274,10 +326,19 @@ class UnifiedVisionEngine:
             rel_h = (y2 - y1) / float(max(1, h))
             est_distance_m = round(max(0.3, min(6.0, ref_h / max(0.05, rel_h * 0.93))), 1)
 
+            # Tính hướng không gian (Trái, Phải, Ngay phía trước)
+            cx = (x1 + x2) / (2.0 * max(1, w))
+            if cx < 0.35:
+                direction_vi = "bên trái"
+            elif cx > 0.65:
+                direction_vi = "bên phải"
+            else:
+                direction_vi = "ngay phía trước"
+
             vi_name = LABEL_VI.get(raw_label, "Vật cản")
             is_human = any(k in raw_label for k in ("person", "man", "woman", "face"))
             is_nav_obstacle = any(k in raw_label for k in _NAV_OBSTACLE_LABELS)
-            is_danger = ("stairs" in raw_label) or (is_nav_obstacle and est_distance_m <= 0.9)
+            is_danger = ("stairs" in raw_label) or (is_nav_obstacle and est_distance_m <= 1.2)
             color = "#ef4444" if is_danger else ("#3b82f6" if is_human else "#10b981")
 
             detections.append(
@@ -288,6 +349,7 @@ class UnifiedVisionEngine:
                     "confidence": round(conf, 2),
                     "bbox": [x1, y1, x2, y2],
                     "distance_m": est_distance_m,
+                    "direction": direction_vi,
                     "is_danger": is_danger,
                     "color": color,
                     "is_human": is_human,
@@ -299,11 +361,59 @@ class UnifiedVisionEngine:
     def detect_currency(
         self, frame_bgr: np.ndarray, is_forced: bool = False
     ) -> Optional[Dict[str, Any]]:
-        """Quét Tiền VNĐ đa vùng ROI + kiểm tra hình học tờ tiền chống Background Bias."""
-        if self.currency_recognizer is None or frame_bgr is None or frame_bgr.size == 0:
+        """Quét Tiền VNĐ: Ưu tiên mô hình YOLO Currency chuyên biệt, dự phòng bằng đa vùng ROI."""
+        if frame_bgr is None or frame_bgr.size == 0:
             return None
 
         h, w = frame_bgr.shape[:2]
+
+        # 1. Quét bằng mô hình YOLO Currency chuyên biệt
+        if self.yolo_currency is not None:
+            try:
+                conf_thresh = 0.18 if is_forced else 0.22
+                results = self.yolo_currency.predict(
+                    source=frame_bgr,
+                    conf=conf_thresh,
+                    imgsz=384,
+                    verbose=False,
+                    device=0 if self.device.type == "cuda" else "cpu",
+                )
+                if results and len(results) > 0 and results[0].boxes is not None and len(results[0].boxes) > 0:
+                    r = results[0]
+                    best_cand = None
+                    best_conf = 0.0
+                    for box in r.boxes:
+                        cls_id = int(box.cls[0].item())
+                        cls_name = r.names.get(cls_id, "").lower().strip()
+                        denom = DENOM_STR_MAP.get(cls_name)
+                        conf = float(box.conf[0].item())
+                        if denom is not None and conf > best_conf:
+                            best_conf = conf
+                            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int).tolist()
+                            best_box = [max(0, x1), max(0, y1), min(w, x2), min(h, y2)]
+                            dist_m = self._estimate_bbox_distance_m(best_box, h, ref_h_m=0.076)
+                            cx = (best_box[0] + best_box[2]) / (2.0 * max(1, w))
+                            dir_vi = "bên trái" if cx < 0.35 else ("bên phải" if cx > 0.65 else "ngay phía trước")
+                            best_cand = {
+                                "type": "CURRENCY",
+                                "denomination": denom,
+                                "text_vi": f"Tiền {denom:,} VNĐ".replace(",", "."),
+                                "confidence": round(conf, 2),
+                                "margin": round(conf, 2),
+                                "color": "#f59e0b",
+                                "bbox": best_box,
+                                "distance_m": dist_m,
+                                "direction": dir_vi,
+                                "quadrant": "center",
+                            }
+                    if best_cand is not None:
+                        return best_cand
+            except Exception as exc:
+                logger.debug("Lỗi khi chạy YOLO currency: %s", exc)
+
+        # 2. Cơ chế dự phòng: Quét đa vùng ROI + kiểm tra hình học
+        if self.currency_recognizer is None:
+            return None
         candidates = [
             (
                 "center",
@@ -369,6 +479,8 @@ class UnifiedVisionEngine:
                 "color": "#f59e0b",
                 "bbox": final_bbox,
                 "quadrant": name,
+                "distance_m": self._estimate_bbox_distance_m(final_bbox, h, ref_h_m=0.076),
+                "direction": ("bên trái" if (final_bbox[0] + final_bbox[2]) / (2.0 * max(1, w)) < 0.35 else ("bên phải" if (final_bbox[0] + final_bbox[2]) / (2.0 * max(1, w)) > 0.65 else "ngay phía trước")),
             }
             if name == "center" and conf >= 0.85:
                 break
@@ -486,17 +598,141 @@ class UnifiedVisionEngine:
     def _stabilize_detection(
         self, candidate: Optional[Dict[str, Any]], tag: str
     ) -> Optional[Dict[str, Any]]:
-        """Làm mượt theo thời gian (Temporal Voting) chống nhảy model trên frame rung lắc."""
+        """Confirm same candidate/ROI; do not let a different class inherit old votes."""
         now = time.monotonic()
-        self._det_history[tag].append(candidate is not None)
-        if candidate is not None and sum(self._det_history[tag]) >= 2:
+        history = self._det_history[tag]
+        while history and now - history[0][0] > DETECTION_CONFIRM_WINDOW_S:
+            history.popleft()
+
+        confirmed = self._last_confirmed.get(tag)
+        if candidate is None:
+            if confirmed and now - confirmed[0] <= DETECTION_HOLD_MAX_AGE_S:
+                return confirmed[1]
+            self._last_confirmed.pop(tag, None)
+            return None
+
+        candidate_key = self._detection_candidate_key(candidate, tag)
+        candidate_bbox = candidate.get("bbox")
+        history.append((now, candidate_key, candidate_bbox))
+        matching_hits = sum(
+            1 for _, key, bbox in history
+            if key == candidate_key and self._candidate_boxes_match(candidate_bbox, bbox)
+        )
+
+        confirmed_is_same = bool(
+            confirmed
+            and self._detection_candidate_key(confirmed[1], tag) == candidate_key
+            and self._candidate_boxes_match(candidate_bbox, confirmed[1].get("bbox"))
+        )
+        if confirmed and not confirmed_is_same:
+            # A changed denomination/name/ROI invalidates the old held result immediately.
+            self._last_confirmed.pop(tag, None)
+
+        if matching_hits >= 2 or (confirmed_is_same and now - confirmed[0] <= DETECTION_HOLD_MAX_AGE_S):
             self._last_confirmed[tag] = (now, candidate)
             return candidate
-        if tag in self._last_confirmed:
-            ts, prev = self._last_confirmed[tag]
-            if now - ts <= 0.5:
-                return prev
         return None
+
+    @staticmethod
+    def _detection_candidate_key(candidate: Dict[str, Any], tag: str) -> Tuple[str, str]:
+        kind = str(candidate.get("type") or "").strip().lower()
+        if tag == "currency":
+            identity = candidate.get("denomination", candidate.get("text_vi", ""))
+        elif kind == "medicine_blister":
+            identity = kind
+        else:
+            identity = candidate.get("medicine_name") or candidate.get("label_vi") or candidate.get("label") or kind
+        return kind, str(identity).strip().lower()
+
+    def _candidate_boxes_match(self, first: Any, second: Any) -> bool:
+        if not isinstance(first, (list, tuple)) or not isinstance(second, (list, tuple)):
+            return first is None and second is None
+        if len(first) != 4 or len(second) != 4:
+            return False
+        return self._box_iou([float(v) for v in first], [float(v) for v in second]) >= DETECTION_MATCH_IOU
+
+    def _stabilize_obstacles(
+        self, detections: List[Dict[str, Any]], now: Optional[float] = None
+    ) -> List[Dict[str, Any]]:
+        """Associate same-class boxes across frames; emit critical hazards immediately."""
+        timestamp = time.monotonic() if now is None else float(now)
+        self._obstacle_tracks = {
+            track_id: track
+            for track_id, track in self._obstacle_tracks.items()
+            if timestamp - track["last_seen"] <= OBSTACLE_TRACK_MAX_AGE_S
+        }
+
+        visible: List[Dict[str, Any]] = []
+        for detection in detections:
+            if detection.get("is_danger"):
+                immediate = dict(detection)
+                if isinstance(immediate.get("bbox"), (list, tuple)):
+                    immediate["bbox"] = list(immediate["bbox"])
+                immediate["temporal_status"] = "IMMEDIATE_DANGER"
+                visible.append(immediate)
+
+        unmatched = set(self._obstacle_tracks)
+        for detection in detections:
+            if detection.get("is_danger"):
+                continue
+            raw_bbox = detection.get("bbox")
+            if not isinstance(raw_bbox, (list, tuple)) or len(raw_bbox) != 4:
+                continue
+            bbox = [float(value) for value in raw_bbox]
+            label = str(detection.get("label") or "").strip().lower()
+
+            best_id: Optional[int] = None
+            best_iou = OBSTACLE_MATCH_IOU
+            for track_id in unmatched:
+                track = self._obstacle_tracks[track_id]
+                if track["label"] != label:
+                    continue
+                overlap = self._box_iou(track["bbox"], bbox)
+                if overlap >= best_iou:
+                    best_id, best_iou = track_id, overlap
+
+            if best_id is None:
+                best_id = self._next_obstacle_track_id
+                self._next_obstacle_track_id += 1
+                track = {
+                    "track_id": best_id,
+                    "label": label,
+                    "bbox": bbox,
+                    "last_seen": timestamp,
+                    "hits": deque(),
+                    "confirmed": False,
+                    "detection": {},
+                }
+                self._obstacle_tracks[best_id] = track
+            else:
+                track = self._obstacle_tracks[best_id]
+                unmatched.discard(best_id)
+                old_weight = OBSTACLE_BBOX_OLD_WEIGHT
+                track["bbox"] = [
+                    old_weight * old + (1.0 - old_weight) * current
+                    for old, current in zip(track["bbox"], bbox)
+                ]
+                track["last_seen"] = timestamp
+
+            hits = track["hits"]
+            while hits and timestamp - hits[0] > OBSTACLE_CONFIRM_WINDOW_S:
+                hits.popleft()
+            hits.append(timestamp)
+            track["confirmed"] = track["confirmed"] or len(hits) >= OBSTACLE_CONFIRM_HITS
+            track["detection"] = dict(detection)
+
+        for track in self._obstacle_tracks.values():
+            age = max(0.0, timestamp - track["last_seen"])
+            if not track["confirmed"] or age > OBSTACLE_TRACK_MAX_AGE_S:
+                continue
+            item = dict(track["detection"])
+            item["bbox"] = [int(round(value)) for value in track["bbox"]]
+            item["temporal_track_id"] = track["track_id"]
+            item["stale_age_ms"] = int(round(age * 1000.0))
+            item["temporal_status"] = "CONFIRMED" if age == 0 else "HELD"
+            visible.append(item)
+
+        return visible
 
     def process_frame_auto(
         self, frame_bgr: np.ndarray, forced_mode: Optional[str] = None
@@ -532,16 +768,17 @@ class UnifiedVisionEngine:
             else:
                 result["primary_announcement"] = "Đang quét thuốc... Giơ vỉ hoặc hộp thuốc trước camera"
         else:
-            obstacles = self.detect_person_and_obstacles(frame_bgr)
+            raw_obstacles = self.detect_person_and_obstacles(frame_bgr)
+            obstacles = self._stabilize_obstacles(raw_obstacles)
             result["boxes"].extend(obstacles)
-            result["_raw_obstacles"] = obstacles
+            result["_raw_obstacles"] = raw_obstacles
 
             has_screen = any(
-                k in o.get("label", "") for o in obstacles for k in ("laptop", "monitor", "television")
+                k in o.get("label", "") for o in raw_obstacles for k in ("laptop", "monitor", "television")
             )
             avoid_boxes = [
                 o["bbox"]
-                for o in obstacles
+                for o in raw_obstacles
                 if any(
                     k in o.get("label", "")
                     for k in ("keyboard", "laptop", "monitor", "mouse", "human face", "human head")
@@ -549,7 +786,7 @@ class UnifiedVisionEngine:
             ]
             box_rois = [
                 o["bbox"]
-                for o in obstacles
+                for o in raw_obstacles
                 if any(k in o.get("label", "") for k in ("box", "package", "bottle"))
             ]
 
@@ -577,14 +814,16 @@ class UnifiedVisionEngine:
                 result["danger_item"] = {
                     "label_vi": d0.get("label_vi", "Vật cản"),
                     "distance_m": d0.get("distance_m", 0.8),
+                    "direction": d0.get("direction", "ngay phía trước"),
                 }
                 result["primary_announcement"] = (
-                    f"CẢNH BÁO: {d0.get('label_vi', 'Vật cản')} ở rất gần, cách {d0.get('distance_m')} mét!"
+                    f"CẢNH BÁO: {d0.get('label_vi', 'Vật cản')} {d0.get('direction', 'ngay phía trước')}, cách {d0.get('distance_m')} mét!"
                 )
+            elif curr:
+                result["currency_detected"] = curr
+                result["primary_announcement"] = f"Phát hiện {curr['text_vi']}, cách {curr.get('distance_m', 0.5)} mét"
             elif med:
                 result["primary_announcement"] = f"Phát hiện {med['label_vi']} phía trước"
-            elif curr:
-                result["primary_announcement"] = f"Phát hiện {curr['text_vi']}"
             else:
                 humans = [o for o in obstacles if o.get("is_human")]
                 doors = [o for o in obstacles if "door" in o.get("label", "")]
@@ -596,6 +835,8 @@ class UnifiedVisionEngine:
                 elif obstacles:
                     o0 = obstacles[0]
                     result["primary_announcement"] = f"Vật cản {o0['label_vi']} cách {o0['distance_m']}m"
+                elif raw_obstacles:
+                    result["primary_announcement"] = "Đang xác minh vật cản phía trước"
 
         result["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         return result
@@ -634,8 +875,7 @@ class UnifiedVisionEngine:
         """Tìm kiếm đồ vật bằng giọng nói có Pinning đối tượng & Anchor hướng dẫn khi mất dấu."""
         t0 = time.perf_counter()
         q = (target_query or "").lower().strip()
-        for prefix in ("tìm", "kiếm", "ở đâu", "xem", "hỏi", "cho tôi"):
-            q = q.replace(prefix, "").strip()
+        q = re.sub(r"^(?:(?:tìm|kiếm|xem|hỏi)\s+|ở đâu\s+|cho tôi\s+)+", "", q).strip()
 
         if q != self._last_search_query:
             self._last_search_query = q

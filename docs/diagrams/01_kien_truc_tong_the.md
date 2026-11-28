@@ -2,6 +2,7 @@
 
 > Đây là sơ đồ kiến trúc toàn repository bao gồm cả các hướng nghiên cứu mở rộng. 
 > Phạm vi trình diễn ngày 30/11/2026 được lọc riêng tại [Sơ đồ 6](./06_pham_vi_demo_30_11.md); các nhánh Lifestyle/PyOD trong sơ đồ này được xếp vào diện phân hệ mở rộng (hoãn khỏi checklist demo).
+> Trạng thái kiểm thử mã nguồn 27/11/2026: 35/35 quality/vision/lifestyle/frontend; server/geo độc lập 10 pass, 1 native DLL check skip. HTTP app/worker còn vài ca chưa xác minh do sandbox treo. Xem [báo cáo](../../tests/bao_cao_ra_soat.md).
 
 ```mermaid
 flowchart TB

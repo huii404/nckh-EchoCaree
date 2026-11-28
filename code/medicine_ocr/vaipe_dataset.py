@@ -19,7 +19,6 @@ from typing import Any, Dict, List, Optional, Tuple
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 VAIPE_METADATA_DIR = BASE_DIR / "train_data" / "raw" / "vaipe" / "metadata"
 VAIPE_MAPPING_FILE = VAIPE_METADATA_DIR / "mapping_standard.json"
-VAIPE_NAMES_FILE = VAIPE_METADATA_DIR / "class_names.txt"
 
 # Ánh xạ từ các lớp thuốc trong VAIPE sang 6 nhóm thuốc trong hồ sơ bệnh nhân mẫu
 VAIPE_PROFILE_MAPPING: Dict[str, Dict[str, Any]] = {

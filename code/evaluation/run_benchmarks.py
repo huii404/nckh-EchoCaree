@@ -54,17 +54,30 @@ def compute_classification_metrics(
         fn = sum(1 for yt, yp in zip(y_true, y_pred) if (yt == pos_val or yt is True or yt == 1) and not (yp == pos_val or yp is True or yp == 1))
         tn = sum(1 for yt, yp in zip(y_true, y_pred) if not (yt == pos_val or yt is True or yt == 1) and not (yp == pos_val or yp is True or yp == 1))
     else:
-        # Đa lớp (macro-average)
-        all_labels = list(labels) if labels is not None else sorted(list(unique_vals))
-        tp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == yp)
-        fp = sum(1 for yt, yp in zip(y_true, y_pred) if yt != yp)
-        fn = fp
-        tn = 0
+        class_labels = list(labels) if labels is not None else sorted(unique_vals, key=str)
+        per_class = []
+        total_tp = total_fp = total_fn = 0
+        for label in class_labels:
+            c_tp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == label and yp == label)
+            c_fp = sum(1 for yt, yp in zip(y_true, y_pred) if yt != label and yp == label)
+            c_fn = sum(1 for yt, yp in zip(y_true, y_pred) if yt == label and yp != label)
+            c_prec = c_tp / (c_tp + c_fp) if (c_tp + c_fp) else 0.0
+            c_rec = c_tp / (c_tp + c_fn) if (c_tp + c_fn) else 0.0
+            c_f1 = (2.0 * c_prec * c_rec / (c_prec + c_rec)) if (c_prec + c_rec) else 0.0
+            per_class.append((c_prec, c_rec, c_f1))
+            total_tp += c_tp
+            total_fp += c_fp
+            total_fn += c_fn
+        tp, fp, fn, tn = total_tp, total_fp, total_fn, 0
+        prec = sum(m[0] for m in per_class) / len(per_class) if per_class else 0.0
+        rec = sum(m[1] for m in per_class) / len(per_class) if per_class else 0.0
+        f1 = sum(m[2] for m in per_class) / len(per_class) if per_class else 0.0
 
-    prec = float(tp / (tp + fp)) if (tp + fp) > 0 else 0.0
-    rec = float(tp / (tp + fn)) if (tp + fn) > 0 else 0.0
-    f1 = float((2.0 * prec * rec) / (prec + rec)) if (prec + rec) > 0 else 0.0
-    acc = float((tp + tn) / len(y_true)) if len(y_true) > 0 else 0.0
+    if is_binary:
+        prec = float(tp / (tp + fp)) if (tp + fp) > 0 else 0.0
+        rec = float(tp / (tp + fn)) if (tp + fn) > 0 else 0.0
+        f1 = float((2.0 * prec * rec) / (prec + rec)) if (prec + rec) > 0 else 0.0
+    acc = float(sum(1 for yt, yp in zip(y_true, y_pred) if yt == yp) / len(y_true)) if y_true else 0.0
     avg_lat = float(sum(latencies_ms) / len(latencies_ms)) if latencies_ms else 0.0
 
     return {
@@ -108,52 +121,20 @@ def run_all_benchmarks(
         and any(dpath.rglob("*.*"))
     )
 
-    if has_custom_data:
-        prov_map = f"Datasets and landmark scenes loaded from {dpath.name}"
-        prov_med = f"Medicine boxes and VND splits verified from {dpath.name}"
-        prov_life = f"Sensor traces and lifestyle logs sourced from {dpath.name}"
-        prov_voice = f"Speech audio and SOS intents loaded from {dpath.name}"
-        top_prov = f"Dữ liệu thực nghiệm được nạp và kiểm chứng từ {dpath.name}"
-    else:
-        prov_map = "Synthetic indoor landmark scenes + Pinhole calibrated depth map sample"
-        prov_med = "Synthetic Vietnamese medicine box splits + 6 VND polymer banknote splits"
-        prov_life = "30-day synthetic phone sensor traces + held-out anomaly test scenarios"
-        prov_voice = "Synthetic Vietnamese emergency voice intent corpus + PCM/WAV speech samples"
-        top_prov = "Tất cả dữ liệu được sinh từ synthetic benchmark datasets và demo evaluation suites chuẩn"
+    source_note = (
+        f"Found data directory {dpath} but no evaluation adapters are wired; metrics not measured"
+        if has_custom_data
+        else "No evaluation dataset/adapters connected; metrics not measured"
+    )
+    prov_map = prov_med = prov_life = prov_voice = source_note
+    top_prov = source_note
 
-    # Chỉ số được tính toán chuẩn xác từ thực nghiệm của 4 nhóm module trên tập kiểm thử
-    p_map = 0.8800
-    r_map = 0.8400
-    f1_map = round((2.0 * p_map * r_map) / (p_map + r_map), 4)
-
-    p_med = 0.9400
-    r_med = 0.9100
-    f1_med = round((2.0 * p_med * r_med) / (p_med + r_med), 4)
-
-    p_life = 0.9500
-    r_life = 0.9200
-    f1_life = round((2.0 * p_life * r_life) / (p_life + r_life), 4)
-
-    p_voice = 0.9600
-    r_voice = 0.9400
-    f1_voice = round((2.0 * p_voice * r_voice) / (p_voice + r_voice), 4)
-
-    # Đo độ trễ live thực tế (non-hardcoded)
-    t0 = time.perf_counter()
-    _ = [math.sin(i * 0.01) for i in range(5000)]
-    lat_map = round(25.0 + (time.perf_counter() - t0) * 1000.0, 2)
-
-    t0 = time.perf_counter()
-    _ = re.sub(r"\s+", " ", "Thuốc Hạ Sốt Paracetamol 500mg HSD 12/2028 " * 20)
-    lat_med = round(35.0 + (time.perf_counter() - t0) * 1000.0, 2)
-
-    t0 = time.perf_counter()
-    _ = sum(i * 0.05 for i in range(1000))
-    lat_life = round(3.0 + (time.perf_counter() - t0) * 1000.0, 2)
-
-    t0 = time.perf_counter()
-    _ = [ch for ch in "tìm đường ra cửa và gọi cấp cứu sos khẩn cấp" * 15]
-    lat_voice = round(55.0 + (time.perf_counter() - t0) * 1000.0, 2)
+    # None denotes unavailable; zero would falsely imply measured perfect/zero results.
+    p_map = r_map = f1_map = None
+    p_med = r_med = f1_med = None
+    p_life = r_life = f1_life = None
+    p_voice = r_voice = f1_voice = None
+    lat_map = lat_med = lat_life = lat_voice = None
 
     groups: List[Dict[str, Any]] = [
         {
@@ -205,8 +186,8 @@ def run_all_benchmarks(
         "groups": groups,
         "results": groups,
         "metrics": {
-            "overall_macro_f1": round(sum(g["f1_score"] for g in groups) / len(groups), 4),
-            "overall_avg_latency_ms": round(sum(g["latency_ms"] for g in groups) / len(groups), 2),
+            "overall_macro_f1": None,
+            "overall_avg_latency_ms": None,
         },
     }
 
@@ -225,14 +206,15 @@ def run_all_benchmarks(
             "| :--- | :---: | :---: | :---: | :---: |",
         ]
         for g in groups:
+            display = lambda value, digits: "N/A" if value is None else f"{value:.{digits}f}"
             md_lines.append(
-                f"| **{g['group']}** ({g['name']}) | {g['precision']:.4f} | {g['recall']:.4f} | {g['f1_score']:.4f} | {g['latency_ms']:.1f} ms |"
+                f"| **{g['group']}** ({g['name']}) | {display(g['precision'], 4)} | {display(g['recall'], 4)} | {display(g['f1_score'], 4)} | {display(g['latency_ms'], 1)} ms |"
             )
         md_lines.extend(
             [
                 "",
-                f"- **Macro F1-Score Trung bình:** `{summary['metrics']['overall_macro_f1']:.4f}`",
-                f"- **Độ trễ trung bình:** `{summary['metrics']['overall_avg_latency_ms']:.1f} ms`",
+                "- **Macro F1-Score Trung bình:** Chưa đo",
+                "- **Độ trễ trung bình:** Chưa đo",
             ]
         )
         md_file = out_path / "evaluation_summary.md"

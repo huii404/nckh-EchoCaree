@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import os
+import threading
 import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -71,18 +72,20 @@ _LABEL_ALIASES: Dict[str, str] = {
     "dining table": "dining_table",
     "dining_table": "dining_table",
     "table": "dining_table",
-    "coffee table": "dining_table",
-    "coffee_table": "dining_table",
-    "desk": "dining_table",
+    "coffee table": "coffee_table",
+    "coffee_table": "coffee_table",
+    "desk": "desk",
+    "computer desk": "desk",
+    "work desk": "desk",
     "kitchen & dining room table": "dining_table",
     "bàn": "dining_table",
     "ban": "dining_table",
     "bàn ăn": "dining_table",
     "ban an": "dining_table",
-    "bàn trà": "dining_table",
-    "ban tra": "dining_table",
-    "bàn học": "dining_table",
-    "ban hoc": "dining_table",
+    "bàn trà": "coffee_table",
+    "ban tra": "coffee_table",
+    "bàn học": "desk",
+    "ban hoc": "desk",
     "sofa": "sofa",
     "couch": "sofa",
     "studio couch": "sofa",
@@ -375,6 +378,7 @@ class MapDriftDetector:
         self.requested_backend = (backend or "auto").strip().lower()
         self.active_backend: Optional[str] = None
         self.detector = None
+        self._detector_lock = threading.Lock()
         self.static_labels: set[str] = set()
         self.reference_objects = self._load_reference_objects()
         self._init_detector()
@@ -561,14 +565,16 @@ class MapDriftDetector:
             return []
         from .map_converter import validate_indoor_map
         self.map_valid, self.map_errors = validate_indoor_map(data)
+        if not isinstance(data, dict):
+            return []
         if not self.map_valid:
             logger.warning("Bản đồ %s có lỗi cấu trúc: %s", self.reference_map_path, "; ".join(self.map_errors))
         self.static_labels = {
             _canonical_label(obj.get("label", ""))
-            for obj in data.get("static_landmarks", [])
+            for obj in (data.get("static_landmarks") or [])
             if isinstance(obj, dict) and obj.get("label")
         }
-        return data.get("movable_objects", [])
+        return data.get("movable_objects") or []
 
     def _build_detection_item(
         self,
@@ -624,13 +630,14 @@ class MapDriftDetector:
         detections: List[Dict[str, Any]] = []
         if self.active_backend in ("yolo_oiv7", "yolo_world"):
             bgr_uint8 = np.ascontiguousarray(rgb_uint8[:, :, ::-1])
-            results = self.detector.predict(
-                source=bgr_uint8,
-                conf=self.score_threshold,
-                max_det=max(1, self.max_results),
-                agnostic_nms=True,
-                verbose=False,
-            )
+            with self._detector_lock:
+                results = self.detector.predict(
+                    source=bgr_uint8,
+                    conf=self.score_threshold,
+                    max_det=max(1, self.max_results),
+                    agnostic_nms=True,
+                    verbose=False,
+                )
             res0 = results[0] if results else None
             boxes = getattr(res0, "boxes", None)
             names = getattr(res0, "names", None) or getattr(self.detector, "names", {}) or {}
@@ -670,7 +677,8 @@ class MapDriftDetector:
             return []
 
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_uint8)
-        detection_result = self.detector.detect(mp_image)
+        with self._detector_lock:
+            detection_result = self.detector.detect(mp_image)
 
         for det in getattr(detection_result, "detections", []) or []:
             categories = getattr(det, "categories", None) or []
@@ -773,7 +781,7 @@ class MapDriftDetector:
         safe_threshold_m = (
             float(drift_threshold_m)
             if _is_valid_number(drift_threshold_m) and float(drift_threshold_m) > 0.0
-            else 0.75
+            else 0.5
         )
         safe_heading_deg = float(user_heading_deg) if _is_valid_number(user_heading_deg) else 0.0
 
@@ -806,7 +814,9 @@ class MapDriftDetector:
                             "source": "explicit_offset",
                         }
                     )
-                continue
+                    continue
+                if "position_m" not in obs and "distance_m" not in obs:
+                    continue
 
             if canon in self.static_labels and canon not in ref_by_label:
                 continue

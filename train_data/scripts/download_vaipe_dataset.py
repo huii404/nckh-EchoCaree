@@ -87,7 +87,7 @@ def download_file(
     dest_path = Path(dest_path)
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     if not force and dest_path.exists() and dest_path.stat().st_size > 0:
-        return True
+        return validator is None or bool(validator(dest_path))
     tmp_path = dest_path.with_name(dest_path.name + ".tmp")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "nckh-EchoCaree-VAIPE-Ingest/1.0"})

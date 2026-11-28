@@ -160,6 +160,15 @@ class HapticProximityAlert:
     """Sinh tín hiệu rung (ms), nhịp bíp (ms/Hz) và lời nhắc tiếng Việt theo khoảng cách."""
 
     def __init__(self, critical_m: float = 1.0, warning_m: float = 1.5):
+        if (
+            isinstance(critical_m, bool)
+            or isinstance(warning_m, bool)
+            or not isinstance(critical_m, (int, float))
+            or not isinstance(warning_m, (int, float))
+            or not math.isfinite(float(critical_m))
+            or not math.isfinite(float(warning_m))
+        ):
+            raise ValueError("Ngưỡng cảnh báo phải là số hữu hạn.")
         if critical_m <= 0.0:
             raise ValueError("critical_m phải > 0.0")
         if warning_m < critical_m:
@@ -257,7 +266,9 @@ class HapticProximityAlert:
         for obs in obstacles:
             if not isinstance(obs, dict):
                 continue
-            cand = obs.get("raw_distance_m", obs.get("distance_m"))
+            cand = obs.get("raw_distance_m")
+            if cand is None:
+                cand = obs.get("distance_m")
             d = _parse_valid_distance(cand)
             if d is None:
                 continue

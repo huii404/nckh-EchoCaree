@@ -129,6 +129,8 @@ def validate_lifestyle_dataframe(df: pd.DataFrame, source_name: str = "csv") -> 
         raise ValueError(f"Dữ liệu lối sống không hợp lệ: {preview}{more}")
 
     cleaned["is_anomaly"] = anom_values
+    for col in ("distance_km", "steps", "max_inactive_min", "med_adherence_rate"):
+        cleaned[col] = pd.to_numeric(cleaned[col], errors="raise")
     cleaned["wakeup_time"] = cleaned["wakeup_time"].astype(str).str.strip()
     cleaned["sleep_time"] = cleaned["sleep_time"].astype(str).str.strip()
     cleaned["date"] = cleaned["date"].astype(str).str.strip()
@@ -149,8 +151,11 @@ def load_and_validate_lifestyle_csv(csv_path: Union[str, Path]) -> pd.DataFrame:
 def load_baseline_config(profile_path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     target = Path(profile_path) if profile_path else DEFAULT_PROFILE_PATH
     if target.exists():
-        data = json.loads(target.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and "lifestyle_baseline" in data:
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("lifestyle_baseline"), dict):
             return dict(data["lifestyle_baseline"])
     return {
         "typical_wakeup_time": "06:30",
@@ -198,7 +203,7 @@ def generate_30d_lifestyle_dataset(
     """
     Sinh dữ liệu lối sống 30 ngày có thể tái lập hoàn toàn (30 dòng dữ liệu, đúng 8 cột).
     Bao gồm ngày thường, biến thiên cuối tuần, thức dậy hơi trễ trong ngưỡng grace,
-    nghỉ ngơi khi sạc pin, và 3 ngày bất thường thực sự.
+    nghỉ ngơi khi sạc pin, và 2 ngày bất thường thực sự.
     """
     cfg = baseline_config or load_baseline_config()
     typical_wake_min = LifestyleMonitor._time_to_minutes(cfg.get("typical_wakeup_time", "06:30"))

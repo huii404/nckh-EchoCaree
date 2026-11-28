@@ -6,11 +6,10 @@ cho Tiền VNĐ và Thuốc, dọn dẹp dataset cũ và chuẩn bị cho việc
 from __future__ import annotations
 
 import json
-import os
 import random
 import shutil
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 import cv2
 import numpy as np
@@ -41,6 +40,16 @@ def clear_directory(path: Path) -> None:
 def process_vnd_currency() -> int:
     """Trích xuất ảnh tiền thật từ cả 2 bộ YOLO (Vietnam Money recognize + Vietnamese Currency) sang 9 mệnh giá (1k–500k)."""
     print("\n--- 1. BẮT ĐẦU XỬ LÝ DATASET TIỀN VNĐ (ĐỦ 9 MỆNH GIÁ 1K - 500K) ---")
+    if not DOWNLOAD_DIR.exists():
+        print(f"[Lỗi] Không tìm thấy thư mục dữ liệu nguồn: {DOWNLOAD_DIR}; giữ nguyên dữ liệu hiện tại.")
+        return 0
+    has_currency_source = any(
+        (DOWNLOAD_DIR / name).is_dir()
+        for name in ("Vietnam Money recognize.v1i.yolov11", "Vietnamese Currency.v1i.yolov11")
+    )
+    if not has_currency_source:
+        print("[Lỗi] Không tìm thấy dataset tiền nguồn; giữ nguyên dữ liệu hiện tại.")
+        return 0
     clear_directory(CURRENCY_DIR)
 
     datasets = [
@@ -141,19 +150,25 @@ def augment_image(pil_img: Image.Image) -> Image.Image:
 def process_medicine() -> int:
     """Trích xuất ảnh thuốc thật từ vaipe_minimal sang 6 nhóm thuốc chuẩn của hệ thống."""
     print("\n--- 2. BẮT ĐẦU XỬ LÝ DATASET THUỐC ---")
-    clear_directory(MEDICINE_DIR)
-
-    # 1. Đồng bộ thư mục vaipe_minimal vào train_data/raw/vaipe/
     src_vaipe = DOWNLOAD_DIR / "vaipe_minimal"
+    if not (src_vaipe / "pills" / "images").is_dir() or not (src_vaipe / "pills" / "labels").is_dir():
+        print(f"[Lỗi] Thiếu dữ liệu pills/images hoặc pills/labels trong {src_vaipe}; giữ nguyên dataset hiện tại.")
+        return 0
+
+    clear_directory(MEDICINE_DIR)
+    # 1. Đồng bộ thư mục vaipe_minimal vào train_data/raw/vaipe/
     if src_vaipe.exists():
         dst_pills = VAIPE_DIR / "pills"
         dst_pres = VAIPE_DIR / "prescriptions"
-        if dst_pills.exists():
-            shutil.rmtree(dst_pills)
-        if dst_pres.exists():
-            shutil.rmtree(dst_pres)
-        shutil.copytree(src_vaipe / "pills", dst_pills)
-        shutil.copytree(src_vaipe / "prescriptions", dst_pres)
+        VAIPE_DIR.mkdir(parents=True, exist_ok=True)
+        if (src_vaipe / "pills").is_dir():
+            if dst_pills.exists():
+                shutil.rmtree(dst_pills)
+            shutil.copytree(src_vaipe / "pills", dst_pills)
+        if (src_vaipe / "prescriptions").is_dir():
+            if dst_pres.exists():
+                shutil.rmtree(dst_pres)
+            shutil.copytree(src_vaipe / "prescriptions", dst_pres)
         print("-> Đã đồng bộ vaipe_minimal vào train_data/raw/vaipe/ (100 ảnh và nhãn y tế).")
 
     # 2. Ánh xạ nhãn thuốc thật từ vaipe_minimal sang 6 nhóm thuốc của EchoCaree
@@ -163,7 +178,7 @@ def process_medicine() -> int:
         "paracetamol_500mg": ["Paracetamol-500mg", "Panadol-500mg", "Partamol-500mg", "Tatanol-500mg-VBP", "Hapacol", "Acetaminophen", "Tydol-Pm"],
         "metformin_500mg": ["Glucophage-500mg", "Glucophage-850mg", "Glumeform-850mg", "Diamicron-Mr-30mg", "Diamicron-Mr-60mg"],
         "vitamin_c_500mg": ["Vitamin-C-500mg", "Vitamin-C-Vien-Sui", "Vitamin-3B", "Rutin-C"],
-        "penicillin_v": ["Alpha-Chymotrypsine", "Chymodk-4.2", "Cefadroxil", "Droxicef-500mg"],
+        "penicillin_v": ["Phenoxymethylpenicillin", "Penicillin-V", "Ospen-500"],
     }
 
     target_classes = list(mapping.keys())

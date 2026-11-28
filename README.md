@@ -7,21 +7,23 @@
 
 > **Rà soát hồi quy 27/11/2026:** Các bộ quality, vision/OCR, lifestyle/map/SOS và frontend đạt 35/35. Nhóm lớp server/geo độc lập đạt 10 pass, 1 skip (kiểm tra native C++ cần rebuild DLL). Hai kiểm tra phụ thuộc khởi động HTTP app và worker loop chưa xác minh do treo trong môi trường sandbox; xem [báo cáo chi tiết](./tests/bao_cao_ra_soat.md). Các thay đổi mã nguồn và tests hiện là working tree, chưa commit.
 
-> Tab **Camera AI** trên dashboard có mã QR mở giao diện điện thoại tại `/phone` trên cùng địa chỉ server; quét bằng điện thoại cùng mạng Wi-Fi. QR được tải từ QuickChart, vì vậy nếu mạng không truy cập được dịch vụ thì có thể dùng URL hiển thị bên dưới QR.
+> Dùng script `tools/start_web.ps1` để khởi động backend và HTTPS tunnel cho cả Dashboard PC lẫn giao diện điện thoại. QR trong tab **Camera AI** mở `/phone` trên cùng địa chỉ HTTPS.
 
 > **Lưu ý camera trên iPhone:** Camera trình duyệt yêu cầu HTTPS (ngoại lệ là `localhost` trên chính thiết bị). Nếu dashboard đang mở qua `http://<IP-LAN>:8000`, Safari sẽ không cung cấp `getUserMedia`; giao diện điện thoại hiện giải thích điều kiện này. Dùng HTTPS trên LAN để bật camera.
 
 > Giao diện điện thoại chạy mode **Tự Động** duy nhất. GPS theo dõi liên tục khi trang mở và quyền vị trí được cấp; cả Camera và Geolocation của trình duyệt cần secure context.
 
-### Chạy điện thoại qua HTTPS Tunnel
+### Chạy Web PC và Web Điện thoại cùng lúc (Windows)
 
-Trên Windows, chạy helper để mở FastAPI cục bộ và tạo URL HTTPS tạm cho điện thoại:
+Từ PowerShell tại thư mục dự án, chạy một lệnh:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\start_phone_tunnel.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\start_web.ps1
 ```
 
-Nhập `PUBLIC` khi được hỏi, sau đó mở Dashboard bằng URL được in ra; QR trong tab Camera AI sẽ dùng cùng host HTTPS. Nhấn `Ctrl+C` để dừng tunnel (và FastAPI nếu helper tự khởi động server). **Quick Tunnel công khai ứng dụng cho bất kỳ ai có URL**; chỉ dùng dữ liệu mẫu, không nhập hồ sơ thật.
+Script tự chạy không cần nhập xác nhận: khởi động FastAPI, thử `uvicorn` trước rồi tự chuyển sang `.venv\Scripts\python.exe -m uvicorn` nếu lệnh đó lỗi hoặc backend không lên; sau đó tạo tunnel, mở Dashboard PC và in link `/phone` cho điện thoại. Quét QR trong tab Camera AI hoặc mở link điện thoại trực tiếp. Cần có `cloudflared` trong PATH hoặc `cloudflared.exe` trong `tools/`, cùng `.venv` đã cài các gói trong `code/requirements.txt`. Nhấn `Ctrl+C` để dừng tunnel và backend do script khởi chạy.
+
+Script cũng in địa chỉ local `http://127.0.0.1:8000/` chỉ dùng trên PC. Điện thoại dùng link HTTPS được in ra để trình duyệt cấp quyền camera/vị trí. **Quick Tunnel công khai ứng dụng cho bất kỳ ai có URL**; chỉ dùng dữ liệu mẫu, không nhập hồ sơ thật.
 
 ---
 
@@ -50,8 +52,10 @@ python code/main_pipeline.py
 
 ### Chạy Backend FastAPI + Web Dashboard Người Giám Hộ (Demo Local)
 
+Để chạy đồng thời Dashboard PC và giao diện điện thoại, dùng lệnh `tools/start_web.ps1` ở phần trên. Nếu chỉ cần backend local trên PC:
+
 ```powershell
-uvicorn api.server:app --app-dir code --host 127.0.0.1 --port 8000 --reload
+.\.venv\Scripts\python.exe -m uvicorn api.server:app --app-dir code --host 127.0.0.1 --port 8000 --reload
 ```
 
 Sau đó mở trình duyệt tại `http://127.0.0.1:8000/`.

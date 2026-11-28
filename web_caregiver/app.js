@@ -2,12 +2,10 @@ const API_BASE = window.location.protocol.startsWith("http") ? "" : "http://127.
 
 function initializePhoneClientQr() {
   const qr = document.getElementById("phoneClientQr");
-  const link = document.getElementById("phoneClientLink");
   const address = document.getElementById("phoneClientAddress");
-  if (!qr || !link || !address) return;
+  if (!qr || !address) return;
 
   const phoneUrl = new URL("/phone", window.location.href);
-  link.href = phoneUrl.href;
   address.textContent = phoneUrl.href;
   const qrUrl = new URL("https://quickchart.io/qr");
   qrUrl.searchParams.set("text", phoneUrl.href);
@@ -52,14 +50,18 @@ function updateConnectionBadge(connected, isDemoData = true, source = "API") {
   const badge = document.getElementById("connectionBadge");
   if (!badge) return;
   if (!connected) {
-    badge.textContent = "Mất kết nối FastAPI";
+    badge.textContent = "● Offline";
     badge.className = "badge badge-danger";
+    badge.title = "Mất kết nối FastAPI";
+    badge.setAttribute("aria-label", badge.title);
     return;
   }
-  badge.textContent = isDemoData
-    ? `Kết nối • Dữ liệu mô phỏng (${source})`
-    : `Kết nối • Đang nhận dữ liệu (${source})`;
+  badge.textContent = isDemoData ? "◌ Demo" : source === "WebSocket" ? "● WS" : "● Live";
   badge.className = isDemoData ? "badge badge-warn" : "badge badge-safe";
+  badge.title = isDemoData
+    ? `Đang kết nối · Dữ liệu mô phỏng (${source})`
+    : `Đang nhận dữ liệu (${source})`;
+  badge.setAttribute("aria-label", badge.title);
 }
 
 function updateAuthUI() {
@@ -71,7 +73,8 @@ function updateAuthUI() {
   if (currentUser) {
     overlay?.classList.add("hidden");
     if (userBadge) {
-      userBadge.textContent = `${currentUser.full_name} (@${currentUser.username})`;
+      userBadge.textContent = `👤 ${currentUser.full_name} (@${currentUser.username})`;
+      userBadge.title = `@${currentUser.username}${currentUser.email ? ` · ${currentUser.email}` : ""}`;
       userBadge.classList.remove("hidden");
     }
     btnLogout?.classList.remove("hidden");
@@ -340,6 +343,7 @@ function renderAll() {
   }
   renderKPIs();
   renderProfileAndGPS();
+  renderCaregiverProfile();
   renderMedicineSection();
   renderAlerts();
   renderSosBanner();
@@ -476,24 +480,49 @@ function renderProfileAndGPS() {
     if (gpsMetaEl) gpsMetaEl.textContent = "Đang chờ trình duyệt cấp quyền & lấy vị trí tự động...";
   }
 
+}
+
+function renderCaregiverProfile() {
+  const guardian = currentUser || currentState.current_user || {};
   const contacts = currentState.emergency_contacts_priority || [];
-  document.getElementById("contactsList").innerHTML =
-    contacts
-      .map(
-        (c) => `
+  const isGuardianContact = (c) => c.name === guardian.full_name && (!guardian.phone || c.phone === guardian.phone);
+  const ownContact = contacts.find(isGuardianContact);
+  const extraContacts = contacts.filter((c) => !isGuardianContact(c));
+  const recipient = currentState.user_profile || {};
+  const accountBox = document.getElementById("caregiverAccountBox");
+  const recipientBox = document.getElementById("careRecipientBox");
+  const contactsList = document.getElementById("contactsList");
+
+  if (accountBox) {
+    accountBox.innerHTML = `
+      <div><strong>Họ tên:</strong> ${escapeHtml(guardian.full_name || "Chưa cập nhật")}</div>
+      <div><strong>Tài khoản:</strong> @${escapeHtml(guardian.username || "")}</div>
+      <div><strong>Điện thoại:</strong> ${escapeHtml(guardian.phone || "Chưa cập nhật")}</div>
+      <div><strong>Email:</strong> ${escapeHtml(guardian.email || "Chưa cập nhật")}</div>
+      <div><strong>Mối quan hệ:</strong> ${escapeHtml(ownContact?.relationship || "Chưa cập nhật")}</div>
+    `;
+  }
+  if (recipientBox) {
+    recipientBox.innerHTML = `
+      <div><strong>Người được hỗ trợ:</strong> ${escapeHtml(recipient.full_name || "Chưa cập nhật")}</div>
+      <div><strong>Người giám hộ phụ trách:</strong> ${escapeHtml(guardian.full_name || "Chưa cập nhật")}</div>
+      <div><strong>Điện thoại hỗ trợ:</strong> ${escapeHtml(guardian.phone || "Chưa cập nhật")}</div>
+    `;
+  }
+  if (contactsList) {
+    contactsList.innerHTML = extraContacts.map((c) => `
       <div class="list-item">
         <div class="list-item-main">
           <strong>Ưu tiên ${escapeHtml(c.priority)}: ${escapeHtml(c.name)}${c.relationship ? ` (${escapeHtml(c.relationship)})` : ""}</strong>
-          <span class="list-item-sub">SĐT: ${escapeHtml(c.phone)}${c.email ? ` • Email: ${escapeHtml(c.email)}` : ""}</span>
+          <span class="list-item-sub">SĐT: ${escapeHtml(c.phone)}${c.email ? ` · Email: ${escapeHtml(c.email)}` : ""}</span>
         </div>
         <div class="list-item-actions">
-          <span class="badge badge-neutral">Sẵn sàng</span>
+          ${Number(c.priority) === 1 ? '<span class="badge badge-safe">Ưu tiên cao</span>' : ""}
           ${c.id ? `<button class="btn btn-danger-outline btn-sm btn-del-contact" type="button" data-contact-id="${escapeHtml(c.id)}">Xóa</button>` : ""}
         </div>
       </div>
-    `
-      )
-      .join("") || `<div class="list-item">Chưa có liên hệ khẩn cấp nào.</div>`;
+    `).join("") || `<div class="list-item">Chưa có người thân bổ sung. ${ownContact ? "Thông tin giám hộ phía trên đã được liên kết với SOS." : "Thêm người thân để bổ sung đầu mối hỗ trợ."}</div>`;
+  }
 }
 
 function renderMedicineSection() {

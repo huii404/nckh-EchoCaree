@@ -4,8 +4,6 @@ let phoneFeedReconnectTimer = null;
 let currentPhoneAiData = null;
 let lastPhoneAiAt = 0;
 let lastPhoneBlobUrl = null;
-let isDashSearching = false;
-let activeDashSearchId = 0;
 let _audioCtx = null;
 let _lastVoiceSpeakAt = 0;
 const _dashTtsAudio = new Audio();
@@ -45,6 +43,16 @@ function connectPhoneDashboardFeed() {
   };
 
   phoneFeedSocket.onclose = () => {
+    currentPhoneAiData = null;
+    lastPhoneAiAt = 0;
+    const aiBadge = document.getElementById("cameraStatusBadge");
+    if (aiBadge) {
+      aiBadge.textContent = "Mất kết nối camera";
+      aiBadge.className = "badge badge-warn";
+    }
+    const fpsBadge = document.getElementById("telemetryFps");
+    if (fpsBadge) fpsBadge.textContent = "0 FPS";
+    drawPhoneAiHud();
     if (phoneBadge) {
       phoneBadge.textContent = "Mất kết nối luồng điện thoại";
       phoneBadge.className = "badge badge-warn";
@@ -75,12 +83,6 @@ function connectPhoneDashboardFeed() {
         lastPhoneAiAt = Date.now();
         renderPhoneAiResult(currentPhoneAiData);
         drawPhoneAiHud();
-      } else if (msg.type === "VOICE_SEARCH_OBJECT" || msg.type === "SEARCH_STARTED") {
-        if (msg.search_id) activeDashSearchId = msg.search_id;
-        if (msg.target) showDashSearchGuide(msg.target);
-      } else if (msg.type === "CANCEL_SEARCH" || msg.type === "SEARCH_CANCELLED") {
-        if (msg.search_id) activeDashSearchId = msg.search_id;
-        resetDashSearchUI();
       } else if (msg.type === "PHONE_STATUS") {
         if (phoneBadge) {
           if (msg.connected) {
@@ -95,11 +97,14 @@ function connectPhoneDashboardFeed() {
         if (msg.lat != null && msg.lng != null) {
           const latVal = Number(msg.lat);
           const lngVal = Number(msg.lng);
+          const accuracyVal = Number(msg.accuracy || 5);
+          if (!Number.isFinite(latVal) || !Number.isFinite(lngVal)) return;
+          window.setHouseMapPhoneCameraGps?.(latVal, lngVal, accuracyVal);
           if (currentState) {
             currentState.latest_location = {
               lat: latVal,
               lng: lngVal,
-              accuracy_m: msg.accuracy || 5,
+              accuracy_m: accuracyVal,
               address: msg.address || currentState.latest_location?.address,
               source: "phone_hardware_gps",
             };
@@ -150,16 +155,17 @@ function handlePhoneTelemetry(t) {
     }
   }
   if (t.orientation && pitchEl) {
-    const p = t.orientation.pitch ?? 0;
-    const r = t.orientation.roll ?? 0;
-    const h = t.orientation.heading ?? 0;
+    const p = Number(t.orientation.pitch ?? 0);
+    const r = Number(t.orientation.roll ?? 0);
+    const h = Number(t.orientation.heading ?? 0);
+    if (![p, r, h].every(Number.isFinite)) return;
     let posture = "Thẳng đứng";
     if (p > 25) posture = "Cúi về trước";
     else if (p < -15) posture = "Ngửa ra sau";
     else if (r > 20) posture = "Nghiêng phải";
     else if (r < -20) posture = "Nghiêng trái";
-    pitchEl.textContent = `${posture} (${p}°)`;
-    if (orientEl) orientEl.textContent = `Roll: ${r}° | Hướng: ${h}°`;
+    pitchEl.textContent = `${posture} (${p.toFixed(1)}°)`;
+    if (orientEl) orientEl.textContent = `Roll: ${r.toFixed(1)}° · Hướng: ${h.toFixed(1)}°`;
   }
 }
 
@@ -167,7 +173,6 @@ function renderPhoneAiResult(aiData) {
   if (!aiData) return;
   const statusBadge = document.getElementById("cameraStatusBadge");
   const fpsBadge = document.getElementById("telemetryFps");
-  const resultBox = document.getElementById("cameraResultBox");
 
   const latMs = Number(aiData.latency_ms || 0);
   if (fpsBadge && latMs > 0) {
@@ -177,34 +182,54 @@ function renderPhoneAiResult(aiData) {
     const cnt = (aiData.boxes || []).length;
     statusBadge.textContent = aiData.danger_proximity
       ? "CẢNH BÁO VẬT CẢN GẦN"
-      : `Phát hiện ${cnt} đối tượng`;
-    statusBadge.className = aiData.danger_proximity ? "badge badge-danger" : "badge badge-safe";
+      : cnt ? `Phát hiện ${cnt} đối tượng` : "Không phát hiện vật thể";
+    statusBadge.className = aiData.danger_proximity ? "badge badge-danger" : cnt ? "badge badge-safe" : "badge badge-neutral";
   }
-  if (resultBox) {
-    const lines = [aiData.primary_announcement || "Lối đi thông thoáng"];
-    (aiData.boxes || []).forEach((b, i) => {
-      const lbl = b.label_vi || b.text_vi || b.label || "Vật thể";
-      const dist = b.distance_m != null ? ` (${b.distance_m}m)` : "";
-      lines.push(`${i + 1}. ${lbl}${dist}`);
-    });
-    resultBox.textContent = lines.join("\n");
-  }
-
-  const sr = aiData.search_result;
-  if (sr && isDashSearching && (sr.search_id === undefined || sr.search_id >= activeDashSearchId)) {
-    updateDashSearchGuide(sr);
-  }
-
   if (aiData.danger_proximity) {
     playProximityBeep();
     speakVoiceVi(aiData.primary_announcement);
   }
 }
 
+function mapPhoneBoxToCanvas(box, imageEl, canvasWidth, canvasHeight) {
+  const bbox = box && box.bbox;
+  const sourceWidth = imageEl.naturalWidth;
+  const sourceHeight = imageEl.naturalHeight;
+  if (!Array.isArray(bbox) || bbox.length < 4 || !sourceWidth || !sourceHeight) return null;
+
+  const fit = window.getComputedStyle(imageEl).objectFit || "fill";
+  let scaleX = canvasWidth / sourceWidth;
+  let scaleY = canvasHeight / sourceHeight;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (fit === "cover" || fit === "contain" || fit === "scale-down") {
+    const containScale = Math.min(scaleX, scaleY);
+    const coverScale = Math.max(scaleX, scaleY);
+    const scale = fit === "cover" ? coverScale : (fit === "scale-down" ? Math.min(1, containScale) : containScale);
+    scaleX = scale;
+    scaleY = scale;
+    offsetX = (canvasWidth - sourceWidth * scale) / 2;
+    offsetY = (canvasHeight - sourceHeight * scale) / 2;
+  } else if (fit === "none") {
+    scaleX = 1;
+    scaleY = 1;
+    offsetX = (canvasWidth - sourceWidth) / 2;
+    offsetY = (canvasHeight - sourceHeight) / 2;
+  }
+
+  return {
+    x: Number(bbox[0]) * scaleX + offsetX,
+    y: Number(bbox[1]) * scaleY + offsetY,
+    width: (Number(bbox[2]) - Number(bbox[0])) * scaleX,
+    height: (Number(bbox[3]) - Number(bbox[1])) * scaleY,
+  };
+}
+
 function drawPhoneAiHud() {
   const liveFeed = document.getElementById("liveFeed");
   const hudCanvas = document.getElementById("hudCanvas");
-  if (!liveFeed || !hudCanvas) return;
+  if (!liveFeed || !hudCanvas || !liveFeed.naturalWidth || !liveFeed.naturalHeight) return;
   const hudCtx = hudCanvas.getContext("2d");
   hudCanvas.width = liveFeed.clientWidth || 480;
   hudCanvas.height = liveFeed.clientHeight || 360;
@@ -216,18 +241,28 @@ function drawPhoneAiHud() {
     currentPhoneAiData &&
     currentPhoneAiData.boxes &&
     currentPhoneAiData.boxes.length > 0 &&
+    (!currentPhoneAiData.frame_width || currentPhoneAiData.frame_width === liveFeed.naturalWidth) &&
+    (!currentPhoneAiData.frame_height || currentPhoneAiData.frame_height === liveFeed.naturalHeight) &&
     Date.now() - lastPhoneAiAt < 1400;
 
-  if (!isFresh) return;
+  if (!isFresh) {
+    if (lastPhoneAiAt && Date.now() - lastPhoneAiAt >= 1400) {
+      currentPhoneAiData = null;
+      const statusBadge = document.getElementById("cameraStatusBadge");
+      if (statusBadge) {
+        statusBadge.textContent = "Đang chờ kết quả mới";
+        statusBadge.className = "badge badge-neutral";
+      }
+      const fpsBadge = document.getElementById("telemetryFps");
+      if (fpsBadge) fpsBadge.textContent = "0 FPS";
+    }
+    return;
+  }
 
-  const scaleX = w / 480.0;
-  const scaleY = h / 360.0;
   currentPhoneAiData.boxes.forEach((box) => {
-    const b = box.bbox || [0, 0, 0, 0];
-    const bx1 = b[0] * scaleX;
-    const by1 = b[1] * scaleY;
-    const bw = (b[2] - b[0]) * scaleX;
-    const bh = (b[3] - b[1]) * scaleY;
+    const mapped = mapPhoneBoxToCanvas(box, liveFeed, w, h);
+    if (!mapped) return;
+    const { x: bx1, y: by1, width: bw, height: bh } = mapped;
     const color = box.color || "#38bdf8";
 
     hudCtx.strokeStyle = color;
@@ -248,97 +283,6 @@ function drawPhoneAiHud() {
     hudCtx.fillText(fullLabel, bx1 + 5, tagY - 4);
   });
 }
-
-function showDashSearchGuide(target) {
-  isDashSearching = true;
-  const inp = document.getElementById("dashSearchInput");
-  if (inp) inp.value = target;
-  const badge = document.getElementById("dashSearchBadge");
-  if (badge) {
-    badge.textContent = "Đang tìm: " + target;
-    badge.className = "badge badge-safe";
-  }
-  const guide = document.getElementById("dashSearchGuide");
-  if (guide) guide.style.display = "block";
-  const titleEl = document.getElementById("dashTargetTitle");
-  if (titleEl) titleEl.textContent = "MỤC TIÊU: " + target.toUpperCase();
-}
-
-function updateDashSearchGuide(sr) {
-  const gBox = document.getElementById("dashSearchGuide");
-  const titleEl = document.getElementById("dashTargetTitle");
-  const arrowEl = document.getElementById("dashDirectionArrow");
-  const distEl = document.getElementById("dashGuideDist");
-  const subEl = document.getElementById("dashGuideSub");
-  if (gBox) gBox.style.display = "block";
-  if (titleEl && sr.target_query) titleEl.textContent = "MỤC TIÊU: " + sr.target_query.toUpperCase();
-  if (sr.status === "FOUND") {
-    if (arrowEl) {
-      if (sr.arrived) arrowEl.textContent = "🎯 ĐÃ ĐẾN NƠI (NGAY TRƯỚC TAY)";
-      else if (sr.direction === "left") arrowEl.textContent = "⬅️ QUAY SANG TRÁI";
-      else if (sr.direction === "right") arrowEl.textContent = "➡️ QUAY SANG PHẢI";
-      else arrowEl.textContent = "⬆️ ĐI THẲNG PHÍA TRƯỚC";
-    }
-    if (distEl) {
-      distEl.textContent = sr.distance_m != null ? `Khoảng cách: ${sr.distance_m} mét` : "Đang định vị...";
-    }
-  } else {
-    if (arrowEl) arrowEl.textContent = "🔄 ĐANG DÒ TÌM... LIA CAMERA";
-    if (distEl) distEl.textContent = "Lia nhẹ camera để định vị";
-  }
-  if (subEl && sr.speech_text) subEl.textContent = sr.speech_text;
-}
-
-function resetDashSearchUI() {
-  isDashSearching = false;
-  const inp = document.getElementById("dashSearchInput");
-  if (inp) inp.value = "";
-  const badge = document.getElementById("dashSearchBadge");
-  if (badge) {
-    badge.textContent = "Sẵn sàng";
-    badge.className = "badge badge-neutral";
-  }
-  const guide = document.getElementById("dashSearchGuide");
-  if (guide) guide.style.display = "none";
-  if (currentPhoneAiData) currentPhoneAiData.search_result = null;
-  drawPhoneAiHud();
-}
-
-function dashSearch(target) {
-  if (!target) return;
-  showDashSearchGuide(target);
-  if (phoneFeedSocket && phoneFeedSocket.readyState === WebSocket.OPEN) {
-    phoneFeedSocket.send(JSON.stringify({ type: "VOICE_SEARCH_OBJECT", target }));
-  }
-}
-
-document.getElementById("btnDashSearchGo")?.addEventListener("click", () => {
-  const val = document.getElementById("dashSearchInput")?.value.trim();
-  if (val) dashSearch(val);
-});
-
-document.getElementById("btnDashSearchCancel")?.addEventListener("click", () => {
-  resetDashSearchUI();
-  if (phoneFeedSocket && phoneFeedSocket.readyState === WebSocket.OPEN) {
-    phoneFeedSocket.send(JSON.stringify({ type: "CANCEL_SEARCH" }));
-  }
-});
-
-document.getElementById("btnDashSearchMic")?.addEventListener("click", () => {
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SpeechRecognition) {
-    const rec = new SpeechRecognition();
-    rec.lang = "vi-VN";
-    rec.start();
-    rec.onresult = (e) => {
-      const txt = e.results[0][0].transcript;
-      dashSearch(txt);
-    };
-  } else {
-    const val = prompt("Nhập đồ vật muốn tìm (laptop, chuột, thuốc, tiền...):", "laptop");
-    if (val) dashSearch(val);
-  }
-});
 
 function playProximityBeep() {
   try {

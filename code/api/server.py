@@ -14,6 +14,7 @@ Chạy thử:
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import os
 import time
@@ -42,7 +43,6 @@ from api.event_logger import DemoEventLogger
 from api.alert_router import AlertRouter
 from api.auth_db import AuthDatabase
 from api.cpp_core import TrafficController
-from api.geo_search import FastSpatialMedicalSearch
 from api.medical_geo import _reverse_geocode_address, _fetch_overpass_medical
 from context_brain.unified_vision_engine import UnifiedVisionEngine
 
@@ -59,7 +59,6 @@ pipeline = BlindAssistPipeline(
 haptic_alert_engine = HapticProximityAlert(critical_m=1.0, warning_m=1.5)
 event_logger = DemoEventLogger(log_dir=LOG_DIR)
 alert_router = AlertRouter(dedupe_window_sec=5.0)
-geo_engine = FastSpatialMedicalSearch()
 unified_ai = UnifiedVisionEngine(
     load_models=True,
     currency_recognizer=getattr(pipeline, "currency_recognizer", None),
@@ -71,6 +70,9 @@ auth_db = AuthDatabase(
     default_profile_path=BASE_DIR / "configs" / "medical_profile_sample.json",
 )
 SESSION_COOKIE_NAME = "echocaree_session"
+MAX_PHONE_FRAME_BYTES = 2 * 1024 * 1024
+WEBSOCKET_SEND_TIMEOUT_SECONDS = 2.0
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="nckh-EchoCaree API (Demo Prototype)",
@@ -272,6 +274,36 @@ def get_optional_user(request: Request) -> Optional[Dict[str, Any]]:
     return auth_db.get_user_by_session(token)
 
 
+def _get_websocket_user(websocket: WebSocket) -> Optional[Dict[str, Any]]:
+    """Resolve the existing HTTP session cookie during a same-origin WS handshake."""
+    token = websocket.cookies.get(SESSION_COOKIE_NAME)
+    return auth_db.get_user_by_session(token) if token else None
+
+
+async def _broadcast_websocket(
+    sockets: Set[WebSocket], payload: Any, *, binary: bool = False
+) -> None:
+    """Send to peers concurrently and evict failed/slow sockets."""
+    if not sockets:
+        return
+
+    async def _send(ws: WebSocket) -> Optional[WebSocket]:
+        try:
+            async with asyncio.timeout(WEBSOCKET_SEND_TIMEOUT_SECONDS):
+                if binary:
+                    await ws.send_bytes(payload)
+                elif isinstance(payload, dict):
+                    await ws.send_json(payload)
+                else:
+                    await ws.send_text(payload)
+        except Exception:
+            return ws
+        return None
+
+    results = await asyncio.gather(*(_send(ws) for ws in tuple(sockets)))
+    sockets.difference_update(ws for ws in results if ws is not None)
+
+
 def require_current_user(request: Request) -> Dict[str, Any]:
     user = get_optional_user(request)
     if not user:
@@ -363,21 +395,9 @@ async def broadcast_camera_reminder(medicine_name: str, voice_prompt: str) -> No
         "timestamp": datetime.now().strftime("%H:%M:%S"),
     }
     dead_camera: List[WebSocket] = []
-    for ws in list(camera_ws_clients):
-        try:
-            await ws.send_json(payload)
-        except Exception:
-            dead_camera.append(ws)
-    for ws in dead_camera:
-        camera_ws_clients.discard(ws)
+    await _broadcast_websocket(camera_ws_clients, payload)
     phone_payload = json.dumps({"type": "MED_REMINDER", **payload}, ensure_ascii=False)
-    dead_phone = set()
-    for ws in list(phone_stream_sockets):
-        try:
-            await ws.send_text(phone_payload)
-        except Exception:
-            dead_phone.add(ws)
-    phone_stream_sockets.difference_update(dead_phone)
+    await _broadcast_websocket(phone_stream_sockets, phone_payload)
 
 
 async def _persist_camera_insight(
@@ -493,7 +513,7 @@ async def _medication_scheduler_loop() -> None:
         except asyncio.CancelledError:
             break
         except Exception:
-            pass
+            logger.exception("Medication scheduler iteration failed")
 
 
 @app.on_event("startup")
@@ -509,14 +529,9 @@ async def broadcast_dashboard_update() -> None:
     if not caregiver_ws_clients:
         return
     snapshot = build_dashboard_snapshot()
-    dead_clients: List[WebSocket] = []
-    for ws in list(caregiver_ws_clients):
-        try:
-            await ws.send_json({"event": "DASHBOARD_UPDATE", "data": snapshot})
-        except Exception:
-            dead_clients.append(ws)
-    for ws in dead_clients:
-        caregiver_ws_clients.discard(ws)
+    await _broadcast_websocket(
+        caregiver_ws_clients, {"event": "DASHBOARD_UPDATE", "data": snapshot}
+    )
 
 
 def process_sensor_message(raw_payload: Any, *, count_steps: bool = True) -> Dict[str, Any]:
@@ -776,7 +791,7 @@ async def get_nearby_medical_facilities(
     lng: Optional[float] = Query(None),
     radius_km: float = Query(3.0, ge=1.0, le=10.0),
 ) -> Dict[str, Any]:
-    """Dò cơ sở y tế (bệnh viện, phòng khám, nhà thuốc) siêu tốc qua L1 RAM + L2 SQLite (< 2ms)."""
+    """Dò trực tiếp cơ sở y tế quanh tọa độ qua OpenStreetMap (Overpass/Nominatim)."""
     loc = caregiver_state.get("latest_location") or {}
     use_lat = float(lat) if lat is not None else loc.get("lat")
     use_lng = float(lng) if lng is not None else loc.get("lng")
@@ -790,27 +805,29 @@ async def get_nearby_medical_facilities(
             "message": "Chưa có tọa độ GPS hiện tại để dò cơ sở y tế.",
         }
 
-    fast_res = await asyncio.to_thread(geo_engine.search_nearby_fast, float(use_lat), float(use_lng), float(radius_km))
-    if fast_res.get("facilities"):
-        return fast_res
-
     radius_m = int(max(1000.0, min(10000.0, float(radius_km) * 1000.0)))
     center_address = await asyncio.to_thread(_reverse_geocode_address, float(use_lat), float(use_lng))
     try:
         facilities = await asyncio.to_thread(_fetch_overpass_medical, float(use_lat), float(use_lng), radius_m)
-        if facilities:
-            return {
-                "status": "ok",
-                "center": {"lat": float(use_lat), "lng": float(use_lng)},
-                "center_address": center_address,
-                "radius_km": round(radius_m / 1000.0, 1),
-                "source": "openstreetmap",
-                "facilities": facilities,
-            }
-    except Exception:
-        pass
-
-    return fast_res
+        return {
+            "status": "ok",
+            "center": {"lat": float(use_lat), "lng": float(use_lng)},
+            "center_address": center_address,
+            "radius_km": round(radius_m / 1000.0, 1),
+            "source": "openstreetmap_live",
+            "facilities": facilities,
+            "message": "Không tìm thấy cơ sở y tế trong bán kính đã chọn." if not facilities else "",
+        }
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "center": {"lat": float(use_lat), "lng": float(use_lng)},
+            "center_address": center_address,
+            "radius_km": round(radius_m / 1000.0, 1),
+            "source": "openstreetmap_live",
+            "facilities": [],
+            "message": f"Không thể dò dữ liệu trực tiếp lúc này: {exc}",
+        }
 
 
 _VISION_CACHE_MAX = 64
@@ -939,7 +956,8 @@ async def vision_obstacles(
         return {
             "status": "ok",
             "objects": [],
-            "min_distance_m": 2.5,
+            "min_distance_m": None,
+            "depth_status": "UNKNOWN",
             "voice_prompt": "Lối đi an toàn (hình ảnh trống).",
             "haptic_alert": {"level": "SAFE", "should_alert": False, "voice_prompt": "Lối đi an toàn."},
         }
@@ -957,28 +975,34 @@ async def vision_obstacles(
     t_dep_start = time.perf_counter()
     try:
         dmap = pipeline.depth_estimator.predict_depth_map(frame)
+        depth_is_fallback = bool(getattr(pipeline.depth_estimator, "last_depth_is_fallback", False))
     except Exception:
         dmap = None
+        depth_is_fallback = True
 
     from context_brain.coordinator import _to_vi_label, _filter_face_only_objects
 
     objects = _filter_face_only_objects(objects)
     overlay_boxes: List[Dict[str, Any]] = []
     for obj in objects:
-        if dmap is not None:
+        if dmap is not None and not depth_is_fallback:
             try:
                 obj["distance_m"] = pipeline.depth_estimator.estimate_object_distance_m(
                     dmap, obj["bbox"], use_pinhole_hybrid=True, label=obj.get("label")
                 )
             except Exception:
                 pass
-        if "distance_m" not in obj or obj["distance_m"] is None or obj["distance_m"] <= 0:
-            obj["distance_m"] = 2.0
+        distance = obj.get("distance_m")
+        if isinstance(distance, bool) or not isinstance(distance, (int, float)) or not np.isfinite(distance) or distance <= 0:
+            obj["distance_m"] = None
+        else:
+            obj["distance_m"] = float(distance)
+        obj["distance_status"] = "OK" if obj["distance_m"] is not None else "UNKNOWN"
 
         label_vi = _to_vi_label(obj.get("label"))
         obj["label_vi"] = label_vi
-        dist = float(obj.get("distance_m", 2.0))
-        col = "#ef4444" if dist < 1.0 else ("#f59e0b" if dist < 2.0 else "#10b981")
+        dist = obj.get("distance_m")
+        col = "#6b7280" if dist is None else ("#ef4444" if dist < 1.0 else ("#f59e0b" if dist < 2.0 else "#10b981"))
         raw_bbox = obj.get("bbox", [0, 0, 0, 0])
         if len(raw_bbox) == 4:
             b0, b1, b2, b3 = [float(v) for v in raw_bbox]
@@ -994,7 +1018,7 @@ async def vision_obstacles(
                 "y": round(ny, 4),
                 "w": round(nw, 4),
                 "h": round(nh, 4),
-                "label": f"{label_vi} ({obj.get('direction', 'Giữa')}): {dist:.1f}m",
+                "label": f"{label_vi} ({obj.get('direction', 'Giữa')}): {dist:.1f}m" if dist is not None else f"{label_vi} ({obj.get('direction', 'Giữa')}): chưa rõ khoảng cách",
                 "color": col,
                 "distance_m": dist,
             })
@@ -1002,22 +1026,26 @@ async def vision_obstacles(
     depth_ms = round((time.perf_counter() - t_dep_start) * 1000.0, 2)
 
     min_dist = None
-    if dmap is not None:
+    if dmap is not None and not depth_is_fallback:
         try:
             min_dist = pipeline.depth_estimator.estimate_min_distance_m(dmap)
         except Exception:
             pass
-    if min_dist is None or not (isinstance(min_dist, (int, float)) and min_dist > 0):
-        min_dist = min([o["distance_m"] for o in objects]) if objects else 2.5
+    if min_dist is None or not (isinstance(min_dist, (int, float)) and not isinstance(min_dist, bool) and np.isfinite(min_dist) and min_dist > 0):
+        valid_distances = [o["distance_m"] for o in objects if o.get("distance_m") is not None]
+        min_dist = min(valid_distances) if valid_distances else None
 
     haptic = haptic_alert_engine.evaluate_obstacles(objects)
     voice_prompt = haptic.get("voice_prompt") or "Lối đi an toàn."
+    if objects and not any(obj.get("distance_m") is not None for obj in objects):
+        voice_prompt = "Phát hiện vật cản; chưa ước lượng được khoảng cách."
     total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
     return {
         "status": "ok",
         "brain_state": "NAV_OBSTACLES",
         "objects": objects,
-        "min_distance_m": round(float(min_dist), 3),
+        "min_distance_m": round(float(min_dist), 3) if min_dist is not None else None,
+        "depth_status": "FALLBACK_UNAVAILABLE" if depth_is_fallback else ("UNKNOWN" if min_dist is None and objects else "OK"),
         "voice_prompt": voice_prompt,
         "haptic_alert": haptic,
         "overlay": {"boxes": overlay_boxes, "primary_alert": voice_prompt},
@@ -1361,6 +1389,9 @@ async def delete_my_emergency_contact(
 @app.websocket("/ws/caregiver")
 async def websocket_caregiver_dashboard(websocket: WebSocket):
     """WebSocket đẩy dữ liệu real-time về giao diện Web Người giám hộ."""
+    if not _get_websocket_user(websocket):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
     await websocket.accept()
     caregiver_ws_clients.add(websocket)
     try:
@@ -1570,14 +1601,10 @@ async def websocket_phone_camera(websocket: WebSocket):
 async def _broadcast_phone_dashboard(payload: dict) -> None:
     """Gửi thông điệp đồng bộ tới cả Phone stream và Dashboard feed."""
     txt = json.dumps(payload, ensure_ascii=False)
-    for sock_set in (phone_stream_sockets, dashboard_feed_sockets):
-        dead = set()
-        for ws_conn in list(sock_set):
-            try:
-                await ws_conn.send_text(txt)
-            except Exception:
-                dead.add(ws_conn)
-        sock_set.difference_update(dead)
+    await asyncio.gather(
+        _broadcast_websocket(phone_stream_sockets, txt),
+        _broadcast_websocket(dashboard_feed_sockets, txt),
+    )
 
 
 async def _phone_ai_worker_loop() -> None:
@@ -1606,6 +1633,8 @@ async def _phone_ai_worker_loop() -> None:
                 if img is None:
                     return None, None
                 ai_r = unified_ai.process_frame_auto(img, forced_mode=mode if mode != "auto" else None)
+                ai_r["frame_width"] = int(img.shape[1])
+                ai_r["frame_height"] = int(img.shape[0])
                 raw_obs = ai_r.pop("_raw_obstacles", None)
                 search_r = None
                 if target:
@@ -1631,13 +1660,7 @@ async def _phone_ai_worker_loop() -> None:
                 search_res = None
 
             ai_payload = json.dumps({"type": "AI_DETECTION", "data": ai_res}, ensure_ascii=False)
-            dead_ai = set()
-            for db in list(dashboard_feed_sockets):
-                try:
-                    await db.send_text(ai_payload)
-                except Exception:
-                    dead_ai.add(db)
-            dashboard_feed_sockets.difference_update(dead_ai)
+            await _broadcast_websocket(dashboard_feed_sockets, ai_payload)
 
             if valid_search and search_res:
                 s_payload = json.dumps(
@@ -1652,13 +1675,7 @@ async def _phone_ai_worker_loop() -> None:
                     },
                     ensure_ascii=False,
                 )
-                dead_phone = set()
-                for p in list(phone_stream_sockets):
-                    try:
-                        await p.send_text(s_payload)
-                    except Exception:
-                        dead_phone.add(p)
-                phone_stream_sockets.difference_update(dead_phone)
+                await _broadcast_websocket(phone_stream_sockets, s_payload)
             elif session_still_valid and not _active_search_target:
                 # 1. Báo Tiền VNĐ về điện thoại ngay khi phát hiện
                 curr_item = ai_res.get("currency_detected") or next(
@@ -1676,13 +1693,7 @@ async def _phone_ai_worker_loop() -> None:
                         },
                         ensure_ascii=False,
                     )
-                    dead_phone = set()
-                    for p in list(phone_stream_sockets):
-                        try:
-                            await p.send_text(c_payload)
-                        except Exception:
-                            dead_phone.add(p)
-                    phone_stream_sockets.difference_update(dead_phone)
+                    await _broadcast_websocket(phone_stream_sockets, c_payload)
 
                 # 2. Báo Cảnh báo va chạm / dẫn đường vật cản gần về điện thoại
                 if ai_res.get("danger_proximity"):
@@ -1697,15 +1708,9 @@ async def _phone_ai_worker_loop() -> None:
                         },
                         ensure_ascii=False,
                     )
-                    dead_phone = set()
-                    for p in list(phone_stream_sockets):
-                        try:
-                            await p.send_text(prox_payload)
-                        except Exception:
-                            dead_phone.add(p)
-                    phone_stream_sockets.difference_update(dead_phone)
+                    await _broadcast_websocket(phone_stream_sockets, prox_payload)
         except Exception:
-            pass
+            logger.exception("Phone AI worker iteration failed")
 
 
 @app.get("/phone")
@@ -1754,15 +1759,12 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
 
             if "bytes" in msg and msg["bytes"]:
                 raw_bytes = msg["bytes"]
+                if len(raw_bytes) > MAX_PHONE_FRAME_BYTES:
+                    await websocket.close(code=1009, reason="Frame vượt quá giới hạn 2 MiB.")
+                    break
                 _latest_phone_frame = raw_bytes
                 _mark_device_freshness("camera")
-                dead = set()
-                for db in list(dashboard_feed_sockets):
-                    try:
-                        await db.send_bytes(raw_bytes)
-                    except Exception:
-                        dead.add(db)
-                dashboard_feed_sockets.difference_update(dead)
+                await _broadcast_websocket(dashboard_feed_sockets, raw_bytes, binary=True)
 
 
             elif "text" in msg and msg["text"]:
@@ -1845,6 +1847,9 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
 async def ws_dashboard_feed_endpoint(websocket: WebSocket):
     """Kênh phát trực tiếp video + AI HUD + telemetry từ điện thoại sang Dashboard Người giám hộ."""
     global _phone_ai_mode, _active_search_target, _search_session_id
+    if not _get_websocket_user(websocket):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
     await websocket.accept()
     dashboard_feed_sockets.add(websocket)
 

@@ -64,8 +64,10 @@ models/**
 *.weights
 *.model
 
-# Cho phép các file mẫu, chặn công cụ nhị phân local
-tools/
+# Chỉ theo dõi script PowerShell; không đưa binary/công cụ local vào Git
+!tools/
+tools/*
+!tools/*.ps1
 
 
 # ------------------------------------------------------------------------------
@@ -170,3 +172,4 @@ Bo_50_Cau_Hoi_Kiem_Thu_Du_An_Khiem_Thi.docx
 .idea/
 *.swp
 *.swo
+tests/

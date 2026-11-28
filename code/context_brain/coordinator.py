@@ -100,6 +100,27 @@ def _filter_face_only_objects(objects: List[Dict[str, Any]]) -> List[Dict[str, A
     return filtered or objects
 
 
+def _has_medicine_confirmation(result: Dict[str, Any]) -> bool:
+    """Auto chỉ commit nhánh thuốc khi có nguồn phân loại hoặc tên thuốc được nhận diện."""
+    source = str(result.get("source") or "").strip().lower()
+    if source == "local_visual_ml" or source.startswith("external_api:"):
+        return True
+
+    medicine_name = result.get("medicine_name")
+    if not medicine_name or str(medicine_name).strip().lower() in {
+        "không rõ tên thuốc", "thuốc y tế"
+    }:
+        return False
+
+    try:
+        from medicine_ocr.vaipe_dataset import find_vaipe_match
+
+        return find_vaipe_match(str(medicine_name)) is not None
+    except Exception:
+        logger.debug("Không tra được danh mục thuốc; không xác nhận tự động.", exc_info=True)
+        return False
+
+
 class ContextAwareCoordinator:
     """
     Master Brain State Machine phân luồng tuần tự và chống xung đột tài nguyên.
@@ -245,6 +266,7 @@ class ContextAwareCoordinator:
         depth_ms = 0.0
         ocr_ms = 0.0
         details: Dict[str, Any] = {}
+        unconfirmed_medicine_result: Optional[Dict[str, Any]] = None
         errors: List[str] = []
         target_detected: Optional[str] = None
         voice_prompt = "Lối đi an toàn."
@@ -399,8 +421,11 @@ class ContextAwareCoordinator:
                         res = med_checker.evaluate_medicine(image=frame_bgr)
                         med_name = res.get("medicine_name")
                         ocr_lines = res.get("ocr_lines") or res.get("raw_lines") or []
-                        # Ở chế độ Auto, nếu không đọc được chữ hay tên thuốc -> fallback về NAV_OBSTACLES
-                        if not forced_mode and not med_name and not ocr_lines:
+                        medicine_confirmed = _has_medicine_confirmation(res)
+                        # OCR chữ thường chỉ là candidate; không được tự nâng thành state thuốc.
+                        if not forced_mode and not medicine_confirmed:
+                            if med_name or ocr_lines:
+                                unconfirmed_medicine_result = dict(res)
                             target_state = BrainState.NAV_OBSTACLES
                             self.current_state = target_state
                         else:
@@ -419,8 +444,17 @@ class ContextAwareCoordinator:
                     except Exception as e:
                         logger.warning("Lỗi evaluate_medicine: %s", e)
                         errors.append(f"medicine_error: {e}")
-                        details = {"error": str(e)}
-                        voice_prompt = "Không đọc rõ nhãn thuốc. Vui lòng căn giữa camera."
+                        if not forced_mode:
+                            target_state = BrainState.NAV_OBSTACLES
+                            self.current_state = target_state
+                            unconfirmed_medicine_result = {"status": "OCR_ERROR", "error": str(e)}
+                        else:
+                            details = {"error": str(e)}
+                            voice_prompt = "Không đọc rõ nhãn thuốc. Vui lòng căn giữa camera."
+                elif not forced_mode:
+                    target_state = BrainState.NAV_OBSTACLES
+                    self.current_state = target_state
+                    unconfirmed_medicine_result = {"status": "CHECKER_UNAVAILABLE"}
                 ocr_ms = round((time.perf_counter() - t_ocr_start) * 1000.0, 2)
 
             # 2. NHẬN DIỆN TIỀN POLYMER VNĐ (Khi chọn chế độ Tiền hoặc chưa được xử lý ở bước phone_crop)
@@ -487,22 +521,26 @@ class ContextAwareCoordinator:
                     depth_is_fallback = True
 
                 for obj in objects:
-                    if dmap is not None and depth_estimator is not None:
+                    if dmap is not None and depth_estimator is not None and not depth_is_fallback:
                         try:
                             obj["distance_m"] = depth_estimator.estimate_object_distance_m(
                                 dmap, obj["bbox"], use_pinhole_hybrid=True, label=obj.get("label")
                             )
                         except Exception:
                             pass
-                    if "distance_m" not in obj or obj["distance_m"] is None:
-                        obj["distance_m"] = 2.0
+                    distance = obj.get("distance_m")
+                    if isinstance(distance, bool) or not isinstance(distance, (int, float)) or not np.isfinite(distance) or distance <= 0:
+                        obj["distance_m"] = None
+                    else:
+                        obj["distance_m"] = float(distance)
+                    obj["distance_status"] = "OK" if obj["distance_m"] is not None else "UNKNOWN"
 
                     label_vi = _to_vi_label(obj.get("label"))
                     obj["label_vi"] = label_vi
 
                     # Chuẩn hóa bbox (drift_detector trả về pixel (x1, y1, x2, y2)) về [0..1]
-                    dist = float(obj.get("distance_m", 2.0))
-                    col = "#ef4444" if dist < 1.0 else ("#f59e0b" if dist < 2.0 else "#10b981")
+                    dist = obj.get("distance_m")
+                    col = "#6b7280" if dist is None else ("#ef4444" if dist < 1.0 else ("#f59e0b" if dist < 2.0 else "#10b981"))
                     raw_bbox = obj.get("bbox", [0, 0, 0, 0])
                     if len(raw_bbox) == 4:
                         b0, b1, b2, b3 = [float(v) for v in raw_bbox]
@@ -523,35 +561,46 @@ class ContextAwareCoordinator:
                         "y": round(ny, 4),
                         "w": round(nw, 4),
                         "h": round(nh, 4),
-                        "label": f"{label_vi} ({direction}): {dist:.1f}m",
+                        "label": f"{label_vi} ({direction}): {dist:.1f}m" if dist is not None else f"{label_vi} ({direction}): chưa rõ khoảng cách",
                         "color": col,
                         "distance_m": dist,
                     })
 
                 depth_ms = round((time.perf_counter() - t_dep_start) * 1000.0, 2)
 
-                if min_dist is None or not (isinstance(min_dist, (int, float)) and min_dist > 0):
-                    valid_dists = [o["distance_m"] for o in objects if o.get("distance_m")]
-                    min_dist = min(valid_dists) if valid_dists else 2.5
+                if min_dist is None or not (isinstance(min_dist, (int, float)) and not isinstance(min_dist, bool) and np.isfinite(min_dist) and min_dist > 0):
+                    valid_dists = [o["distance_m"] for o in objects if o.get("distance_m") is not None]
+                    min_dist = min(valid_dists) if valid_dists else None
 
-                if objects:
-                    closest = min(objects, key=lambda x: x.get("distance_m", 999.0))
+                measured_objects = [obj for obj in objects if obj.get("distance_m") is not None]
+                if measured_objects:
+                    closest = min(measured_objects, key=lambda x: x["distance_m"])
                     c_label_vi = closest.get("label_vi") or _to_vi_label(closest.get("label"))
                     c_dir = closest.get("direction", "phía trước")
-                    c_dist = float(closest.get("distance_m", 2.0))
+                    c_dist = float(closest["distance_m"])
                     target_detected = f"{c_label_vi} ({c_dir} - {c_dist:.1f}m)"
                     if c_dist < 1.2:
                         voice_prompt = f"Cảnh báo: {c_label_vi} ở {c_dir} cách {c_dist:.1f} mét."
                     else:
                         voice_prompt = f"Phát hiện {c_label_vi} ở {c_dir} cách {c_dist:.1f} mét."
+                elif objects:
+                    closest = objects[0]
+                    c_label_vi = closest.get("label_vi") or _to_vi_label(closest.get("label"))
+                    c_dir = closest.get("direction", "phía trước")
+                    target_detected = f"{c_label_vi} ({c_dir} - chưa rõ khoảng cách)"
+                    voice_prompt = f"Phát hiện {c_label_vi} ở {c_dir}; chưa ước lượng được khoảng cách."
                 else:
                     voice_prompt = "Lối đi thông thoáng, an toàn."
 
                 details = {
                     "objects": objects,
                     "min_distance_m": round(float(min_dist), 3) if min_dist else None,
-                    "depth_status": "FALLBACK_UNAVAILABLE" if depth_is_fallback else "OK",
+                    "depth_status": "FALLBACK_UNAVAILABLE" if depth_is_fallback else ("UNKNOWN" if min_dist is None and objects else "OK"),
                 }
+                if unconfirmed_medicine_result is not None:
+                    details["medicine_candidate"] = unconfirmed_medicine_result
+                    target_detected = "Văn bản chưa xác nhận là thuốc"
+                    voice_prompt = "Đã thấy văn bản nhưng chưa xác nhận được đây là thuốc."
 
         t_total_end = time.perf_counter()
         total_ms = round((t_total_end - t_start) * 1000.0, 2)

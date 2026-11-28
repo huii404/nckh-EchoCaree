@@ -28,6 +28,17 @@ CURRENCY_YOLO_PATH = MODELS_DIR / "vnd_currency_yolo.pt"
 CURRENCY_MODEL_PATH = MODELS_DIR / "vnd_currency_mobilenet.pth"
 MEDICINE_MODEL_PATH = MODELS_DIR / "medicine_box_classifier.pth"
 
+# Temporal obstacle association settings. At the phone worker's 0.20 s cadence,
+# two hits confirm a normal obstacle in about 0.20 s; danger alerts bypass this.
+OBSTACLE_MATCH_IOU = 0.30
+OBSTACLE_CONFIRM_HITS = 2
+OBSTACLE_CONFIRM_WINDOW_S = 0.40
+OBSTACLE_TRACK_MAX_AGE_S = 0.35
+OBSTACLE_BBOX_OLD_WEIGHT = 0.35
+DETECTION_CONFIRM_WINDOW_S = 0.60
+DETECTION_MATCH_IOU = 0.30
+DETECTION_HOLD_MAX_AGE_S = 0.50
+
 DENOM_STR_MAP: Dict[str, int] = {
     "1k": 1000,
     "2k": 2000,
@@ -216,6 +227,8 @@ class UnifiedVisionEngine:
             "medicine": deque(maxlen=5),
         }
         self._last_confirmed: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._obstacle_tracks: Dict[int, Dict[str, Any]] = {}
+        self._next_obstacle_track_id = 1
 
         self._last_search_query: Optional[str] = None
         self._pinned_box: Optional[List[int]] = None
@@ -585,17 +598,141 @@ class UnifiedVisionEngine:
     def _stabilize_detection(
         self, candidate: Optional[Dict[str, Any]], tag: str
     ) -> Optional[Dict[str, Any]]:
-        """Làm mượt theo thời gian (Temporal Voting) chống nhảy model trên frame rung lắc."""
+        """Confirm same candidate/ROI; do not let a different class inherit old votes."""
         now = time.monotonic()
-        self._det_history[tag].append(candidate is not None)
-        if candidate is not None and sum(self._det_history[tag]) >= 2:
+        history = self._det_history[tag]
+        while history and now - history[0][0] > DETECTION_CONFIRM_WINDOW_S:
+            history.popleft()
+
+        confirmed = self._last_confirmed.get(tag)
+        if candidate is None:
+            if confirmed and now - confirmed[0] <= DETECTION_HOLD_MAX_AGE_S:
+                return confirmed[1]
+            self._last_confirmed.pop(tag, None)
+            return None
+
+        candidate_key = self._detection_candidate_key(candidate, tag)
+        candidate_bbox = candidate.get("bbox")
+        history.append((now, candidate_key, candidate_bbox))
+        matching_hits = sum(
+            1 for _, key, bbox in history
+            if key == candidate_key and self._candidate_boxes_match(candidate_bbox, bbox)
+        )
+
+        confirmed_is_same = bool(
+            confirmed
+            and self._detection_candidate_key(confirmed[1], tag) == candidate_key
+            and self._candidate_boxes_match(candidate_bbox, confirmed[1].get("bbox"))
+        )
+        if confirmed and not confirmed_is_same:
+            # A changed denomination/name/ROI invalidates the old held result immediately.
+            self._last_confirmed.pop(tag, None)
+
+        if matching_hits >= 2 or (confirmed_is_same and now - confirmed[0] <= DETECTION_HOLD_MAX_AGE_S):
             self._last_confirmed[tag] = (now, candidate)
             return candidate
-        if tag in self._last_confirmed:
-            ts, prev = self._last_confirmed[tag]
-            if now - ts <= 0.5:
-                return prev
         return None
+
+    @staticmethod
+    def _detection_candidate_key(candidate: Dict[str, Any], tag: str) -> Tuple[str, str]:
+        kind = str(candidate.get("type") or "").strip().lower()
+        if tag == "currency":
+            identity = candidate.get("denomination", candidate.get("text_vi", ""))
+        elif kind == "medicine_blister":
+            identity = kind
+        else:
+            identity = candidate.get("medicine_name") or candidate.get("label_vi") or candidate.get("label") or kind
+        return kind, str(identity).strip().lower()
+
+    def _candidate_boxes_match(self, first: Any, second: Any) -> bool:
+        if not isinstance(first, (list, tuple)) or not isinstance(second, (list, tuple)):
+            return first is None and second is None
+        if len(first) != 4 or len(second) != 4:
+            return False
+        return self._box_iou([float(v) for v in first], [float(v) for v in second]) >= DETECTION_MATCH_IOU
+
+    def _stabilize_obstacles(
+        self, detections: List[Dict[str, Any]], now: Optional[float] = None
+    ) -> List[Dict[str, Any]]:
+        """Associate same-class boxes across frames; emit critical hazards immediately."""
+        timestamp = time.monotonic() if now is None else float(now)
+        self._obstacle_tracks = {
+            track_id: track
+            for track_id, track in self._obstacle_tracks.items()
+            if timestamp - track["last_seen"] <= OBSTACLE_TRACK_MAX_AGE_S
+        }
+
+        visible: List[Dict[str, Any]] = []
+        for detection in detections:
+            if detection.get("is_danger"):
+                immediate = dict(detection)
+                if isinstance(immediate.get("bbox"), (list, tuple)):
+                    immediate["bbox"] = list(immediate["bbox"])
+                immediate["temporal_status"] = "IMMEDIATE_DANGER"
+                visible.append(immediate)
+
+        unmatched = set(self._obstacle_tracks)
+        for detection in detections:
+            if detection.get("is_danger"):
+                continue
+            raw_bbox = detection.get("bbox")
+            if not isinstance(raw_bbox, (list, tuple)) or len(raw_bbox) != 4:
+                continue
+            bbox = [float(value) for value in raw_bbox]
+            label = str(detection.get("label") or "").strip().lower()
+
+            best_id: Optional[int] = None
+            best_iou = OBSTACLE_MATCH_IOU
+            for track_id in unmatched:
+                track = self._obstacle_tracks[track_id]
+                if track["label"] != label:
+                    continue
+                overlap = self._box_iou(track["bbox"], bbox)
+                if overlap >= best_iou:
+                    best_id, best_iou = track_id, overlap
+
+            if best_id is None:
+                best_id = self._next_obstacle_track_id
+                self._next_obstacle_track_id += 1
+                track = {
+                    "track_id": best_id,
+                    "label": label,
+                    "bbox": bbox,
+                    "last_seen": timestamp,
+                    "hits": deque(),
+                    "confirmed": False,
+                    "detection": {},
+                }
+                self._obstacle_tracks[best_id] = track
+            else:
+                track = self._obstacle_tracks[best_id]
+                unmatched.discard(best_id)
+                old_weight = OBSTACLE_BBOX_OLD_WEIGHT
+                track["bbox"] = [
+                    old_weight * old + (1.0 - old_weight) * current
+                    for old, current in zip(track["bbox"], bbox)
+                ]
+                track["last_seen"] = timestamp
+
+            hits = track["hits"]
+            while hits and timestamp - hits[0] > OBSTACLE_CONFIRM_WINDOW_S:
+                hits.popleft()
+            hits.append(timestamp)
+            track["confirmed"] = track["confirmed"] or len(hits) >= OBSTACLE_CONFIRM_HITS
+            track["detection"] = dict(detection)
+
+        for track in self._obstacle_tracks.values():
+            age = max(0.0, timestamp - track["last_seen"])
+            if not track["confirmed"] or age > OBSTACLE_TRACK_MAX_AGE_S:
+                continue
+            item = dict(track["detection"])
+            item["bbox"] = [int(round(value)) for value in track["bbox"]]
+            item["temporal_track_id"] = track["track_id"]
+            item["stale_age_ms"] = int(round(age * 1000.0))
+            item["temporal_status"] = "CONFIRMED" if age == 0 else "HELD"
+            visible.append(item)
+
+        return visible
 
     def process_frame_auto(
         self, frame_bgr: np.ndarray, forced_mode: Optional[str] = None
@@ -631,16 +768,17 @@ class UnifiedVisionEngine:
             else:
                 result["primary_announcement"] = "Đang quét thuốc... Giơ vỉ hoặc hộp thuốc trước camera"
         else:
-            obstacles = self.detect_person_and_obstacles(frame_bgr)
+            raw_obstacles = self.detect_person_and_obstacles(frame_bgr)
+            obstacles = self._stabilize_obstacles(raw_obstacles)
             result["boxes"].extend(obstacles)
-            result["_raw_obstacles"] = obstacles
+            result["_raw_obstacles"] = raw_obstacles
 
             has_screen = any(
-                k in o.get("label", "") for o in obstacles for k in ("laptop", "monitor", "television")
+                k in o.get("label", "") for o in raw_obstacles for k in ("laptop", "monitor", "television")
             )
             avoid_boxes = [
                 o["bbox"]
-                for o in obstacles
+                for o in raw_obstacles
                 if any(
                     k in o.get("label", "")
                     for k in ("keyboard", "laptop", "monitor", "mouse", "human face", "human head")
@@ -648,7 +786,7 @@ class UnifiedVisionEngine:
             ]
             box_rois = [
                 o["bbox"]
-                for o in obstacles
+                for o in raw_obstacles
                 if any(k in o.get("label", "") for k in ("box", "package", "bottle"))
             ]
 
@@ -697,6 +835,8 @@ class UnifiedVisionEngine:
                 elif obstacles:
                     o0 = obstacles[0]
                     result["primary_announcement"] = f"Vật cản {o0['label_vi']} cách {o0['distance_m']}m"
+                elif raw_obstacles:
+                    result["primary_announcement"] = "Đang xác minh vật cản phía trước"
 
         result["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         return result

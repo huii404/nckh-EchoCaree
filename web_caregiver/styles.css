@@ -213,6 +213,10 @@ body {
   gap: 16px;
 }
 
+/* Camera dashboard uses the available desktop width instead of the page's
+   standard 1200px content cap. */
+.container:has(#tab-camera.active) { max-width: none; }
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -433,23 +437,36 @@ body {
 .simulator-card { border-style: dashed; border-color: #94a3b8; }
 .sim-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
-/* Camera AI Tab */
+/* ===== Camera AI Tab ===== */
+.cam-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.cam-feed {
+  grid-row: span 2;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Camera */
 .camera-stage {
+  position: relative;
   width: 100%;
-  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 72vh;
   background: #020617;
+  border: 1px solid #1e293b;
   border-radius: 10px;
   overflow: hidden;
-  margin-bottom: 14px;
-  min-height: 300px;
-  height: 360px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  border: 1px solid #1e293b;
 }
 .camera-video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -457,70 +474,160 @@ body {
 }
 .camera-overlay {
   position: absolute;
-  top: 0;
-  left: 0;
+  inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
   z-index: 5;
 }
-.camera-status-row {
-  margin-bottom: 12px;
+.cam-feed .card-header { margin-bottom: 0; }
+
+/* Map */
+.house-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.house-map-card .card-header { margin-bottom: 0; }
+.map-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.house-map-canvas {
+  flex: 1;
+  min-height: 300px;
+  border: 1px solid #26394e;
+  border-radius: 11px;
+  overflow: hidden;
+  background-color: #0a1421;
+  background-image:
+    linear-gradient(#152538 1px, transparent 1px),
+    linear-gradient(90deg, #152538 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.house-map-canvas svg { display: block; width: 100%; height: 100%; }
+.house-map-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.camera-result-box {
-  background: #020617;
-  padding: 14px;
-  border-radius: 8px;
-  font-family: monospace;
-  font-size: 0.88rem;
-  color: #93c5fd;
-  min-height: 220px;
-  white-space: pre-wrap;
+.house-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 0.72rem;
 }
+.house-map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.house-map-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: #8298aa;
+}
+.house-map-camera-status { color: var(--muted); font-size: 0.72rem; }
+.house-map-camera-status strong { color: var(--text); }
 
+/* Sensor panel */
+.sensor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sensor-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sensor-head h2 { font-size: 1rem; font-weight: 700; }
+.sensor-status { display: flex; gap: 6px; flex-wrap: wrap; }
+.sensor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.sensor-tile {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sensor-tile-wide { grid-column: 1 / -1; }
+.sensor-label {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.sensor-value {
+  font-size: 1.2rem;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.sensor-sub { font-size: 0.74rem; color: var(--muted); }
+
+/* Phone QR */
 .phone-connect-card {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  margin-top: 12px;
-  padding: 16px;
+  gap: 12px;
+  padding: 14px;
+  margin-top: auto;
   border: 1px solid #bfdbfe;
   border-radius: 12px;
   background: linear-gradient(135deg, #eff6ff, #f8fafc);
+  text-align: center;
 }
-.phone-connect-card h3 { margin-bottom: 4px; font-size: 1rem; }
-.phone-connect-card .btn { margin-top: 10px; }
+.phone-connect-text { min-width: 0; }
+.phone-connect-card h3 { font-size: 0.95rem; margin-bottom: 2px; }
+.phone-client-address {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  overflow-wrap: anywhere;
+}
 .phone-client-qr {
-  width: 176px;
-  height: 176px;
-  flex: 0 0 176px;
+  width: 160px;
+  height: 160px;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: #fff;
 }
-.phone-client-address {
-  margin-top: 8px;
-  color: var(--muted);
-  font-size: 0.78rem;
-  overflow-wrap: anywhere;
+
+.profile-contacts-list { margin-top: 16px; }
+
+/* Responsive */
+@media (max-width: 1100px) {
+  .cam-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cam-feed { grid-column: 1 / -1; grid-row: auto; }
+  .camera-stage { max-height: none; }
 }
 
-/* Responsive Mobile */
+@media (max-width: 700px) {
+  .cam-grid { grid-template-columns: 1fr; }
+  .house-map-canvas { min-height: 260px; }
+  .camera-stage { aspect-ratio: 4 / 3; }
+  .map-actions { width: 100%; justify-content: flex-start; }
+}
+
 @media (max-width: 900px) {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .two-col, .form-grid-3 { grid-template-columns: 1fr; }
-}
-
-@media (max-width: 520px) {
-  .phone-connect-card { align-items: flex-start; flex-direction: column-reverse; }
-  .phone-client-qr { width: 152px; height: 152px; flex-basis: 152px; align-self: center; }
 }
 
 @media (max-width: 560px) {
@@ -532,4 +639,6 @@ body {
   .sim-buttons, .profile-box, .form-grid-2 { grid-template-columns: 1fr; }
   .btn { width: 100%; }
   .topbar-actions .btn, .card-header .btn, .sos-actions .btn, .list-item-actions .btn { width: auto; }
+  .map-actions .btn { width: auto; }
+  .sensor-grid { grid-template-columns: 1fr; }
 }

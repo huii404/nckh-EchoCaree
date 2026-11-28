@@ -212,7 +212,7 @@ def generate_sample_csv_template() -> str:
         "ROOM,Phong khach mau (Demo 30/11),5.0,6.0,Phong khach co dien tich 30m2\n"
         "#\n"
         "# Các dòng quy định mốc cố định: LANDMARK, <nhãn>, <Tọa độ X (mét)>, <Tọa độ Y (mét)>, <Ghi chú>\n"
-        "# (Nhãn hỗ trợ: door, dining_table, sofa, bed, clock, window, stairs, tv)\n"
+        "# (Nhãn hỗ trợ: door, dining_table, coffee_table, desk, sofa, bed, clock, window, stairs, tv)\n"
         "LANDMARK,door,2.5,6.0,Cua chinh ra vao\n"
         "LANDMARK,dining_table,4.0,3.0,Ban an co dinh ben phai\n"
         "LANDMARK,sofa,1.0,2.5,Ghe sofa sat tuong ben trai\n"

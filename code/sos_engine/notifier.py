@@ -6,9 +6,12 @@ Hỗ trợ nạp cấu hình từ `.env`, gửi HTTP POST thực tế với retr
 import copy
 import os
 import re
+import smtplib
+import ssl
 import threading
 import time
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -103,7 +106,9 @@ class CaregiverNotifier:
         error: Optional[str] = None
         attempts = 0
 
-        if not self.endpoint.lower().startswith(("http://", "https://")):
+        if re.fullmatch(r"https?://(?:127\.0\.0\.1|localhost):\d+/api/v1/caregiver/alerts/?", self.endpoint, re.IGNORECASE):
+            error = "Webhook trỏ vào route nội bộ không nhận POST; hãy cấu hình dịch vụ webhook thật."
+        elif not self.endpoint.lower().startswith(("http://", "https://")):
             error = "Endpoint webhook không hợp lệ hoặc chưa được cấu hình."
         else:
             total_attempts = self.max_retries + 1
@@ -169,11 +174,62 @@ class CaregiverNotifier:
         contacts: List[Dict[str, Any]],
     ) -> Dict[str, Any]:
         """Gửi gói tin SOS kèm GPS & Hồ sơ y tế số theo thứ tự ưu tiên người thân."""
-        return self.send_alert(
-            alert_type="SMART_SOS_ESCALATED",
-            message=f"Kích hoạt SOS ({trigger_reason}). {medical_summary}",
-            extra={
-                "gps": gps,
-                "priority_contacts": contacts,
-            },
-        )
+        if self.endpoint:
+            result = self.send_alert(
+                alert_type="SMART_SOS_ESCALATED",
+                message=f"Kích hoạt SOS ({trigger_reason}). {medical_summary}",
+                extra={"gps": gps, "priority_contacts": contacts},
+            )
+            webhook_status = "sent" if result["delivered"] else "failed"
+        else:
+            result = {"delivered": False, "status_code": None, "error": None, "attempts": 0}
+            webhook_status = "skipped_unconfigured"
+        email_status = self._send_sos_email(trigger_reason, gps, medical_summary, contacts)
+        result["channels"] = {"webhook": webhook_status, "email": email_status}
+        result["delivered"] = webhook_status == "sent" or email_status == "sent"
+        return result
+
+    def _send_sos_email(
+        self, trigger_reason: str, gps: Dict[str, float], medical_summary: str,
+        contacts: List[Dict[str, Any]],
+    ) -> str:
+        if os.getenv("SOS_EMAIL_ENABLED", "false").lower() != "true":
+            return "skipped_disabled"
+        if os.getenv("ECHOCAREE_ENV", "demo").lower() == "demo":
+            return "blocked_demo"
+        host = os.getenv("SMTP_HOST", "").strip()
+        user = os.getenv("SMTP_USER", "").strip()
+        password = os.getenv("SMTP_PASSWORD", "")
+        sender = os.getenv("SMTP_FROM", "").strip()
+        recipients = sorted({str(c.get("email", "")).strip() for c in contacts
+                             if isinstance(c, dict) and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", str(c.get("email", "")).strip())})
+        if not (host and sender and recipients):
+            return "skipped_unconfigured"
+        try:
+            port = int(os.getenv("SMTP_PORT", "587"))
+            if not 1 <= port <= 65535:
+                return "failed"
+            message = EmailMessage()
+            message["Subject"] = "EchoCaree: cảnh báo SOS"
+            message["From"] = sender
+            message["To"] = ", ".join(recipients)
+            message.set_content(
+                f"Phát hiện: {trigger_reason}\n{medical_summary}\n"
+                f"Vị trí gần nhất: {gps.get('lat')}, {gps.get('lng')}\n"
+            )
+            use_ssl = os.getenv("SMTP_USE_SSL", "false").lower() == "true"
+            context = ssl.create_default_context()
+            if use_ssl:
+                with smtplib.SMTP_SSL(host, port, timeout=10, context=context) as client:
+                    if user:
+                        client.login(user, password)
+                    client.send_message(message)
+            else:
+                with smtplib.SMTP(host, port, timeout=10) as client:
+                    client.starttls(context=context)
+                    if user:
+                        client.login(user, password)
+                    client.send_message(message)
+            return "sent"
+        except (OSError, smtplib.SMTPException, ValueError):
+            return "failed"

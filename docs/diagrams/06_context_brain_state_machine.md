@@ -1,6 +1,6 @@
-# Sơ đồ 7: Bộ não Điều phối Ngữ cảnh (Context Brain) & Hàng đợi Âm thanh Ưu tiên (TTS Queue)
+# Sơ đồ nghiên cứu: Điều phối ngữ cảnh dự kiến
 
-> Sơ đồ này mô tả chi tiết logic điều phối trạng thái thông minh ([code/context_brain/coordinator.py](../../code/context_brain/coordinator.py)) và hàng đợi âm thanh đa mức ưu tiên ([code/voice_io/tts_engine.py](../../code/voice_io/tts_engine.py)). Đây là hạt nhân tích hợp chính tạo nên điểm khác biệt của EchoCaree.
+> **Không phản ánh runtime hiện hành.** Sơ đồ cũ tham chiếu `coordinator.py` và `tts_engine.py`, nhưng hai đường dẫn đó không tồn tại. Các nhãn trạng thái, ngưỡng và hành vi bên dưới là phác thảo, chưa được xác nhận trong code.
 
 ```mermaid
 flowchart TD
@@ -72,7 +72,7 @@ flowchart TD
 
 ## Các Quy tắc Vận hành Cốt lõi
 1. **Phân luồng thông minh (On-demand Activation):**
-   - Chỉ khi chuyển sang trạng thái `MEDICINE` thì mô-đun OCR nặng mới được nạp vào xử lý.
-   - Khi kích hoạt `EMERGENCY_SOS`, hệ thống lập tức **đóng băng (freeze) các model thị giác** để dồn 100% CPU/RAM phục vụ xử lý âm thanh cấp cứu và phát tín hiệu cảnh báo.
+   - Cơ chế nạp OCR theo trạng thái cần được thiết kế/đo trước khi mô tả như hành vi runtime.
+   - Không có bằng chứng trong code hiện hành rằng SOS đóng băng toàn bộ model thị giác hoặc dành 100% CPU/RAM cho âm thanh.
 2. **Cơ chế ngắt lời khẩn cấp (Preemption):**
-   - Khi đang phát câu đọc dài về hướng dẫn sử dụng thuốc mà xuất hiện vật cản bất ngờ ($<1.0\text{m}$) hoặc lệnh SOS, âm thanh `INFO` sẽ bị hủy ngay lập tức để phát tín hiệu nguy hiểm.
+   - Quy tắc ngắt lời cần được định nghĩa và kiểm thử ở từng luồng trước khi mô tả là tính năng.

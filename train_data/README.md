@@ -1,19 +1,22 @@
 # Hướng dẫn Tổ chức Dữ liệu Huấn luyện (`train_data/`)
 
+Các dataset nhập từ Downloads, tập YOLO gộp và checkpoint thử nghiệm đã được dọn ngày 2026-11-30 để giải phóng dung lượng. Hai model tiền và thuốc cũ vẫn nằm trong `models/`; dữ liệu gốc có từ trước trong `raw/` được giữ nguyên.
+
 Tất cả dữ liệu phục vụ định hướng **Phần mềm Web/App – Không gian – Thuốc – Lối sống – Tiền VNĐ**.
 > Xem bảng chi tiết nguồn dataset uy tín (COCO, NYU Depth V2, VAIPE, OpenFDA, UCI HAR, WISDM, SisFall, Common Voice, VIVOS) và giấy phép tại [docs/03_du_lieu_va_nguon_train_data.md](../docs/03_du_lieu_va_nguon_train_data.md).
 
 ## Cấu trúc thư mục
 
 ### 1. Dữ liệu thô (`train_data/raw/`)
-- **`raw/indoor_maps/`**: Ảnh mốc mặt bằng phòng, ảnh tham chiếu đồ vật thực tế (bàn, ghế, cửa, đồng hồ treo tường...). Dùng cho định vị Trilateration đa điểm & đo khoảng cách mét. *Lưu ý: Không cần train deep learning vì đã dùng MediaPipe COCO & Depth Anything V2 pretrained.*
-- **`raw/medicine_boxes/`**: 420 ảnh mẫu dược phẩm Việt Nam thực tế (6 nhóm thuốc: amoxicillin, panadol_extra, berberin, paracetamol_500, oresol, efferalgan) trích xuất từ bộ dữ liệu thực tế VAIPE chuẩn hóa (gồm nhãn mặt trước, gân ép, vạch bẻ, hạn dùng, số đăng ký).
-- **`raw/vnd_currency/`**: 3.732 ảnh chụp thật cho đủ 9 mệnh giá tiền Việt Nam (`1k`, `2k`, `5k`, `10k`, `20k`, `50k`, `100k`, `200k`, `500k` — trong đó `10k–500k` từ bộ *Vietnam Money recognize* và `1k–5k` từ bộ *Vietnamese Currency*).
-- **`raw/vaipe/`**: Cơ sở dữ liệu và metadata dược phẩm Việt Nam chuẩn hóa theo dự án VAIPE (VinUni & VinIF) gồm 108 lớp dược phẩm, taxonomy tên hoạt chất và ảnh mẫu vỉ/viên thuốc.
-- **`raw/voice_samples/`**: File âm thanh mẫu giọng nói tiếng Việt (.wav) phục vụ kiểm thử độ nhạy STT và lệnh cứu trợ SOS. *Lưu ý: Không cần train vì đã dùng PhoWhisper/faster-whisper pretrained.*
-- **`raw/lifestyle_logs/`**:
-  - Dữ liệu nhật ký lối sống dạng CSV (`date, distance_km, steps, wakeup_time, sleep_time, max_inactive_min, med_adherence_rate, is_anomaly`) phục vụ unsupervised fit cho `PyOD`.
-  - Dữ liệu gia tốc 3 trục (`timestamp, ax, ay, az, label`) phục vụ kiểm thử đếm bước chân lọc rung tay & phát hiện té ngã 2 pha.
+- Các thư mục dưới đây là **đích dữ liệu dự kiến**, không khẳng định đã có dữ liệu. Theo kiểm kê checkout ngày 2026-11-30, `raw/` chỉ chứa `README.md`; dataset tải từ Downloads và bộ train gộp đã được dọn theo yêu cầu.
+- **`raw/indoor_maps/`**: Đích dự kiến cho sơ đồ/ảnh tham chiếu đã đo; ảnh riêng lẻ chưa đủ cho định vị Trilateration nếu thiếu mốc và cấu hình đo.
+- **`raw/medicine_boxes/`**: Đích dự kiến cho ảnh hộp/vỉ thuốc có nguồn, quyền và nhãn rõ. Không còn 420 ảnh mô tả trong tài liệu cũ ở checkout này.
+- **`raw/vnd_currency/`**: Đích dữ liệu tiền phân loại; dữ liệu cũ tải thêm đã được xóa. Checkpoint tiền hiện còn trong `models/`.
+- **`raw/vaipe/`**: Đích metadata/ảnh VAIPE sau khi tải và xác minh; chưa có dữ liệu trong checkout.
+- **`raw/voice_samples/`**: Đích audio mẫu có quyền sử dụng; chưa có mẫu trong checkout.
+- **`raw/lifestyle_logs/`**: Đích log/sensor có nguồn và consent; không giả định có nhật ký cá nhân trong repo.
+  - CSV lối sống dự kiến: `date, distance_km, steps, wakeup_time, sleep_time, max_inactive_min, med_adherence_rate, is_anomaly`.
+  - Telemetry gia tốc dự kiến: `timestamp, ax, ay, az, label`; dùng cho kiểm tra step/fall, không phải dữ liệu đo lâm sàng.
 
 ### 2. Dữ liệu sau xử lý (`train_data/processed/`)
 - `processed/lifestyle_features/`: Tập đặc trưng lối sống sinh hoạt chuẩn hóa (`lifestyle_30d.csv`).

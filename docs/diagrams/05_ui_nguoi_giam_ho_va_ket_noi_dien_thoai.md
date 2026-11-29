@@ -48,8 +48,9 @@ flowchart LR
 ```
 
 ## Ghi chú
+- Luồng voice search trên `/phone` dùng Web Speech API phía trình duyệt; tính năng phụ thuộc support/quyền micro và HTTPS, có thể cần thao tác chạm đầu tiên. Không dùng faster-whisper backend cho voice search của trang này.
 - Giao diện Dashboard (`web_caregiver/`) đã loại bỏ hoàn toàn camera PC (`getUserMedia`); toàn bộ hình ảnh và dữ liệu cảm biến/GPS được truyền từ điện thoại qua `/phone`.
-- Tab Camera AI hiển thị QR tạo từ URL server hiện tại để mở `/phone` thuận tiện trên điện thoại cùng mạng; nếu dịch vụ QR bên ngoài không tải được, URL vẫn hiện để nhập thủ công.
+- Tab Camera AI chỉ hiển thị QR khi Dashboard được mở qua HTTPS. Với localhost hoặc HTTP, giao diện hướng dẫn chạy `tools/start_web.ps1` và mở Dashboard bằng URL HTTPS để Android không quét nhầm địa chỉ loopback.
 - Camera điện thoại dùng `getUserMedia`, yêu cầu secure context: HTTPS trên LAN hoặc localhost trên chính thiết bị. Truy cập HTTP qua IP LAN không mở được camera trên iOS Safari.
 - Điện thoại chạy duy nhất mode tự động; trang gửi `SET_MODE: auto` khi WebSocket kết nối. GPS bắt đầu theo dõi tự động bằng `watchPosition` sau khi người dùng cấp quyền; tọa độ mới nhất được gửi lại khi WebSocket kết nối lại.
 - Trên Windows, `tools/start_phone_tunnel.ps1` mở FastAPI loopback nếu cần rồi tạo URL HTTPS tạm bằng `cloudflared.exe`; yêu cầu xác nhận `PUBLIC`, và Ctrl+C sẽ dừng tiến trình do script tạo. Quick Tunnel vẫn công khai server với mọi người có URL.

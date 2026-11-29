@@ -1,6 +1,6 @@
 # Sơ đồ 4: Quy trình Thu thập Dữ liệu & Huấn luyện Mô hình (Mermaid)
 
-> Sơ đồ này mô tả các nhánh nghiên cứu toàn dự án. Huấn luyện Lifestyle/PyOD không thuộc demo 30/11; phạm vi demo và các nhánh được hoãn được ghi tại [Sơ đồ 6](./06_pham_vi_demo_30_11.md). Chỉ báo kết quả benchmark có dữ liệu/provenance kiểm chứng được.
+> Sơ đồ này mô tả các nhánh nghiên cứu, không khẳng định mọi dataset/checkpoint còn trong repo. Kiểm tra trạng thái trong `train_data/README.md` và `docs/nghien_cuu/README.md`.
 
 ```mermaid
 flowchart TD

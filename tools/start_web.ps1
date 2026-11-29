@@ -115,46 +115,14 @@ $previousIndoorMapPath = $env:ECHOCARE_INDOOR_MAP
 $env:ECHOCARE_INDOOR_MAP = $resolvedIndoorMapPath
 
 try {
-    $uvicorn = Get-Command uvicorn -ErrorAction SilentlyContinue
-    if ($uvicorn) {
-        Write-Host "Đang thử chạy uvicorn có sẵn..."
-        try {
-            $serverProcess = Start-BackendProcess $uvicorn.Source @(
-                "api.server:app", "--app-dir", "code", "--host", "127.0.0.1", "--port", "$activePort"
-            )
-            if (Wait-Backend $serverProcess 45) {
-                $startedServerHere = $true
-            }
-            else {
-                if (-not $serverProcess.HasExited) {
-                    Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
-                }
-                $serverProcess = $null
-                Write-Warning "uvicorn không khởi động được; tự chuyển sang Python trong .venv."
-            }
-        }
-        catch {
-            if ($serverProcess -and -not $serverProcess.HasExited) {
-                Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
-            }
-            $serverProcess = $null
-            Write-Warning "Không chạy được uvicorn có sẵn ($($_.Exception.Message)); chuyển sang .venv."
-        }
+    $serverProcess = Start-BackendProcess $pythonPath @(
+        "-m", "uvicorn", "api.server:app", "--app-dir", "code", "--host", "127.0.0.1", "--port", "$activePort"
+    )
+    if (-not (Wait-Backend $serverProcess 60)) {
+        $details = Get-Content -LiteralPath $serverErr -ErrorAction SilentlyContinue | Select-Object -Last 20
+        throw "FastAPI không khởi động được từ .venv. Server log:`n$($details -join [Environment]::NewLine)"
     }
-    else {
-        Write-Host "Không tìm thấy uvicorn trong PATH; dùng Python .venv."
-    }
-
-    if (-not $startedServerHere) {
-        $serverProcess = Start-BackendProcess $pythonPath @(
-            "-m", "uvicorn", "api.server:app", "--app-dir", "code", "--host", "127.0.0.1", "--port", "$activePort"
-        )
-        if (-not (Wait-Backend $serverProcess 60)) {
-            $details = Get-Content -LiteralPath $serverErr -ErrorAction SilentlyContinue | Select-Object -Last 20
-            throw "FastAPI không khởi động được từ .venv. Server log:`n$($details -join [Environment]::NewLine)"
-        }
-        $startedServerHere = $true
-    }
+    $startedServerHere = $true
 
     $tunnelProcess = Start-Process `
         -FilePath $cloudflaredPath `

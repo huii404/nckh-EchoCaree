@@ -200,6 +200,8 @@ class CaregiverNotifier:
         host = os.getenv("SMTP_HOST", "").strip()
         user = os.getenv("SMTP_USER", "").strip()
         password = os.getenv("SMTP_PASSWORD", "")
+        if host.lower() == "smtp.gmail.com":
+            password = password.replace(" ", "")
         sender = os.getenv("SMTP_FROM", "").strip()
         recipients = sorted({str(c.get("email", "")).strip() for c in contacts
                              if isinstance(c, dict) and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", str(c.get("email", "")).strip())})

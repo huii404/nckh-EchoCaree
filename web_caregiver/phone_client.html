@@ -519,12 +519,12 @@
               log(`[TIỀN] ${msg.text} (${msg.distance}m)`);
               playAudioEarcon('CURRENCY_FOUND');
               if (navigator.vibrate) navigator.vibrate([150, 60, 150]);
-              speakPhoneVi(`Phát hiện ${msg.text}, cách ${msg.distance} mét`);
+              speakPhoneVi(`Phát hiện ${msg.text}, cách ${msg.distance} mét`, { interruptListening: false });
             }
           } else if (msg.type === "MAP_COLLISION") {
             if (now - lastProximityAlertTime > 1800) {
               lastProximityAlertTime = now;
-              speakPhoneVi(`Cảnh báo va chạm ${msg.label || "vật cản"}`);
+              speakPhoneVi(`Cảnh báo va chạm ${msg.label || "vật cản"}`, { interruptListening: false });
               if (navigator.vibrate) navigator.vibrate([180, 80, 180]);
             }
           } else if (msg.type === "PROXIMITY_ALERT") {
@@ -533,7 +533,7 @@
               log(`[CẢNH BÁO] ${msg.text}`);
               playAudioEarcon('PROXIMITY_DANGER');
               if (navigator.vibrate) navigator.vibrate([200, 80, 200]);
-              speakPhoneVi(msg.text);
+              speakPhoneVi(msg.text, { interruptListening: false });
             }
           } else if (msg.type === "SEARCH_STARTED") {
             if (msg.search_id) activePhoneSearchId = msg.search_id;
@@ -596,7 +596,7 @@
                 (msg.text !== lastSearchSpeechText || now - lastSearchSpeechTs >= 8000)) {
               lastSearchSpeechText = msg.text;
               lastSearchSpeechTs = now;
-              speakPhoneVi(msg.text);
+              speakPhoneVi(msg.text, { interruptListening: false });
             }
           }
         } catch (e) {
@@ -1101,8 +1101,10 @@
       if (isSpeakingTts) finishTtsSpeaking(ttsGeneration);
     }
 
-    function speakPhoneVi(text) {
+    function speakPhoneVi(text, { interruptListening = true } = {}) {
       if (!text || !text.trim()) return;
+      // Repeated camera guidance must not abort an active voice command.
+      if (!interruptListening && (activeRecognition || wakeWindowUntil > Date.now())) return;
       if (voiceStatusTimer) {
         clearTimeout(voiceStatusTimer);
         voiceStatusTimer = null;
@@ -1454,12 +1456,7 @@
     window.addEventListener("pointerdown", () => {
       getAudioCtx();
       if (!isSensorsListening) startSensors(true);
-      if (autoVoiceEnabled && !voiceIsListening && !isSpeakingTts) {
-        if (activeRecognition) {
-          const previous = activeRecognition;
-          activeRecognition = null;
-          try { previous.abort(); } catch (e) {}
-        }
+      if (autoVoiceEnabled && !activeRecognition && !isSpeakingTts) {
         voiceNeedsGesture = false;
         startAutoVoiceListener();
       }

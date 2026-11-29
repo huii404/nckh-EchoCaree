@@ -556,8 +556,6 @@ def _record_sos_escalation(result: Dict[str, Any]) -> None:
     event_logger.log_event("sos_escalation", {
         "status": result.get("status"), "channels": channels,
     })
-
-
 def build_dashboard_snapshot() -> Dict[str, Any]:
     """Tạo snapshot trạng thái hiện tại để trả REST API hoặc broadcast qua /ws/caregiver."""
     sos_state = pipeline.sos_engine.get_state()
@@ -1928,11 +1926,14 @@ async def _phone_ai_worker_loop() -> None:
             await _broadcast_websocket(dashboard_feed_sockets, ai_payload)
 
             if valid_search and search_res:
+                search_target = _active_search_target
+                if search_res.get("arrived"):
+                    _set_search_target(None)
                 s_payload = json.dumps(
                     {
-                        "type": "OBJECT_FOUND" if search_res["status"] == "FOUND" else "SEARCH_STATUS",
+                        "type": "OBJECT_FOUND" if search_res["status"] == "FOUND" and not search_res.get("arrived") else "SEARCH_STATUS",
                         "search_id": req_sess_id,
-                        "target": _active_search_target,
+                        "target": search_target,
                         "direction": search_res.get("direction"),
                         "distance": search_res.get("distance_m"),
                         "earcon": search_res.get("earcon"),
@@ -1941,6 +1942,12 @@ async def _phone_ai_worker_loop() -> None:
                     ensure_ascii=False,
                 )
                 await _broadcast_websocket(phone_stream_sockets, s_payload)
+                if search_res.get("arrived"):
+                    await _broadcast_websocket(phone_stream_sockets, json.dumps({
+                        "type": "SEARCH_ARRIVED",
+                        "search_id": req_sess_id,
+                        "target": search_target,
+                    }, ensure_ascii=False))
             elif session_still_valid and not _active_search_target:
                 # 1. Báo Tiền VNĐ về điện thoại ngay khi phát hiện
                 curr_item = ai_res.get("currency_detected") or next(
@@ -2148,6 +2155,11 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                         })
                         if sos_state is not None:
                             await broadcast_dashboard_update()
+                            if sos_state.get("status") == "ESCALATED":
+                                await _broadcast_phone_dashboard({
+                                    "type": "SOS_ESCALATED",
+                                    "text": "Cảnh báo SOS đã được kích hoạt.",
+                                })
                 except Exception:
                     logger.exception("Phone stream message processing failed")
 

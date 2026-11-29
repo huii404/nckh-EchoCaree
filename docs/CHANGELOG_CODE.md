@@ -1,6 +1,8 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
 - **[Codex] | 2026-11-30:** Rà soát tài liệu với code và hiện vật checkout; sửa mô tả nghiên cứu tiền/thuốc, dữ liệu raw, sơ đồ Context Brain và liên kết báo cáo đã mất. Tạo `docs/promt_web/` gồm prompt chia phần và motion brief; tạo PDF review dự án.
+- **[Codex] | 2026-11-30:** Chỉnh trạng thái voice mobile thành nghe/đang đọc/đang mở lại micro để tránh nhấp nháy trạng thái khi callback TTS và recognition đua nhau; xoay mũi tên minimap quanh tâm vị trí và ghi rõ heading là hướng la bàn điện thoại, còn vector bước dùng heading này.
+- **[Codex] | 2026-11-30:** Hiển thị màu xanh lá khi micro nghe và xanh dương khi TTS đọc; tự đóng phiên voice search ở khoảng cách ước lượng ≤0,8 m; thêm earcon Web Audio cho tìm bắt đầu, rẽ trái/phải, va chạm, SOS, tới nơi; cập nhật hướng dẫn Gmail SMTP trong README.
 
 - **[Codex] | 2026-11-30:** Khôi phục `nhiem_vu.txt` từ HEAD và rà soát thay đổi giọng nói web điện thoại của Gemini. Giữ nghe tự động, siết từ khóa để giảm kích hoạt nhầm, xử lý vòng đời micro/TTS, chỉ mở camera tìm đồ khi phiên máy chủ đã sẵn sàng, hạn chế đọc lặp trạng thái. Kiểm tra cú pháp JavaScript và 12 trường hợp lệnh; quyền micro thực tế vẫn cần thử trên Android qua HTTPS.
 

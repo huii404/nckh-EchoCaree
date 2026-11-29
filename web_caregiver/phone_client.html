@@ -177,7 +177,7 @@
       font-size: 0.82rem;
       font-weight: 600;
       background: #0f172a;
-      color: #38bdf8;
+      color: #22c55e;
       border: 1px solid #334155;
       border-radius: 8px;
       display: flex;
@@ -196,6 +196,18 @@
     .voice-dot.listening {
       background: #22c55e;
       box-shadow: 0 0 8px #22c55e;
+    }
+
+    .voice-dot.speaking {
+      background: #38bdf8;
+    }
+
+    .voice-status-pill.speaking {
+      color: #38bdf8;
+    }
+
+    .voice-status-pill.listening {
+      color: #22c55e;
     }
 
     .voice-dot.paused {
@@ -491,6 +503,11 @@
           } else if (msg.type === "FALL_ALERT_ACK") {
             log(msg.accepted ? "Máy chủ đã nhận va chạm; đang xác minh SOS." : "Máy chủ đã nhận tín hiệu nhưng chưa đạt ngưỡng SOS.");
             return;
+          } else if (msg.type === "SOS_ESCALATED" || msg.type === "SOS_ALERT") {
+            playAudioEarcon("SOS_ALERT");
+            if (navigator.vibrate) navigator.vibrate([250, 100, 250, 100, 450]);
+            if (msg.text) speakPhoneVi(msg.text);
+            return;
           } else if (msg.type === "MED_REMINDER" || msg.event === "MED_REMINDER") {
             const reminder = msg.voice_prompt || `Đến giờ uống thuốc ${msg.medicine_name || ""}`;
             log(`[NHẮC THUỐC] ${reminder}`);
@@ -524,6 +541,12 @@
           } else if (msg.type === "SEARCH_CANCELLED") {
             if (msg.search_id) activePhoneSearchId = msg.search_id;
             stopPhoneSearchUI();
+          } else if (msg.type === "SEARCH_ARRIVED") {
+            if (msg.search_id) activePhoneSearchId = msg.search_id;
+            stopPhoneSearchUI();
+            log(`Đã tới gần ${msg.target || "đồ vật"}; tự kết thúc tìm kiếm.`);
+            playAudioEarcon("CHIME_ARRIVED");
+            if (navigator.vibrate) navigator.vibrate([120, 70, 220]);
           } else if (msg.type === "OBJECT_FOUND" || msg.type === "SEARCH_STATUS") {
             if (!isSearchingObject || (msg.search_id && msg.search_id < activePhoneSearchId)) return;
             log(`[TÌM ĐỒ] ${msg.text || ''}`);
@@ -560,7 +583,11 @@
 
             const earconType = msg.earcon || 'OBJECT_FOUND';
             playSearchEarconThrottled(earconType);
+            if (earconType === "TURN_LEFT" || earconType === "TURN_RIGHT") {
+              playAudioEarcon(earconType);
+            }
             if (earconType === 'CHIME_ARRIVED') {
+              stopPhoneSearchUI();
               if (navigator.vibrate) navigator.vibrate([200, 100, 300]);
             } else if (earconType === 'OBJECT_FOUND') {
               if (navigator.vibrate) navigator.vibrate([100, 50, 150]);
@@ -598,6 +625,23 @@
         const ctx = getAudioCtx();
         if (!ctx) return;
         const now = ctx.currentTime;
+
+        if (type === 'SOS_ALERT') {
+          playToneSequence([880, 660, 440], { waveform: "sawtooth", volume: 0.18 });
+          return;
+        }
+        if (type === 'TURN_LEFT') {
+          playToneSequence([740, 520], { volume: 0.15 });
+          return;
+        }
+        if (type === 'TURN_RIGHT') {
+          playToneSequence([520, 740], { volume: 0.15 });
+          return;
+        }
+        if (type === 'SEARCH_STARTED') {
+          playToneSequence([660, 880], { volume: 0.13 });
+          return;
+        }
 
         if (type === 'CURRENCY_FOUND') {
           // Âm ting đôi khi phát hiện tiền VNĐ
@@ -660,6 +704,8 @@
     let lastVoiceCmdText = "";
     let lastVoiceCmdTs = 0;
     let isSpeakingTts = false;
+    let ttsPlaybackExpected = false;
+    let voiceStatusTimer = null;
     let ttsCooldownUntil = 0;
     let ttsFallbackTimer = null;
     let ttsGeneration = 0;
@@ -682,8 +728,43 @@
     function setVoiceStatus(state, text) {
       const dot = document.getElementById("voiceDot");
       const label = document.getElementById("voiceStatusText");
+      const pill = document.getElementById("voiceStatusPill");
       if (dot) dot.className = "voice-dot" + (state ? " " + state : "");
+      if (pill) pill.classList.toggle("speaking", state === "speaking");
+      if (pill) pill.classList.toggle("listening", state === "listening");
       if (label && text) label.textContent = text;
+    }
+
+    function playToneSequence(steps, { waveform = "sine", volume = 0.16 } = {}) {
+      try {
+        const ctx = getAudioCtx();
+        if (!ctx) return;
+        const base = ctx.currentTime + 0.015;
+        for (const [index, freq] of steps.entries()) {
+          const startAt = base + index * 0.12;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = waveform;
+          osc.frequency.setValueAtTime(freq, startAt);
+          gain.gain.setValueAtTime(0.0001, startAt);
+          gain.gain.linearRampToValueAtTime(volume, startAt + 0.018);
+          gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.105);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(startAt);
+          osc.stop(startAt + 0.115);
+        }
+      } catch (e) { /* Audio is an enhancement; visual/TTS feedback remains available. */ }
+    }
+
+    function setVoiceListeningStatus() {
+      if (voiceStatusTimer) {
+        clearTimeout(voiceStatusTimer);
+        voiceStatusTimer = null;
+      }
+      setVoiceStatus("listening", wakeWindowUntil > Date.now()
+        ? "Đang nghe tên đồ vật..."
+        : 'Đang lắng nghe ("Echo ơi" hoặc "Tìm...")');
     }
 
     function playSearchEarconThrottled(type) {
@@ -813,6 +894,7 @@
       }
       activePhoneSearchId++;
       showPhoneSearchUI(target.trim());
+      playAudioEarcon("SEARCH_STARTED");
       log(`Bắt đầu tìm kiếm: "${target.trim()}"`);
       ws.send(JSON.stringify({ type: "VOICE_SEARCH_OBJECT", target: target.trim(), search_id: activePhoneSearchId }));
       speakPhoneVi(`Bắt đầu tìm ${target.trim()}`);
@@ -850,7 +932,7 @@
         voiceIsListening = false;
         try { previous.abort(); } catch (e) {}
       }
-      setVoiceStatus("paused", "Đang phát phản hồi...");
+      setVoiceStatus("speaking", "Đang phát phản hồi bằng giọng nói...");
     }
 
     function startAutoVoiceListener() {
@@ -883,7 +965,11 @@
           voiceIsListening = true;
           voiceNeedsGesture = false;
           voiceErrorStreak = 0;
-          setVoiceStatus("listening", 'Đang tự động nghe ("Echo ơi", "Tìm...")');
+          if (isSpeakingTts) {
+            setVoiceStatus("speaking", "Đang phát phản hồi bằng giọng nói...");
+            return;
+          }
+          setVoiceListeningStatus();
         };
 
         recognition.onresult = (event) => {
@@ -917,7 +1003,7 @@
           if (cmd.type === "WAKE_ONLY") {
             wakeWindowUntil = Date.now() + 8000;
             pendingWakeFollowup = true;
-            setVoiceStatus("listening", "Đang chờ bạn nói tên đồ vật...");
+            wakeWindowUntil = Date.now() + 8000;
             speakPhoneVi("Tôi đang nghe, bạn cần tìm gì?");
           } else if (cmd.type === "SEARCH") {
             wakeWindowUntil = 0;
@@ -939,7 +1025,8 @@
           voiceIsListening = false;
           const errCode = event && event.error ? event.error : "unknown";
           if (errCode === "no-speech") {
-            scheduleVoiceRestart(250);
+            setVoiceStatus("listening", "Chưa nghe rõ, đang mở lại micro...");
+            scheduleVoiceRestart(700);
             return;
           }
           if (errCode === "aborted") {
@@ -962,7 +1049,9 @@
           if (activeRecognition !== recognition) return;
           activeRecognition = null;
           voiceIsListening = false;
+          if (isSpeakingTts || ttsPlaybackExpected) return;
           if (autoVoiceEnabled && !isSpeakingTts && !voiceNeedsGesture && !voiceRestartTimer) {
+            setVoiceStatus("listening", "Đang kết nối lại micro...");
             scheduleVoiceRestart(250);
           }
         };
@@ -983,16 +1072,27 @@
         ttsFallbackTimer = null;
       }
       isSpeakingTts = false;
+      ttsPlaybackExpected = false;
       ttsCooldownUntil = Date.now() + 500;
       if (pendingWakeFollowup) {
         wakeWindowUntil = Date.now() + 8000;
         pendingWakeFollowup = false;
+      }
+      if (autoVoiceEnabled && !voiceNeedsGesture && document.visibilityState !== "hidden") {
+        setVoiceStatus("listening", "Đang bật lại micro...");
+        if (voiceStatusTimer) clearTimeout(voiceStatusTimer);
+        voiceStatusTimer = setTimeout(setVoiceListeningStatus, 900);
       }
       scheduleVoiceRestart(550);
     }
 
     function stopPhoneVoice() {
       ttsGeneration++;
+      ttsPlaybackExpected = false;
+      if (voiceStatusTimer) {
+        clearTimeout(voiceStatusTimer);
+        voiceStatusTimer = null;
+      }
       pendingWakeFollowup = false;
       wakeWindowUntil = 0;
       try {
@@ -1003,9 +1103,15 @@
 
     function speakPhoneVi(text) {
       if (!text || !text.trim()) return;
+      if (voiceStatusTimer) {
+        clearTimeout(voiceStatusTimer);
+        voiceStatusTimer = null;
+      }
       try { getAudioCtx(); } catch (e) { /* TTS vẫn có thể chạy khi Web Audio không khả dụng. */ }
       if ('speechSynthesis' in window) {
         const generation = ++ttsGeneration;
+        ttsPlaybackExpected = true;
+        ttsPlaybackExpected = true;
         try { window.speechSynthesis.cancel(); } catch (e) {}
         isSpeakingTts = true;
         pauseVoiceForTts();
@@ -1020,7 +1126,15 @@
         ttsFallbackTimer = setTimeout(() => {
           if (isSpeakingTts) finishTtsSpeaking(generation);
         }, estMs);
-        window.speechSynthesis.speak(u);
+        try {
+          window.speechSynthesis.speak(u);
+        } catch (e) {
+          finishTtsSpeaking(generation);
+        }
+      } else {
+        ttsPlaybackExpected = false;
+        setVoiceStatus("listening", "Đang lắng nghe micro...");
+        scheduleVoiceRestart(300);
       }
     }
 

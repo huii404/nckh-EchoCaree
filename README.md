@@ -19,6 +19,52 @@ Script cũng in địa chỉ local `http://127.0.0.1:8000/` chỉ dùng trên PC
 
 SOS tự leo thang sau thời gian xác minh ngay cả khi Dashboard không mở. Webhook chỉ được gửi khi `CAREGIVER_WEBHOOK_URL` trỏ tới dịch vụ nhận POST thực; để trống nếu không có. Gửi email SMTP chỉ bật khi `.env` có `ECHOCAREE_ENV=local`, `SOS_EMAIL_ENABLED=true`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` và thông tin đăng nhập nếu máy chủ yêu cầu. Email người nhận lấy từ liên hệ khẩn cấp trong hồ sơ. Mẫu cấu hình ở [.env.example](.env.example); không ghi mật khẩu thật vào repo. Trạng thái webhook/email được ghi riêng trong cảnh báo và log; chưa có email thực nào được gửi khi kiểm thử.
 
+### Hướng dẫn cấu hình email SOS (Gmail)
+
+1. Sao chép `.env.example` thành `.env` ở thư mục gốc. `.env` đã được Git bỏ qua; không commit hoặc gửi file này.
+2. Bật **Xác minh 2 bước** cho tài khoản Google gửi thư, sau đó mở [Mật khẩu ứng dụng](https://myaccount.google.com/apppasswords), tạo mật khẩu cho ứng dụng (ví dụ `EchoCaree`). Nếu Google không hiện mục này, tài khoản hoặc chính sách quản trị có thể không hỗ trợ.
+3. Điền cấu hình sau vào `.env`:
+
+   ```dotenv
+   ECHOCAREE_ENV=local
+   SOS_EMAIL_ENABLED=true
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=your_sender@gmail.com
+   SMTP_PASSWORD=your_google_app_password
+   SMTP_FROM=your_sender@gmail.com
+   SMTP_USE_SSL=false
+   ```
+
+   `SMTP_PASSWORD` là Mật khẩu ứng dụng Google, không phải mật khẩu đăng nhập. `SMTP_FROM` nên bằng `SMTP_USER`. Cổng 587 dùng STARTTLS; nếu chọn SSL, dùng cổng 465 và `SMTP_USE_SSL=true`.
+4. Khởi động lại backend. Trong **Hồ sơ → Liên hệ khẩn cấp**, nhập email người nhận; email tài khoản không tự động làm email liên hệ.
+5. Sau khi báo trước cho người nhận, thử SOS tới hộp thư bạn kiểm soát. Trạng thái `sent` nghĩa là máy chủ SMTP nhận thư; kiểm tra thêm Inbox/Spam. `skipped_disabled`, `blocked_demo`, `skipped_unconfigured`, `failed` lần lượt nghĩa là đang tắt, bị chặn ở demo, thiếu cấu hình/địa chỉ nhận, hoặc gửi lỗi.
+
+`ECHOCAREE_ENV=local` và `SOS_EMAIL_ENABLED=true` cho phép gửi SOS thật tới các liên hệ đã lưu. Không bật trên demo dùng chung; hiện chưa có nút gửi thử SMTP riêng.
+
+### Setup email SOS bằng Gmail
+
+1. Sao chép `.env.example` thành `.env` ở thư mục gốc dự án. File `.env` bị Git bỏ qua; không commit hoặc gửi file này cho người khác.
+2. Trên tài khoản Google gửi thư, bật **Xác minh 2 bước**, rồi vào [Mật khẩu ứng dụng](https://myaccount.google.com/apppasswords), tạo mật khẩu mới (ví dụ đặt tên `EchoCaree`). Nếu Google không hiện mục này, tài khoản/chính sách quản trị có thể không hỗ trợ.
+3. Đặt các biến trong `.env` như sau:
+
+   ```dotenv
+   ECHOCAREE_ENV=local
+   SOS_EMAIL_ENABLED=true
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=your_sender@gmail.com
+   SMTP_PASSWORD=your_google_app_password
+   SMTP_FROM=your_sender@gmail.com
+   SMTP_USE_SSL=false
+   ```
+
+   Dùng Mật khẩu ứng dụng Google ở `SMTP_PASSWORD`, không dùng mật khẩu đăng nhập Gmail. `SMTP_FROM` nên bằng `SMTP_USER`. Cổng 587 dùng STARTTLS; nếu dùng Gmail SSL thay vào đó, chọn cổng 465 và `SMTP_USE_SSL=true`.
+4. Khởi động lại backend để nạp `.env`. Trong **Hồ sơ → Liên hệ khẩn cấp**, thêm email nhận. Email đăng ký tài khoản không tự thay cho email của liên hệ khẩn cấp.
+5. Kiểm tra trạng thái `email` trong cảnh báo/log sau một lần SOS thử có kiểm soát tới hộp thư bạn sở hữu. `sent` nghĩa là SMTP server đã nhận thư; vẫn cần xác nhận thư tới inbox/spam. `skipped_disabled`, `blocked_demo`, `skipped_unconfigured` hoặc `failed` lần lượt báo tắt, chế độ demo, thiếu cấu hình/recipient hoặc lỗi gửi.
+
+Không bật cấu hình này trên môi trường demo dùng chung: `ECHOCAREE_ENV=local` cùng `SOS_EMAIL_ENABLED=true` cho phép SOS gửi thư thật tới các contact đã lưu. Không có nút gửi thử SMTP riêng; dùng trigger SOS thử một cách có kiểm soát và báo trước cho người nhận.
+
 ---
 
 ## 1. Bảng Trạng thái Các Phân hệ Hiện tại

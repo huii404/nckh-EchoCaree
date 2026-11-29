@@ -126,13 +126,18 @@ function renderDashboardIndoorMap(data) {
   }
   const player = createMiniMapSvgElement("g", { id: "dashboardIndoorMiniMapPlayer", display: "none" });
   player.append(createMiniMapSvgElement("circle", { r: 11, fill: "#0f172a", stroke: "#7dd3fc", "stroke-width": 2 }));
-  player.append(createMiniMapSvgElement("path", { d: "M 0 -8 L -4 1 L 0 -1 L 4 1 Z", fill: "#fbbf24", "data-heading-arrow": "" }));
+  player.append(createMiniMapSvgElement("path", { d: "M 0 -9 L -5 3 L 0 1 L 5 3 Z", fill: "#fbbf24", "data-heading-arrow": "" }));
   player.append(createMiniMapSvgElement("circle", { cy: 2, r: 3.5, fill: "#f8fafc" }));
   layer.append(player);
+  const orientationNote = document.getElementById("dashboardIndoorMiniMapTitle");
+  if (orientationNote) {
+    orientationNote.textContent = "SƠ ĐỒ NHÀ · ĐẦU MŨI TÊN = HƯỚNG ĐIỆN THOẠI";
+    orientationNote.title = "Mũi tên chỉ hướng la bàn của điện thoại; chấm biểu thị vị trí ước lượng từ số bước.";
+  }
   const title = document.getElementById("dashboardIndoorMiniMapTitle");
   if (title) {
-    title.textContent = "SƠ ĐỒ NHÀ";
-    title.title = data.room_name || "Bản đồ trong nhà";
+    title.textContent = "SƠ ĐỒ NHÀ · HƯỚNG ĐIỆN THOẠI";
+    title.title = `${data.room_name || "Bản đồ trong nhà"}. Mũi tên là hướng la bàn của điện thoại; chấm di chuyển theo bước chân.`;
   }
   setDashboardMiniMapStatus(data.message || "Đang chờ định vị từ camera");
   const initial = data.initial_position_m;
@@ -207,8 +212,10 @@ function drawDashboardIndoorMap() {
   const player = layer.querySelector("#dashboardIndoorMiniMapPlayer");
   if (player) {
     if (pos) {
-      player.setAttribute("transform", `translate(${px(pos.x_m)} ${py(pos.y_m)}) rotate(${dashboardIndoorHeading ?? 0})`);
-      player.querySelector("[data-heading-arrow]").setAttribute("visibility", dashboardIndoorHeading === null ? "hidden" : "visible");
+      player.setAttribute("transform", `translate(${px(pos.x_m)} ${py(pos.y_m)})`);
+      const arrow = player.querySelector("[data-heading-arrow]");
+      arrow?.setAttribute("transform", `rotate(${dashboardIndoorHeading ?? 0})`);
+      arrow?.setAttribute("visibility", dashboardIndoorHeading === null ? "hidden" : "visible");
       player.setAttribute("display", "inline");
     } else {
       player.setAttribute("display", "none");

@@ -2,7 +2,7 @@
 param(
     [ValidateRange(1024, 65535)]
     [int]$Port = 8000,
-    [string]$IndoorMapPath = "configs/indoor_map_test.json"
+    [string]$IndoorMapPath = "configs/indoor_map_floorplan_sample.json"
 )
 
 $ErrorActionPreference = "Stop"
@@ -96,8 +96,8 @@ catch { }
 
 Write-Warning "Quick Tunnel tạo URL HTTPS công khai. Bất kỳ ai có URL đều có thể truy cập khi tunnel chạy; chỉ dùng dữ liệu mẫu."
 Write-Host "Bản đồ trong nhà: $resolvedIndoorMapPath"
-if ([IO.Path]::GetFileName($resolvedIndoorMapPath) -eq "indoor_map_test.json") {
-    Write-Warning "Đang dùng tọa độ TEST ONLY (tổng hợp), không dùng để dẫn đường hoặc đánh giá nhà thật."
+if ([IO.Path]::GetFileName($resolvedIndoorMapPath) -eq "indoor_map_floorplan_sample.json") {
+    Write-Warning "Đang dùng sơ đồ mẫu tổng hợp, không dùng để dẫn đường hoặc đánh giá nhà thật. Dùng -IndoorMapPath để chọn bản đồ đo thực."
 }
 
 while (-not (Test-PortAvailable $activePort)) {

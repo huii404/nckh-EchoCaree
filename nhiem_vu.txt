@@ -1,0 +1,24 @@
+tuananh
+1.test web trên android-->nếu bị chặn máy chủ,không kết nối(kêu AI fix)
+nếu fix được kêu AI chỉ ra file nào thay đổi cho cái đó(đoạn code nào,file nào)
+
+2. test lại bước chân(đang bị sai)
+
+3. test thông báo email(lắc mạnh máy sẽ gửi-->nếu không gửi)
+kêu AI check setup môi trường và code(hỏi lí do)
+
+
+huyphan
+4. web điện thoại
+xóa button tìm kiếm giọng nói(thụ động)-->chủ động(luồng nghe giọng nói hoạt động khi mở web camera mobile)
+làm sao để nghe được và chạy
+
+-->từ đoạn thay đổi này sẽ bổ sung tính năng phụ(
+    1. dịch vụ nghe nhạc kéo từ web khác về(tận dụng hệ sinh thái có sẵn)
+    2. có thể đọc báo+api tóm tắt(api lên các web chatgpt,gemini api là có free setup 1p)
+)
+voice giọng nói cần bổ sung từ khóa để nhận diện(từ khóa đa dạng càng tốt)
+làm xong nhé test lại các từ khóa,lỗi nhận diện giọng nói
+
+2 người làm xong git lên nhánh phụ(phải test xong chức năng mới git)
+

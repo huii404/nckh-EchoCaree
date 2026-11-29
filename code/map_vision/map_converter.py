@@ -169,86 +169,56 @@ def validate_indoor_map(data: Dict[str, Any]) -> Tuple[bool, List[str]]:
 
 
 def parse_map_from_csv(csv_content: str) -> Dict[str, Any]:
-    """
-    Chuyển đổi nội dung bảng tính CSV sang schema Map JSON chuẩn.
-    
-    Quy ước định dạng dòng CSV:
-    - ROOM, <Ten_phong>, <chieu_rong_m>, <chieu_dai_m>, <ghi_chu>
-    - LANDMARK, <label>, <x>, <y>, <ghi_chu>
-    - MOVABLE, <label>, <x>, <y>, <ghi_chu>
-    """
-    reader = csv.reader(io.StringIO(csv_content.strip()))
-    
-    room_name = "Phòng cấu hình"
-    width = 5.0
-    length = 5.0
-    landmarks: List[Dict[str, Any]] = []
-    movables: List[Dict[str, Any]] = []
+    """Đọc biểu mẫu CSV có tiêu đề cột; lỗi dòng phải được báo thay vì bỏ qua."""
+    reader = csv.DictReader(io.StringIO(csv_content.lstrip("\ufeff")))
+    required = {"kind", "label", "x", "y", "x2", "y2", "width", "length", "radius", "style", "thickness", "note"}
+    if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+        raise ValueError("CSV thiếu cột. Hãy dùng file mẫu CSV của ứng dụng.")
+    data: Dict[str, Any] = {"static_landmarks": [], "movable_objects": [], "walls": [], "fixtures": []}
+    seen_room = False
 
-    for row in reader:
-        if not row or not any(field.strip() for field in row):
+    def number(row: Dict[str, str], key: str, line: int) -> float:
+        try:
+            value = float((row.get(key) or "").strip())
+            if not math.isfinite(value):
+                raise ValueError()
+            return value
+        except ValueError as exc:
+            raise ValueError(f"Dòng {line}: cột {key} phải là số hữu hạn.") from exc
+
+    for line, row in enumerate(reader, start=2):
+        if not any((value or "").strip() for value in row.values()):
             continue
-        row_type = row[0].strip().upper()
-        if row_type.startswith("#"):
-            continue  # Bỏ qua dòng comment
-
-        if row_type == "ROOM":
-            if len(row) >= 2 and row[1].strip():
-                room_name = row[1].strip()
-            if len(row) >= 3 and row[2].strip():
-                try:
-                    width = float(row[2].strip())
-                except ValueError as exc:
-                    raise ValueError("ROOM width không phải số hợp lệ") from exc
-            if len(row) >= 4 and row[3].strip():
-                try:
-                    length = float(row[3].strip())
-                except ValueError as exc:
-                    raise ValueError("ROOM length không phải số hợp lệ") from exc
-            if not math.isfinite(width) or not math.isfinite(length) or width <= 0 or length <= 0:
-                raise ValueError("ROOM width và length phải là số hữu hạn lớn hơn 0")
-
-        elif row_type in ("LANDMARK", "STATIC", "STATIC_LANDMARK"):
-            if len(row) >= 4:
-                lbl = canonicalize_landmark_label(row[1].strip())
-                try:
-                    x = float(row[2].strip())
-                    y = float(row[3].strip())
-                    note = row[4].strip() if len(row) >= 5 else ""
-                    landmarks.append({
-                        "label": lbl,
-                        "position_m": [x, y],
-                        "note": note
-                    })
-                except ValueError:
-                    continue
-
-        elif row_type in ("MOVABLE", "MOVABLE_OBJECT", "OBJECT"):
-            if len(row) >= 4:
-                lbl = canonicalize_landmark_label(row[1].strip())
-                try:
-                    x = float(row[2].strip())
-                    y = float(row[3].strip())
-                    note = row[4].strip() if len(row) >= 5 else ""
-                    movables.append({
-                        "label": lbl,
-                        "position_m": [x, y],
-                        "note": note
-                    })
-                except ValueError:
-                    continue
-
-    map_dict = {
-        "room_name": room_name,
-        "room_size_m": {
-            "width": round(width, 2),
-            "length": round(length, 2)
-        },
-        "static_landmarks": landmarks,
-        "movable_objects": movables
-    }
-
-    return map_dict
+        kind = (row.get("kind") or "").strip().upper()
+        label = (row.get("label") or "").strip()
+        if kind == "ROOM":
+            if seen_room:
+                raise ValueError(f"Dòng {line}: chỉ được có một ROOM.")
+            seen_room = True
+            data.update(room_name=label, room_size_m={"width": number(row, "width", line), "length": number(row, "length", line)})
+        elif kind == "START":
+            data["initial_position_m"] = [number(row, "x", line), number(row, "y", line)]
+        elif kind == "WALL":
+            data["walls"].append({"label": label, "from_m": [number(row, "x", line), number(row, "y", line)],
+                                  "to_m": [number(row, "x2", line), number(row, "y2", line)],
+                                  "style": (row.get("style") or "solid").strip().lower(),
+                                  "thickness_m": number(row, "thickness", line) if (row.get("thickness") or "").strip() else 0.12})
+        elif kind in {"RECT", "CIRCLE"}:
+            fixture: Dict[str, Any] = {"label": label, "shape": "rect" if kind == "RECT" else "circle",
+                                       "position_m": [number(row, "x", line), number(row, "y", line)]}
+            if kind == "RECT":
+                fixture.update(width_m=number(row, "width", line), length_m=number(row, "length", line))
+            else:
+                fixture["radius_m"] = number(row, "radius", line)
+            data["fixtures"].append(fixture)
+        elif kind in {"LANDMARK", "MOVABLE"}:
+            item = {"label": label, "position_m": [number(row, "x", line), number(row, "y", line)], "note": (row.get("note") or "").strip()}
+            data["static_landmarks" if kind == "LANDMARK" else "movable_objects"].append(item)
+        else:
+            raise ValueError(f"Dòng {line}: loại {kind or '(trống)'} không hợp lệ.")
+    if not seen_room:
+        raise ValueError("CSV cần một dòng ROOM khai báo tên, chiều rộng và chiều dài.")
+    return data
 
 
 def save_map_to_json(data: Dict[str, Any], target_path: Union[str, Path]) -> Tuple[bool, str]:

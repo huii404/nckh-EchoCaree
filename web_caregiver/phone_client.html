@@ -850,13 +850,11 @@
         const vW = video.videoWidth;
         const vH = video.videoHeight;
         const maxSide = 400;
-        if (vH >= vW) {
-          canvas.height = maxSide;
-          canvas.width = Math.round(maxSide * (vW / vH));
-        } else {
-          canvas.width = maxSide;
-          canvas.height = Math.round(maxSide * (vH / vW));
-        }
+        const scale = maxSide / Math.max(vW, vH);
+        const frameWidth = Math.max(1, Math.round(vW * scale));
+        const frameHeight = Math.max(1, Math.round(vH * scale));
+        if (canvas.width !== frameWidth) canvas.width = frameWidth;
+        if (canvas.height !== frameHeight) canvas.height = frameHeight;
 
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
@@ -890,7 +888,7 @@
     let totalSteps = 0;
     let lastStepTime = 0;
     let lastFallAlertTime = 0;
-    let curPitch = 0, curRoll = 0, curHeading = 0;
+    let curPitch = 0, curRoll = 0, curHeading = null;
     let curAx = 0, curAy = 9.81, curAz = 0, curMag = 9.81;
 
     // Thuật toán Pedometer thích ứng (Adaptive Dynamic EMA Filter)
@@ -1003,13 +1001,18 @@
         }
       }, true);
 
-      window.addEventListener("deviceorientation", (e) => {
+      function updateOrientation(e) {
         curPitch = e.beta || 0;
         curRoll = e.gamma || 0;
-        curHeading = e.alpha || 0;
+        const heading = Number.isFinite(e.webkitCompassHeading) && e.webkitCompassHeading >= 0
+          ? e.webkitCompassHeading
+          : e.absolute && Number.isFinite(e.alpha) ? -e.alpha : null;
+        if (heading !== null) curHeading = ((heading % 360) + 360) % 360;
         document.getElementById("valOrientation").textContent = `${curPitch.toFixed(0)}°`;
-        document.getElementById("valRoll").textContent = `Roll: ${curRoll.toFixed(0)}° | H: ${curHeading.toFixed(0)}°`;
-      }, true);
+        document.getElementById("valRoll").textContent = `Roll: ${curRoll.toFixed(0)}° | H: ${curHeading === null ? "—" : curHeading.toFixed(0) + "°"}`;
+      }
+      window.addEventListener("deviceorientation", updateOrientation, true);
+      window.addEventListener("deviceorientationabsolute", updateOrientation, true);
 
       log("Cảm biến phần cứng gia tốc & góc nghiêng đã kích hoạt.");
     }

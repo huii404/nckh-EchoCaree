@@ -42,7 +42,7 @@ from lifestyle_tracker.step_counter import validate_sensor_payload
 from map_vision.haptic_alert import HapticProximityAlert
 from map_vision.indoor_navigation import advance_pose
 from map_vision.localizer import IndoorLandmarkLocalizer
-from map_vision.map_converter import validate_indoor_map
+from map_vision.map_converter import validate_indoor_map, parse_map_from_csv
 from map_vision.drift_detector import _canonical_label
 from api.event_logger import DemoEventLogger
 from api.alert_router import AlertRouter
@@ -373,12 +373,8 @@ def _get_indoor_minimap_payload() -> Dict[str, Any]:
     if not bounds or len(bounds) != 2:
         return {"available": False, "message": "Bản đồ thiếu kích thước phòng hợp lệ."}
 
-    try:
-        map_data = json.loads(Path(localizer.map_path).read_text(encoding="utf-8"))
-        room_name = str(map_data.get("room_name") or "Bản đồ trong nhà")
-    except Exception:
-        map_data = {}
-        room_name = "Bản đồ trong nhà"
+    map_data = localizer.map_data
+    room_name = str(map_data.get("room_name") or "Bản đồ trong nhà")
 
     landmarks = [
         {"label": label, "x_m": float(xy[0]), "y_m": float(xy[1])}
@@ -915,18 +911,30 @@ def download_indoor_map_template(request: Request) -> Response:
     })
 
 
+@app.get("/api/v1/map/template.csv")
+def download_indoor_map_csv_template(request: Request) -> Response:
+    require_current_user(request)
+    content = (BASE_DIR / "configs" / "indoor_map_floorplan_sample.csv").read_bytes()
+    return Response(content=content, media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": 'attachment; filename="indoor_map_floorplan_sample.csv"'
+    })
+
+
 @app.post("/api/v1/map/upload")
 async def upload_indoor_map(request: Request) -> Dict[str, Any]:
-    """Load a floor-plan JSON without restarting the camera/dashboard."""
+    """Load a floor-plan JSON or CSV without restarting the camera/dashboard."""
     global _phone_map_pose, _phone_map_steps
     require_current_user(request)
     raw = await request.body()
     if len(raw) > 256 * 1024:
         raise HTTPException(status_code=413, detail="File sơ đồ vượt quá 256 KB.")
     try:
-        map_data = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
-        raise HTTPException(status_code=400, detail="File JSON không hợp lệ.")
+        if request.headers.get("content-type", "").lower().startswith("text/csv"):
+            map_data = parse_map_from_csv(raw.decode("utf-8-sig"))
+        else:
+            map_data = json.loads(raw)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=f"File sơ đồ không hợp lệ: {exc}") from exc
     valid, errors = validate_indoor_map(map_data)
     if not valid:
         raise HTTPException(status_code=422, detail=errors)
@@ -939,31 +947,6 @@ async def upload_indoor_map(request: Request) -> Dict[str, Any]:
     payload = _get_indoor_minimap_payload()
     await _broadcast_websocket(dashboard_feed_sockets, {"type": "INDOOR_MAP", "data": payload})
     return payload
-
-
-@app.post("/api/v1/map/move")
-async def move_indoor_map_demo(request: Request) -> Dict[str, Any]:
-    """Manual direction control for testing when no phone motion sensor is available."""
-    global _phone_map_pose
-    require_current_user(request)
-    body = await request.json()
-    heading = body.get("heading_deg")
-    if isinstance(heading, bool) or not isinstance(heading, (float, int)) or not math.isfinite(heading):
-        raise HTTPException(status_code=422, detail="Hướng đi không hợp lệ.")
-    info = _get_indoor_minimap_payload()
-    if not info.get("available"):
-        raise HTTPException(status_code=409, detail=info["message"])
-    if _phone_map_pose is None:
-        initial = info["initial_position_m"]
-        _phone_map_pose = (float(initial[0]), float(initial[1]))
-    map_data = json.loads(Path(pipeline.localizer.map_path).read_text(encoding="utf-8"))
-    _phone_map_pose, collision = advance_pose(map_data, _phone_map_pose, 1, heading, stride_m=0.35)
-    result = {"position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate", "heading_deg": heading},
-              "collision": collision, "message": "Va chạm: " + collision if collision else "Di chuyển thử trên sơ đồ"}
-    await _broadcast_websocket(dashboard_feed_sockets, {"type": "INDOOR_POSITION", "data": result})
-    if collision:
-        await _broadcast_phone_dashboard({"type": "MAP_COLLISION", "label": collision})
-    return result
 
 
 @app.post("/api/v1/alerts/{event_id}/ack")
@@ -1890,7 +1873,7 @@ async def _phone_ai_worker_loop() -> None:
                 arr = np.frombuffer(b, dtype=np.uint8)
                 img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                 if img is None:
-                    return None, None, None
+                    return None, None
                 ai_r = unified_ai.process_frame_auto(img, forced_mode=mode if mode != "auto" else None)
                 ai_r["frame_width"] = int(img.shape[1])
                 ai_r["frame_height"] = int(img.shape[0])
@@ -1902,9 +1885,9 @@ async def _phone_ai_worker_loop() -> None:
                         target,
                         precomputed_obstacles=raw_obs if mode == "auto" else None,
                     )
-                return ai_r, search_r, None
+                return ai_r, search_r
 
-            ai_res, search_res, indoor_position = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target)
+            ai_res, search_res = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target)
             if (
                 not ai_res
                 or len(phone_stream_sockets) == 0
@@ -1925,9 +1908,6 @@ async def _phone_ai_worker_loop() -> None:
 
             ai_payload = json.dumps({"type": "AI_DETECTION", "data": ai_res}, ensure_ascii=False)
             await _broadcast_websocket(dashboard_feed_sockets, ai_payload)
-            if indoor_position is not None and _phone_camera_active:
-                position_message = {"type": "INDOOR_POSITION", "data": indoor_position}
-                await _broadcast_websocket(dashboard_feed_sockets, position_message)
 
             if valid_search and search_res:
                 s_payload = json.dumps(
@@ -2114,13 +2094,13 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                             delta = max(0, min(3, count - _phone_map_steps)) if _phone_map_steps is not None else 0
                             _phone_map_steps = count
                             collision = None
-                            if delta:
-                                map_data = json.loads(Path(pipeline.localizer.map_path).read_text(encoding="utf-8"))
-                                heading = float((parsed.get("orientation") or {}).get("heading") or 0)
-                                if math.isfinite(heading):
-                                    _phone_map_pose, collision = advance_pose(map_data, _phone_map_pose, delta, heading)
-                            heading = float((parsed.get("orientation") or {}).get("heading") or 0)
-                            if math.isfinite(heading):
+                            orientation = parsed.get("orientation")
+                            heading = orientation.get("heading") if isinstance(orientation, dict) else None
+                            if type(heading) in (int, float) and 0 <= heading < 360:
+                                if delta:
+                                    _phone_map_pose, collision = advance_pose(
+                                        pipeline.localizer.map_data, _phone_map_pose, delta, heading
+                                    )
                                 await _broadcast_websocket(dashboard_feed_sockets, {
                                     "type": "INDOOR_POSITION", "data": {
                                         "position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate", "heading_deg": heading},

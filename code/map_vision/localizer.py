@@ -38,6 +38,7 @@ class IndoorLandmarkLocalizer:
 
     def __init__(self, reference_map_path: str):
         self.map_path = Path(reference_map_path)
+        self.map_data: Dict[str, Any] = {}
         self.landmarks: Dict[str, Tuple[float, float]] = {}
         self.room_bounds: Optional[Tuple[float, float]] = None
         self.map_valid: bool = False
@@ -59,6 +60,8 @@ class IndoorLandmarkLocalizer:
         self.map_valid, self.map_errors = validate_indoor_map(data)
         if not isinstance(data, dict):
             return
+        if self.map_valid:
+            self.map_data = data
 
         room_size = data.get("room_size_m")
         if isinstance(room_size, dict):

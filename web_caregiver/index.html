@@ -342,16 +342,12 @@
             </div>
           </div>
           <div class="floorplan-controls" aria-label="Điều khiển sơ đồ nhà">
-            <label class="btn btn-secondary btn-sm" for="indoorMapFile">Nạp sơ đồ JSON</label>
-            <input id="indoorMapFile" type="file" accept=".json,application/json" hidden />
-            <a class="btn btn-secondary btn-sm" href="/api/v1/map/template" download>Tải file mẫu</a>
+            <label class="btn btn-secondary btn-sm" for="indoorMapFile">Nạp sơ đồ JSON/CSV</label>
+            <input id="indoorMapFile" type="file" accept=".json,.csv,application/json,text/csv" hidden />
+            <a class="btn btn-secondary btn-sm" href="/api/v1/map/template" download>Tải JSON mẫu</a>
+            <a class="btn btn-secondary btn-sm" href="/api/v1/map/template.csv" download>Tải CSV mẫu</a>
+            <a class="btn btn-secondary btn-sm" href="/map_guide.html" target="_blank" rel="noopener">Hướng dẫn chỉnh sơ đồ</a>
             <span id="indoorMapUploadStatus">Tường liền: vật cản · nét đứt: lối mở · hình vàng: nội thất</span>
-            <div class="floorplan-directions" aria-label="Thử di chuyển icon người">
-              <button type="button" data-map-heading="0" aria-label="Đi lên phía Bắc">↑</button>
-              <button type="button" data-map-heading="270" aria-label="Đi sang trái">←</button>
-              <button type="button" data-map-heading="180" aria-label="Đi xuống phía Nam">↓</button>
-              <button type="button" data-map-heading="90" aria-label="Đi sang phải">→</button>
-            </div>
           </div>
         </article>
 
@@ -482,7 +478,7 @@
     </section>
   </main>
 
-  <script src="./phone_feed.js?v=20261129-floorplan-v2"></script>
+  <script src="./phone_feed.js?v=20261129-floorplan-v3"></script>
   <script src="./app.js?v=20261128-housemap"></script>
 </body>
 

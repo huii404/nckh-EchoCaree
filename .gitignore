@@ -180,6 +180,9 @@ tests/*
 !tests/README.md
 !tests/camera_benchmark_template.csv
 !tests/camera_benchmark_report.md
+!tests/phan_tich_fps_camera.md
+!tests/camera_minimap_lab.md
+!tests/camera_live_bench.md
 !tests/error/
 tests/error/*
 !tests/error/note.txt

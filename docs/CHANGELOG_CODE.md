@@ -1,5 +1,17 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
+- **[Codex] | 2026-11-29:** Dashboard hiện mốc khởi đầu khi mất vị trí minimap, ẩn mũi tên khi thiếu hướng và hủy animation cũ khi đổi sơ đồ. Worker camera bỏ nhánh vị trí luôn rỗng. Cập nhật backlog kiểm thử.
+
+- **[Codex] | 2026-11-29:** Dọn hai script thử camera/minimap, giữ kết quả đo, bỏ lượt vẽ HUD trước khi JPEG mới tải xong và cập nhật backlog kiểm thử.
+
+- **[Codex] | 2026-11-29:** Cache JSON sơ đồ đã kiểm tra, giữ lưới SVG khi marker dịch chuyển, dùng hướng la bàn tuyệt đối cho minimap và chỉ đổi kích thước canvas JPEG khi cần.
+
+- **[Codex] | 2026-11-29:** Thêm mô phỏng hàng đợi camera và kiểm tra hướng bắc trong `tests/camera_minimap_lab.py`, kèm đề xuất thay đổi trong `tests/camera_minimap_lab.md`.
+
+- **[Codex] | 2026-11-29:** Tắt bíp/TTS trên dashboard PC trong `web_caregiver/phone_feed.js`, bỏ dispatcher âm thanh không dùng trong `web_caregiver/app.js`; xóa nút và endpoint di chuyển thử map. Thêm CSV mẫu có khung cột, parser/validation và endpoint tải/nạp CSV trong `code/map_vision/map_converter.py`, `code/api/server.py`, `configs/indoor_map_floorplan_sample.csv`; thêm hướng dẫn `web_caregiver/map_guide.html`, cập nhật UI, README. Thay icon người bằng marker định hướng SVG gọn. Bổ sung giải thích FPS camera/YOLO, cách đo vào `tests/phan_tich_fps_camera.md`. Chưa đo thiết bị thật.
+
+- **[Codex] | 2026-11-29:** Sửa `tools/start_web.ps1` để mặc định nạp `configs/indoor_map_floorplan_sample.json` đang tồn tại, cảnh báo map mẫu chỉ dùng demo; đồng bộ `README.md`. Thêm phân tích FPS từ `tests/error/note2.txt` vào `tests/phan_tich_fps_camera.md`, liên kết từ `tests/README.md` và cho phép theo dõi file qua `.gitignore`. Chưa đo FPS trên thiết bị thật.
+
 - **[Codex] | 2026-11-29:** Theo phản hồi từ ảnh kiểm tra, gỡ minimap khỏi trang camera phone và chỉ giữ ở preview dashboard; không gửi map/position events về phone để giảm render/socket work. Tối ưu localization: trước khi gọi depth model, lọc ba mốc map duy nhất; giới hạn 1 lượt/1,5 giây; bỏ backdrop blur khỏi minimap; giữ kích thước canvas HUD nếu viewport không đổi để không cấp phát lại backing buffer từng frame. Khi map thật chưa có, đổi empty state thành nhãn ngắn dễ đọc. Chưa có map JSON đo thật nên chưa thể kiểm tra vị trí chấm; chưa đo FPS trên điện thoại.
 
 - **[Codex] | 2026-11-29:** Khôi phục minimap tròn mờ trên preview Camera AI của dashboard và camera phone; map kéo theo vị trí, hiển thị mốc tĩnh và cuộn khi phòng vượt vùng nhìn. Nối metadata `INDOOR_MAP` và `INDOOR_POSITION` qua `/ws/dashboard_feed`/`/ws/phone_stream`, tính vị trí theo map được cấu hình, depth metric và ít nhất 3 mốc với confidence medium/high; marker bị ẩn khi dữ liệu/map không đạt điều kiện. Không dùng map sample/GPS ngoài trời. Đồng bộ README, `docs/DANH_SACH_TINH_NANG.md`, `tests/README.md`, báo cáo FPS, tài liệu giao thức, sơ đồ 05 và tài liệu kỹ thuật. Chưa kiểm thử trình duyệt/độ chính xác thực; mặc định `configs/indoor_map.json` chưa tồn tại nên cần map đo thật qua `ECHOCARE_INDOOR_MAP` để có map/chấm.

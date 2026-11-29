@@ -1,1 +1,0 @@
-run_id,frame_id,device_model,os_version,browser_version,camera_resolution,mode,lighting,network,ground_truth_labels,predicted_labels,true_positives,false_positives,false_negatives,latency_ms,camera_fps,model_switch,notes

@@ -32,7 +32,7 @@ Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an to�
 
 > **Minimap nhà trên camera:** Dashboard phủ sơ đồ JSON gồm kích thước nhà, các đoạn tường liền/đứt và chấm vị trí khởi đầu. Bước chân cùng hướng điện thoại đẩy chấm, kiểm tra va chạm với tường và phát cảnh báo; camera/YOLO xử lý vật trong ảnh riêng. Map test là tọa độ tổng hợp nhưng chạy đúng logic như map thật. Vị trí chỉ ước lượng từ bước chân nên sai số tích lũy; cần hiệu chuẩn và đo thử thiết bị trước khi dùng thực tế. Preview camera được giới hạn nhịp và bỏ frame cũ khi kênh bận.
 
-Sơ đồ có thể nạp trực tiếp từ file JSON mẫu trên tab Camera AI, gồm tường và nội thất hình chữ nhật/tròn. Icon người quay theo hướng điện thoại hoặc nút thử hướng; khi toàn bộ sơ đồ vừa khung, icon chạy trên sơ đồ đứng yên; sơ đồ lớn thì khung nhìn cuộn theo icon với chuyển động mượt. Nét đứt có thể đánh dấu cửa/lối mở `collidable: false`.
+Sơ đồ có thể nạp từ JSON hoặc biểu mẫu CSV trên tab Camera AI, gồm tường và nội thất hình chữ nhật/tròn. Marker quay theo hướng điện thoại; đã bỏ nút thử hướng. Sơ đồ lớn cuộn theo marker với chuyển động mượt. Nét đứt có thể đánh dấu cửa/lối mở `collidable: false`. Dashboard PC chỉ hiện cảnh báo bằng hình/chữ; âm thanh hướng dẫn ở điện thoại.
 
 ## 2. Đặc tả Các Phân hệ Chức năng Cốt lõi & Bộ não Điều phối
 

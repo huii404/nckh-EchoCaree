@@ -904,104 +904,11 @@ document.getElementById("refreshBtn")?.addEventListener("click", () => {
 });
 document.getElementById("btnReloadLogs")?.addEventListener("click", fetchRecentLogs);
 document.getElementById("btnSosCancel")?.addEventListener("click", () => {
-  ttsDispatcher.cancel();
   sendAction("/api/v1/sos/cancel");
 });
 document.getElementById("btnSosEscalate")?.addEventListener("click", () =>
   sendAction("/api/v1/sos/escalate", { force: true })
 );
-
-// --- Smart Speech Dispatcher ---
-class SmartSpeechDispatcher {
-  constructor() {
-    this.lastSpokenText = "";
-    this.lastSpokenTime = 0;
-    this.cooldownMs = 3500;
-    this.activeAudio = null;
-    this.isSpeaking = false;
-  }
-
-  async speak(text, priority = "info") {
-    if (!text || typeof window === "undefined") return;
-    const clean = String(text).trim();
-    if (!clean) return;
-
-    const now = Date.now();
-    const isCritical = priority === "critical" || priority === "danger";
-
-    if (!isCritical && clean === this.lastSpokenText && now - this.lastSpokenTime < this.cooldownMs) {
-      return;
-    }
-
-    if (isCritical) {
-      this.cancel();
-    } else if (this.isSpeaking) {
-      return;
-    }
-
-    this.lastSpokenText = clean;
-    this.lastSpokenTime = now;
-    this.isSpeaking = true;
-
-    try {
-      const ttsUrl = `${API_BASE}/api/v1/tts?text=${encodeURIComponent(clean)}`;
-      const audio = new Audio(ttsUrl);
-      this.activeAudio = audio;
-      audio.onended = () => {
-        this.isSpeaking = false;
-        if (this.activeAudio === audio) this.activeAudio = null;
-      };
-      audio.onerror = () => {
-        this.isSpeaking = false;
-        if (this.activeAudio === audio) this.activeAudio = null;
-        this._fallbackBrowserSpeech(clean, isCritical);
-      };
-      await audio.play();
-    } catch {
-      this.isSpeaking = false;
-      this._fallbackBrowserSpeech(clean, isCritical);
-    }
-  }
-
-  _fallbackBrowserSpeech(clean, isCritical) {
-    if (!("speechSynthesis" in window)) return;
-    try {
-      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
-      const viVoice = voices.find((v) => String(v.lang || "").toLowerCase().startsWith("vi"));
-      if (!viVoice) return;
-      if (isCritical) window.speechSynthesis.cancel();
-      const utt = new SpeechSynthesisUtterance(clean);
-      utt.voice = viVoice;
-      utt.lang = "vi-VN";
-      utt.rate = 1.05;
-      window._activeSpeechUtterance = utt;
-      utt.onend = () => {
-        window._activeSpeechUtterance = null;
-      };
-      window.speechSynthesis.speak(utt);
-    } catch {
-      // Ignore speechSynthesis errors
-    }
-  }
-
-  cancel() {
-    try {
-      if (this.activeAudio) {
-        this.activeAudio.pause();
-        this.activeAudio.currentTime = 0;
-        this.activeAudio = null;
-      }
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
-    } catch {
-      // Ignore cleanup errors
-    }
-    this.isSpeaking = false;
-    this.lastSpokenText = "";
-    this.lastSpokenTime = 0;
-  }
-}
-
-const ttsDispatcher = new SmartSpeechDispatcher();
 
 
 initializePhoneClientQr();

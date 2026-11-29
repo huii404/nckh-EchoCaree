@@ -1,0 +1,8 @@
+kind,label,x,y,x2,y2,width,length,radius,style,thickness,note
+ROOM,Nha mau 2D,,,,,8,6,,,,Sua width va length theo met
+START,Vi tri bat dau,1,1,,,,,,,,Sua x va y theo met
+WALL,Vach phong ngu,4,0,4,2,,,,solid,0.15,Toa do hai dau tuong
+WALL,Cua phong ngu,4,2,4,3,,,,dashed,0.08,Net dut la loi mo
+WALL,Vach phong ngu,4,3,4,6,,,,solid,0.15,
+RECT,Sofa,2,4,,,2,0.8,,,,Do noi that hinh chu nhat
+CIRCLE,Ban,6,4,,,,,0.6,,,Do noi that hinh tron

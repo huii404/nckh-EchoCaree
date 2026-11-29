@@ -4,9 +4,6 @@ let phoneFeedReconnectTimer = null;
 let currentPhoneAiData = null;
 let lastPhoneAiAt = 0;
 let lastPhoneBlobUrl = null;
-let _audioCtx = null;
-let _lastVoiceSpeakAt = 0;
-const _dashTtsAudio = new Audio();
 const _dashboardMiniMapCenter = 120;
 const _dashboardMiniMapNs = "http://www.w3.org/2000/svg";
 let dashboardIndoorMap = null;
@@ -14,15 +11,13 @@ let dashboardIndoorPosition = null;
 let dashboardIndoorPositionAt = 0;
 let dashboardMiniMapRaf = null;
 let dashboardPhoneCameraActive = false;
-let dashboardIndoorHeading = 0;
-let dashboardMapMoveBusy = false;
+let dashboardIndoorHeading = null;
 
 function createMiniMapSvgElement(name, attrs = {}) {
   const node = document.createElementNS(_dashboardMiniMapNs, name);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
   return node;
 }
-
 document.getElementById("indoorMapFile")?.addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   if (!file) return;
@@ -30,8 +25,9 @@ document.getElementById("indoorMapFile")?.addEventListener("change", async (even
   try {
     if (file.size > 256 * 1024) throw new Error("File vượt quá 256 KB.");
     const body = await file.text();
-    JSON.parse(body);
-    const response = await fetch("/api/v1/map/upload", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    const isCsv = file.name.toLowerCase().endsWith(".csv");
+    if (!isCsv) JSON.parse(body);
+    const response = await fetch("/api/v1/map/upload", { method: "POST", headers: { "Content-Type": isCsv ? "text/csv; charset=utf-8" : "application/json" }, body });
     const result = await response.json();
     if (!response.ok) throw new Error(Array.isArray(result.detail) ? result.detail.join("; ") : result.detail || "Không nạp được sơ đồ.");
     renderDashboardIndoorMap(result);
@@ -43,24 +39,6 @@ document.getElementById("indoorMapFile")?.addEventListener("change", async (even
   }
 });
 
-document.querySelectorAll("[data-map-heading]").forEach((button) => button.addEventListener("click", async () => {
-  if (dashboardMapMoveBusy) return;
-  dashboardMapMoveBusy = true;
-  try {
-    const response = await fetch("/api/v1/map/move", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ heading_deg: Number(button.dataset.mapHeading) }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Không di chuyển được.");
-    updateDashboardIndoorPosition(result);
-  } catch (error) {
-    setDashboardMiniMapStatus(error.message);
-  } finally {
-    dashboardMapMoveBusy = false;
-  }
-}));
-
 function setDashboardMiniMapStatus(text) {
   const status = document.getElementById("dashboardIndoorMiniMapStatus");
   const map = document.getElementById("dashboardIndoorMiniMap");
@@ -71,11 +49,13 @@ function setDashboardMiniMapStatus(text) {
 }
 
 function renderDashboardIndoorMap(data) {
+  if (dashboardMiniMapRaf !== null) cancelAnimationFrame(dashboardMiniMapRaf);
+  dashboardMiniMapRaf = null;
   const layer = document.getElementById("dashboardIndoorMiniMapLayer");
   dashboardIndoorMap = data?.available && data.bounds_m ? data : null;
   dashboardIndoorPosition = null;
   dashboardIndoorPositionAt = 0;
-  dashboardIndoorHeading = 0;
+  dashboardIndoorHeading = null;
   if (layer) layer.replaceChildren();
   if (!dashboardIndoorMap) {
     const title = document.getElementById("dashboardIndoorMiniMapTitle");
@@ -95,6 +75,14 @@ function renderDashboardIndoorMap(data) {
     fill: "rgba(56, 189, 248, 0.08)", stroke: "rgba(186, 230, 253, 0.9)", "stroke-width": 1.8,
   });
   const grid = createMiniMapSvgElement("g", { stroke: "rgba(148, 163, 184, 0.22)", "stroke-width": 0.7, fill: "none" });
+  const gridScale = 208 / Math.max(0.1, Math.min(Math.max(width, length), 6));
+  const gridStep = Math.max(1, Math.ceil(Math.max(width, length) / 120));
+  for (let x = 0; x <= width; x += gridStep) {
+    grid.append(createMiniMapSvgElement("line", { x1: x * gridScale, y1: 0, x2: x * gridScale, y2: -length * gridScale }));
+  }
+  for (let y = 0; y <= length; y += gridStep) {
+    grid.append(createMiniMapSvgElement("line", { x1: 0, y1: -y * gridScale, x2: width * gridScale, y2: -y * gridScale }));
+  }
   layer.append(room, grid);
   for (const [index, landmark] of (data.landmarks || []).entries()) {
     const marker = createMiniMapSvgElement("circle", {
@@ -137,12 +125,9 @@ function renderDashboardIndoorMap(data) {
     layer.append(line);
   }
   const player = createMiniMapSvgElement("g", { id: "dashboardIndoorMiniMapPlayer", display: "none" });
-  player.append(createMiniMapSvgElement("path", {
-    d: "M 0 -21 L -12 -34 A 22 22 0 0 1 12 -34 Z", fill: "rgba(56,189,248,.24)", stroke: "rgba(125,211,252,.45)", "stroke-width": 1,
-  }));
-  player.append(createMiniMapSvgElement("circle", { cx: 0, cy: -4, r: 4, fill: "#fff7ed", stroke: "#f97316", "stroke-width": 1.5 }));
-  player.append(createMiniMapSvgElement("path", { d: "M 0 1 L 0 11 M 0 3 L -7 8 M 0 3 L 7 8 M 0 11 L -5 18 M 0 11 L 5 18", fill: "none", stroke: "#fff7ed", "stroke-width": 3.5, "stroke-linecap": "round", "stroke-linejoin": "round" }));
-  player.append(createMiniMapSvgElement("path", { d: "M 0 -29 L -5 -22 L 5 -22 Z", fill: "#fb923c" }));
+  player.append(createMiniMapSvgElement("circle", { r: 11, fill: "#0f172a", stroke: "#7dd3fc", "stroke-width": 2 }));
+  player.append(createMiniMapSvgElement("path", { d: "M 0 -8 L -4 1 L 0 -1 L 4 1 Z", fill: "#fbbf24", "data-heading-arrow": "" }));
+  player.append(createMiniMapSvgElement("circle", { cy: 2, r: 3.5, fill: "#f8fafc" }));
   layer.append(player);
   const title = document.getElementById("dashboardIndoorMiniMapTitle");
   if (title) {
@@ -180,9 +165,7 @@ function drawDashboardIndoorMap() {
   }
   const grid = layer.querySelector("g");
   if (grid) {
-    grid.replaceChildren();
-    for (let x = 0; x <= width; x += 1) grid.append(createMiniMapSvgElement("line", { x1: px(x), y1: py(0), x2: px(x), y2: py(length) }));
-    for (let y = 0; y <= length; y += 1) grid.append(createMiniMapSvgElement("line", { x1: px(0), y1: py(y), x2: px(width), y2: py(y) }));
+    grid.setAttribute("transform", `translate(${px(0)} ${py(0)})`);
   }
   for (const marker of layer.querySelectorAll("circle[data-index]")) {
     const landmark = dashboardIndoorMap.landmarks?.[Number(marker.dataset.index)];
@@ -224,7 +207,8 @@ function drawDashboardIndoorMap() {
   const player = layer.querySelector("#dashboardIndoorMiniMapPlayer");
   if (player) {
     if (pos) {
-      player.setAttribute("transform", `translate(${px(pos.x_m)} ${py(pos.y_m)}) rotate(${dashboardIndoorHeading})`);
+      player.setAttribute("transform", `translate(${px(pos.x_m)} ${py(pos.y_m)}) rotate(${dashboardIndoorHeading ?? 0})`);
+      player.querySelector("[data-heading-arrow]").setAttribute("visibility", dashboardIndoorHeading === null ? "hidden" : "visible");
       player.setAttribute("display", "inline");
     } else {
       player.setAttribute("display", "none");
@@ -248,9 +232,17 @@ function updateDashboardIndoorPosition(data) {
     }
     if (dashboardMiniMapRaf) cancelAnimationFrame(dashboardMiniMapRaf);
     dashboardMiniMapRaf = null;
-    dashboardIndoorPosition = null;
+    const initial = dashboardIndoorMap.initial_position_m;
+    const width = Number(dashboardIndoorMap.bounds_m.width);
+    const length = Number(dashboardIndoorMap.bounds_m.length);
+    dashboardIndoorPosition = Array.isArray(initial) && initial.length === 2
+      && initial.every(Number.isFinite) && initial[0] >= 0 && initial[0] <= width
+      && initial[1] >= 0 && initial[1] <= length
+      ? { x_m: initial[0], y_m: initial[1] } : null;
+    dashboardIndoorHeading = null;
+    dashboardIndoorPositionAt = 0;
     drawDashboardIndoorMap();
-    setDashboardMiniMapStatus(message);
+    setDashboardMiniMapStatus(dashboardIndoorPosition ? "Mốc khởi đầu · chưa có vị trí trực tiếp" : message);
     return;
   }
   const x = Number(pos.x_m);
@@ -258,13 +250,11 @@ function updateDashboardIndoorPosition(data) {
   const width = Number(dashboardIndoorMap.bounds_m.width);
   const length = Number(dashboardIndoorMap.bounds_m.length);
   if (![x, y].every(Number.isFinite) || x < 0 || y < 0 || x > width || y > length) {
-    dashboardIndoorPosition = null;
-    drawDashboardIndoorMap();
-    setDashboardMiniMapStatus("Vị trí ngoài phạm vi bản đồ; đang xác minh lại");
+    updateDashboardIndoorPosition({ message: "Vị trí ngoài phạm vi bản đồ" });
     return;
   }
   const target = { x_m: x, y_m: y };
-  if (Number.isFinite(Number(pos.heading_deg))) dashboardIndoorHeading = Number(pos.heading_deg);
+  dashboardIndoorHeading = Number.isFinite(pos.heading_deg) ? pos.heading_deg : null;
   dashboardIndoorPositionAt = performance.now();
   if (dashboardMiniMapRaf) cancelAnimationFrame(dashboardMiniMapRaf);
   if (!dashboardIndoorPosition || (Math.abs(dashboardIndoorPosition.x_m - x) < 0.001 && Math.abs(dashboardIndoorPosition.y_m - y) < 0.001)) {
@@ -361,7 +351,6 @@ function connectPhoneDashboardFeed() {
       if (lastPhoneBlobUrl) URL.revokeObjectURL(lastPhoneBlobUrl);
       lastPhoneBlobUrl = URL.createObjectURL(event.data);
       if (liveFeed) liveFeed.src = lastPhoneBlobUrl;
-      drawPhoneAiHud();
       return;
     }
 
@@ -496,10 +485,6 @@ function renderPhoneAiResult(aiData) {
       : cnt ? `Phát hiện ${cnt} đối tượng` : "Không phát hiện vật thể";
     statusBadge.className = aiData.danger_proximity ? "badge badge-danger" : cnt ? "badge badge-safe" : "badge badge-neutral";
   }
-  if (aiData.danger_proximity) {
-    playProximityBeep();
-    speakVoiceVi(aiData.primary_announcement);
-  }
 }
 
 function mapPhoneBoxToCanvas(box, imageEl, canvasWidth, canvasHeight) {
@@ -595,39 +580,4 @@ function drawPhoneAiHud() {
     hudCtx.fillStyle = "#ffffff";
     hudCtx.fillText(fullLabel, bx1 + 5, tagY - 4);
   });
-}
-
-function playProximityBeep() {
-  try {
-    if (!_audioCtx) _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (_audioCtx.state === "suspended") _audioCtx.resume();
-    const osc = _audioCtx.createOscillator();
-    const gain = _audioCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(920, _audioCtx.currentTime);
-    gain.gain.setValueAtTime(0.35, _audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, _audioCtx.currentTime + 0.16);
-    osc.connect(gain);
-    gain.connect(_audioCtx.destination);
-    osc.start();
-    osc.stop(_audioCtx.currentTime + 0.16);
-  } catch {}
-}
-
-async function speakVoiceVi(text) {
-  if (!text) return;
-  const now = performance.now();
-  if (now - _lastVoiceSpeakAt < 2800) return;
-  _lastVoiceSpeakAt = now;
-  try {
-    const res = await fetch(`/api/v1/tts?text=${encodeURIComponent(text)}`);
-    if (res.ok && res.status === 200) {
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      _dashTtsAudio.pause();
-      _dashTtsAudio.src = url;
-      _dashTtsAudio.onended = () => URL.revokeObjectURL(url);
-      await _dashTtsAudio.play();
-    }
-  } catch {}
 }

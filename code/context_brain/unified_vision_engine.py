@@ -872,7 +872,12 @@ class UnifiedVisionEngine:
         """Tìm kiếm đồ vật bằng giọng nói có Pinning đối tượng & Anchor hướng dẫn khi mất dấu."""
         t0 = time.perf_counter()
         q = (target_query or "").lower().strip()
-        q = re.sub(r"^(?:(?:tìm|kiếm|xem|hỏi)\s+|ở đâu\s+|cho tôi\s+)+", "", q).strip()
+        q = re.sub(
+            r"^(?:(?:echo\s*(?:care|ơi)?|trợ\s*lý\s*(?:ơi)?|tìm\s*kiếm|tìm\s*giúp|tìm\s*giùm|tìm\s*cho\s*(?:tôi|mình)|tìm|kiếm\s*giúp|kiếm\s*giùm|kiếm|xem|hỏi|chỉ\s*đường\s*tới|dẫn\s*đường\s*tới|có\s*thấy)\s+|cái\s+|chiếc\s+)+",
+            "",
+            q,
+        ).strip()
+        q = re.sub(r"\s+(?:ở\s*đâu(?:\s*rồi)?|đâu\s*rồi|giúp\s*tôi|cho\s*tôi|với|nhé|nha|không)$", "", q).strip()
 
         if q != self._last_search_query:
             self._last_search_query = q
@@ -882,7 +887,7 @@ class UnifiedVisionEngine:
         h, w = frame_bgr.shape[:2]
         found_item = None
 
-        if any(k in q for k in ("tiền", "money", "vnd")):
+        if any(k in q for k in ("tiền", "tờ tiền", "tiền mặt", "money", "vnd")):
             curr = self.detect_currency(frame_bgr, is_forced=True)
             if curr:
                 found_item = {
@@ -892,7 +897,7 @@ class UnifiedVisionEngine:
                     "confidence": curr["confidence"],
                     "distance_m": self._estimate_bbox_distance_m(curr["bbox"], h, ref_h_m=0.08),
                 }
-        elif any(k in q for k in ("thuốc", "vỉ", "med")):
+        elif any(k in q for k in ("thuốc", "vỉ thuốc", "hộp thuốc", "viên thuốc", "vỉ", "med")):
             med = self.detect_medicine(frame_bgr, is_forced=True)
             if med:
                 found_item = {
@@ -910,12 +915,19 @@ class UnifiedVisionEngine:
                 obstacles = self.detect_person_and_obstacles(frame_bgr, conf_threshold=0.26)
 
             keyword_map = [
-                (("laptop", "máy tính"), ["laptop", "computer keyboard", "computer mouse", "computer monitor"]),
+                (("laptop", "máy tính xách tay", "máy tính"), ["laptop", "computer keyboard", "computer mouse", "computer monitor"]),
+                (("điện thoại", "phone", "di động", "máy điện thoại"), ["mobile phone", "cell phone", "telephone"]),
+                (("màn hình", "tivi", "ti vi", "tv"), ["computer monitor", "tv", "television"]),
                 (("chuột",), ["computer mouse", "mouse"]),
                 (("bàn phím",), ["computer keyboard", "keyboard"]),
-                (("bút", "viết"), ["pen", "pencil", "office supplies"]),
-                (("cốc", "ly", "nước"), ["cup", "mug", "coffee cup", "bottle"]),
-                (("ghế",), ["chair"]),
+                (("bút", "viết", "cây bút"), ["pen", "pencil", "office supplies"]),
+                (("sách", "quyển sách", "cuốn sách", "vở"), ["book"]),
+                (("kính", "mắt kính", "kính mắt"), ["glasses", "sunglasses"]),
+                (("chìa khóa", "khóa"), ["key", "keys"]),
+                (("túi", "ba lô", "balo", "cặp"), ["backpack", "handbag", "bag", "suitcase"]),
+                (("chai nước", "bình nước", "chai", "cốc", "ly", "nước"), ["bottle", "water bottle", "cup", "mug", "coffee cup"]),
+                (("ghế",), ["chair", "couch", "sofa"]),
+                (("giường",), ["bed"]),
                 (("bàn",), ["desk", "table", "coffee table", "dining table"]),
                 (("cửa",), ["door"]),
                 (("người",), ["person", "man", "woman", "human face"]),

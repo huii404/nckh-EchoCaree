@@ -2,8 +2,7 @@
 
 > **Dự án:** `nckh-EchoCaree` — Hệ thống Hỗ trợ Đời sống & Lối sống An toàn cho Người Khiếm thị  
 > **Phân hệ:** Nhận diện Tài chính Tiền tệ VNĐ (`code/vnd_currency/`, `models/vnd_currency_yolo.pt`)  
-> **Thời gian thực hiện:** Tháng 11/2026  
-> **Người thực hiện:** Nhóm Nghiên cứu Khoa học `nckh-EchoCaree`
+> **Thời gian ghi nhận trong repo:** Tháng 11/2026
 
 ---
 
@@ -19,8 +18,8 @@ Trong các phiên bản thử nghiệm ban đầu, hệ thống sử dụng mạ
 Tự xây dựng tập dữ liệu và huấn luyện mô hình **Object Detection chuyên biệt dựa trên kiến trúc YOLOv8 Nano (`yolov8n`)**:
 1. Xác định chính xác tọa độ Bounding Box của tờ tiền trong khung hình.
 2. Nhận diện chính xác 9 mệnh giá tiền giấy và polymer lưu hành tại Việt Nam (`1k`, `2k`, `5k`, `10k`, `20k`, `50k`, `100k`, `200k`, `500k`).
-3. Triệt tiêu hoàn toàn lỗi nhận nhầm mặt bàn/mặt sàn (Background Bias).
-4. Đảm bảo tốc độ phản hồi thời gian thực (~20ms trên CPU) để người khiếm thị quét tiền không bị trễ.
+3. Giảm nhầm nền; mức cải thiện cần đánh giá theo tập test.
+4. Đo tốc độ trên thiết bị triển khai; số offline không đại diện độ trễ camera end-to-end.
 
 ---
 
@@ -28,7 +27,7 @@ Tự xây dựng tập dữ liệu và huấn luyện mô hình **Object Detecti
 
 * **Vị trí lưu trữ dữ liệu:** `train_data/raw/vnd_currency_yolo/`
 * **File cấu hình:** `train_data/raw/vnd_currency_yolo/data.yaml`
-* **Quy mô tập dữ liệu:** **12.022 ảnh** được gán nhãn Bounding Box chuẩn định dạng YOLO.
+* **Quy mô lịch sử theo báo cáo cũ:** **12.022 ảnh**. Dataset đã được dọn; con số này không mô tả dữ liệu còn trong repo hiện tại.
 * **Đặc tính dữ liệu:**
   - Chụp ở nhiều góc nghiêng, khoảng cách khác nhau (từ 15cm đến 1m).
   - Đa dạng điều kiện ánh sáng (ngược sáng, ánh sáng vàng, bóng râm, thiếu sáng).
@@ -50,10 +49,10 @@ Quy trình huấn luyện được thực thi độc lập và tự động hóa
 | **Kiến trúc mô hình gốc** | `yolov8n.pt` (Nano) | Kích thước siêu nhẹ (~6.2 MB), tốc độ suy luận nhanh nhất dòng YOLOv8. |
 | **Kích thước ảnh đầu vào (`imgsz`)** | $416 \times 416$ | Cân bằng hoàn hảo giữa độ nét chi tiết hoa văn tiền và tốc độ xử lý CPU. |
 | **Kích thước Batch (`batch`)** | 16 | Tối ưu hóa bộ nhớ RAM và độ ổn định của gradient descent. |
-| **Optimizer** | `auto` (AdamW) | Tự động thích ứng tốc độ học theo từng tầng trọng số. |
+| **Optimizer** | `auto` | Được Ultralytics lựa chọn; không suy ra tên optimizer thực tế nếu thiếu log run đầy đủ. |
 | **Tăng cường dữ liệu (Augmentation)** | Mosaic, HSV Jitter, Flip | Tăng khả năng nhận diện tiền trong điều kiện ánh sáng yếu và góc chụp méo. |
-| **Patience** | 8 | Early stopping chống overfitting nếu loss không giảm. |
-| **Môi trường huấn luyện** | CPU đa luồng (`workers=4`) | Đảm bảo tính tái lập (reproducibility) ngay cả trên máy không có GPU rời. |
+| **Patience** | 8 (cấu hình) | Run lưu trong repo có 1 epoch; không đủ để kết luận hội tụ hay early stopping. |
+| **Môi trường huấn luyện** | CPU, `workers=4` theo args.yaml | Ghi cấu hình run; không đảm bảo tái lập khi dữ liệu/môi trường đã thay đổi. |
 
 ---
 
@@ -67,7 +66,7 @@ Quy trình huấn luyện được thực thi độc lập và tự động hóa
 | **Precision (B)** | **39.93%** | Hạn chế báo sai ở ngưỡng mặc định thấp. |
 | **$\text{mAP}_{50}$** | **51.13%** | Khả năng phát hiện đúng vật thể ở ngưỡng IoU 0.5 đạt trên 51%. |
 | **$\text{mAP}_{50-95}$** | **43.70%** | Khả năng định vị Bounding Box chuẩn xác ở dải IoU khắt khe đạt 43.7%. |
-| **Tốc độ suy luận thực tế** | **~20.6 ms/ảnh** | Đạt trên 45 FPS trên CPU, hoàn toàn đáp ứng thời gian thực cho camera điện thoại. |
+| **Tốc độ suy luận thực tế** | Không đo trong `results.csv` | Benchmark offline 2026-11-29 ghi 24,694 ms/ảnh; không gồm capture, JPEG, WebSocket, render hoặc TTS điện thoại. |
 
 ### 4.2. Đồ thị Quá Trình Huấn Luyện (Loss & Metrics)
 Đồ thị biểu diễn sự hội tụ của hàm mất mát (Box Loss, Cls Loss, DFL Loss) và sự tăng trưởng của các chỉ số mAP:
@@ -83,7 +82,7 @@ Ma trận nhầm lẫn là bằng chứng khoa học chứng minh khả năng ph
 | :---: | :---: |
 | ![Confusion Matrix](./images/confusion_matrix.png) | ![Confusion Matrix Normalized](./images/confusion_matrix_normalized.png) |
 
-> **Phân tích quan trọng:** Cặp tiền **20.000đ** (xanh lơ) và **500.000đ** (xanh lơ sẫm) thường là "cơn ác mộng" của các thuật toán nhận diện màu sắc truyền thống. Ma trận nhầm lẫn chuẩn hóa cho thấy mô hình YOLOv8n tự train đã phân tách rõ rệt hai lớp này nhờ học được các đặc trưng viền cạnh và họa tiết Bác Hồ / Chùa Cầu riêng biệt.
+> Ma trận cho thấy các nhầm lẫn theo lớp trong run lịch sử. Chưa có phân tích mẫu lỗi để kết luận vì sao mô hình phân biệt từng cặp mệnh giá.
 
 ---
 
@@ -123,13 +122,13 @@ Dưới đây là hình ảnh đối chiếu trực tiếp giữa nhãn thực t
 ## 5. Sản Phẩm Đầu Ra & Triển Khai Thực Tế
 
 1. **Trọng số xuất xưởng:**
-   - File trọng số tối ưu nhất được sinh ra tại: `runs/currency/vnd_currency_run/weights/best.pt`.
-   - Được đóng gói và triển khai trực tiếp vào hệ thống tại: **`models/vnd_currency_yolo.pt`** (Kích thước: **6.47 MB**).
+   - Checkpoint lịch sử hiện có: **`models/vnd_currency_yolo.pt`** (khoảng **6.47 MB**).
+   - Đường dẫn run `runs/currency/vnd_currency_run/weights/best.pt` không được giả định còn tồn tại.
 2. **Tích hợp vào Bộ máy Thị giác Hợp nhất (`UnifiedVisionEngine`):**
    - File `code/context_brain/unified_vision_engine.py` tự động nạp `models/vnd_currency_yolo.pt` trong hàm `_init_currency_model()`.
-   - Hàm `detect_currency()` sử dụng mô hình này để quét trực tiếp bounding box tờ tiền, sau đó tính cự ly khoảng cách theo công thức Pinhole Bounding Box Height và đọc mệnh giá to rõ qua giọng nói tiếng Việt cho người khiếm thị.
+   - `detect_currency()` dùng detector khi cấu hình và weights khả dụng. Khoảng cách từ kích thước box là ước lượng; giọng đọc và độ trễ cần xác minh trên thiết bị.
 3. **Ứng dụng thực tiễn:**
-   - Phục vụ tính năng **Ví tiền cộng dồn (`Wallet Total Mode`)**: Người khiếm thị đưa lần lượt các tờ tiền qua camera để hệ thống cộng dồn tổng số tiền khi mua sắm hoặc đếm tiền thừa nhận lại.
+   - Không tìm thấy luồng cộng dồn ví tiền trong code hiện hành; không mô tả đây là tính năng đã triển khai.
 
 ---
-*Tài liệu này được biên soạn kèm toàn bộ hiện vật ảnh, đồ thị gốc trích xuất từ đợt chạy huấn luyện, dùng làm minh chứng khoa học chính thức cho đề tài NCKH.*
+*Đây là hiện vật của run lịch sử, không phải xác nhận độc lập. Đối chiếu nguồn dữ liệu và benchmark trước khi dùng làm minh chứng chính thức.*

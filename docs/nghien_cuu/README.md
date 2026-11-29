@@ -1,36 +1,19 @@
-# TỔNG QUAN CÁC CÔNG TRÌNH NGHIÊN CỨU & HUẤN LUYỆN MÔ HÌNH AI
-## Dự án: `nckh-EchoCaree` — Hệ thống Y tế & Đời sống cho Người Khiếm thị
+# Hồ sơ nghiên cứu mô hình
 
-> Thư mục này lưu trữ toàn bộ tài liệu nghiên cứu, hiện vật thực nghiệm, biểu đồ đánh giá (Loss, mAP, Confusion Matrix) và minh chứng khoa học cho các mô hình AI tự huấn luyện trong dự án.
+Thư mục này lưu báo cáo và hiện vật nghiên cứu có trong repo. Mỗi chỉ số cần gắn với nguồn dữ liệu, checkpoint, tập đánh giá và cấu hình chạy; ảnh minh họa huấn luyện không tự chứng minh độ chính xác triển khai.
 
----
+## Mô hình tiền VNĐ
 
-## Danh Mục Các Mô Hình Nghiên Cứu
+- Trọng số hiện lưu: `models/vnd_currency_yolo.pt`.
+- Báo cáo và hiện vật lịch sử: [model_tien/README.md](model_tien/README.md), [model_tien/images/](model_tien/images/).
+- Kiểm tra lại số liệu: các chỉ số trong `results.csv` là từ một epoch huấn luyện, không phải benchmark độc lập mới nhất. Kết quả benchmark offline 2026-11-29 được ghi trong [CHANGELOG_CODE.md](../CHANGELOG_CODE.md); cần lưu lại nguồn báo cáo nếu dùng làm minh chứng chính thức.
 
-```
-docs/nghien_cuu/
-├── model_tien/                     # Nghiên cứu mô hình YOLOv8 nhận diện tiền polymer VNĐ
-│   ├── images/                     # Toàn bộ biểu đồ PR curve, Confusion Matrix, batch test
-│   └── README.md                   # Báo cáo minh chứng khoa học chi tiết (ĐÃ HOÀN TẤT)
-└── model_thuoc/                    # Nghiên cứu mô hình phân loại bao bì & vỉ thuốc Việt Nam
-    └── README.md                   # Mục tiêu, phương pháp và tiến độ thực nghiệm
-```
+## Mô hình thuốc
 
----
+- Trọng số hiện lưu: `models/medicine_box_classifier.pth` (kiến trúc `mobile_lite_dw`, ~181 KB, phân loại 6 nhóm thuốc).
+- Benchmark thực nghiệm 2026-11-30 trên tập kiểm định `train_data/raw/medicine_boxes/splits.csv` (`test`, $n=60$): **Accuracy 88.33%**, **Macro Precision 89.16%**, **Macro Recall 88.33%**, **Macro F1 88.00%**, **Latency CPU trung bình 7.058 ms/ảnh** (P95 `7.429 ms/ảnh`). Chi tiết và biểu đồ xem [model_thuoc/README.md](model_thuoc/README.md).
+- Dataset thuốc tải thêm từ Downloads và bộ train gộp đã được xóa ngày 2026-11-30 theo yêu cầu giải phóng dung lượng; các ảnh gốc/tổng hợp của 6 lớp trong `train_data/raw/medicine_boxes/` vẫn được giữ lại để tái kiểm chứng.
 
-### 1. [Mô hình Nhận diện Tiền Polymer Việt Nam (`model_tien/`)](./model_tien/README.md)
-* **Trạng thái:** **Đã hoàn thành huấn luyện & Đã tích hợp thực tế**
-* **Kiến trúc:** YOLOv8 Nano (`yolov8n`) được fine-tune chuyên biệt trên 12.022 ảnh gán nhãn đa góc độ bao phủ 9 mệnh giá tiền VNĐ.
-* **Sản phẩm xuất xưởng:** `models/vnd_currency_yolo.pt` (6.47 MB).
-* **Minh chứng khoa học:** Có đầy đủ bảng chỉ số $\text{mAP}_{50} = 51.13\%$, Recall $= 70.89\%$, đồ thị hội tụ, ma trận nhầm lẫn và ảnh đối chiếu dự đoán trên tập kiểm định trong thư mục [model_tien/images/](./model_tien/images/).
+## Giới hạn
 
----
-
-### 2. [Mô hình Nhận diện Thuốc Y Tế (`model_thuoc/`)](./model_thuoc/README.md)
-* **Trạng thái:** **Đang trong quá trình tổng hợp dữ liệu & thử nghiệm**
-* **Kiến trúc:** Mô hình kiểm tra an toàn Hybrid 3 lớp kết hợp MobileNet/ResNet phân loại vỏ hộp thuốc + PaddleOCR trích xuất tên thuốc/hạn dùng + Thuật toán hình học `BlisterPackDetector`.
-* **Nguồn dữ liệu:** Bộ dữ liệu dược phẩm VAIPE (VinUni) và dữ liệu thuốc mẫu Việt Nam.
-* **Lộ trình:** Sẽ cập nhật đầy đủ đồ thị huấn luyện và ma trận nhầm lẫn ngay khi hoàn tất đợt train quy mô lớn.
-
----
-*Tài liệu được cập nhật tự động theo tiến độ nghiên cứu của nhóm đề tài `nckh-EchoCaree`.*
+Mô hình tiền và thuốc là hai thành phần riêng biệt; chưa có model hợp nhất đang được sử dụng. Các kết quả được lưu trong repo là minh chứng lịch sử, không xác nhận hiệu năng trên camera điện thoại hay an toàn y tế ngoài thực tế.

@@ -542,21 +542,27 @@ def _estimate_phone_indoor_position(
     return {"position": position, "message": message}
 
 
+def _record_sos_escalation(result: Dict[str, Any]) -> None:
+    routed = alert_router.route_alert(
+        caregiver_state["alerts"], alert_type="SOS_ESCALATED",
+        message=f"SMART SOS ĐÃ LEO THANG: {result.get('local_alarm_text')}",
+        severity="CRITICAL", source="sos_engine",
+        is_demo=bool(caregiver_state.get("is_demo_data", True)), notifier=None,
+    )
+    channels = (result.get("dispatched_payload") or {}).get("channels") or {}
+    event = routed.get("event")
+    if event and channels:
+        event["channels"].update(channels)
+    event_logger.log_event("sos_escalation", {
+        "status": result.get("status"), "channels": channels,
+    })
 def build_dashboard_snapshot() -> Dict[str, Any]:
     """Tạo snapshot trạng thái hiện tại để trả REST API hoặc broadcast qua /ws/caregiver."""
     sos_state = pipeline.sos_engine.get_state()
     if sos_state and sos_state.get("status") == "VERIFYING" and sos_state.get("is_expired"):
         escalated = pipeline.escalate_if_expired(force=False)
-        if escalated.get("status") == "ESCALATED":
-            alert_router.route_alert(
-                caregiver_state["alerts"],
-                alert_type="SOS_ESCALATED",
-                message=f"SMART SOS HẾT HẠN XÁC MINH — ĐÃ LEO THANG: {escalated.get('local_alarm_text')}",
-                severity="CRITICAL",
-                source="sos_engine",
-                is_demo=bool(caregiver_state.get("is_demo_data", True)),
-                notifier=None,
-            )
+        if escalated.get("status") == "ESCALATED" and not escalated.get("already_escalated"):
+            _record_sos_escalation(escalated)
             sos_state = pipeline.sos_engine.get_state()
 
     return {
@@ -712,8 +718,26 @@ async def _medication_scheduler_loop() -> None:
 async def _start_background_schedulers() -> None:
     global _phone_ai_worker_task
     asyncio.create_task(_medication_scheduler_loop())
+    asyncio.create_task(_sos_expiry_loop())
     if _phone_ai_worker_task is None:
         _phone_ai_worker_task = asyncio.create_task(_phone_ai_worker_loop())
+
+
+async def _sos_expiry_loop() -> None:
+    while True:
+        try:
+            await asyncio.sleep(0.5)
+            state = pipeline.sos_engine.get_state()
+            if state and state.get("status") == "VERIFYING" and state.get("is_expired"):
+                result = await asyncio.to_thread(pipeline.escalate_if_expired, False)
+                if result.get("status") == "ESCALATED" and not result.get("already_escalated"):
+                    _record_sos_escalation(result)
+                    await broadcast_dashboard_update()
+                    event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            logger.exception("SOS expiry loop failed")
 
 
 async def broadcast_dashboard_update() -> None:
@@ -1433,16 +1457,8 @@ async def trigger_sos(req: SOSTriggerRequest) -> Dict[str, Any]:
 async def escalate_sos(req: Optional[SOSEscalateRequest] = None) -> Dict[str, Any]:
     force = req.force if req is not None else False
     result = pipeline.escalate_if_expired(force=force)
-    if result.get("status") == "ESCALATED":
-        alert_router.route_alert(
-            caregiver_state["alerts"],
-            alert_type="SOS_ESCALATED",
-            message=f"SMART SOS ĐÃ LEO THANG: {result.get('local_alarm_text')}",
-            severity="CRITICAL",
-            source="sos_engine",
-            is_demo=bool(caregiver_state.get("is_demo_data", True)),
-            notifier=None,
-        )
+    if result.get("status") == "ESCALATED" and not result.get("already_escalated"):
+        _record_sos_escalation(result)
     await broadcast_dashboard_update()
     event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
     return result
@@ -1910,11 +1926,14 @@ async def _phone_ai_worker_loop() -> None:
             await _broadcast_websocket(dashboard_feed_sockets, ai_payload)
 
             if valid_search and search_res:
+                search_target = _active_search_target
+                if search_res.get("arrived"):
+                    _set_search_target(None)
                 s_payload = json.dumps(
                     {
-                        "type": "OBJECT_FOUND" if search_res["status"] == "FOUND" else "SEARCH_STATUS",
+                        "type": "OBJECT_FOUND" if search_res["status"] == "FOUND" and not search_res.get("arrived") else "SEARCH_STATUS",
                         "search_id": req_sess_id,
-                        "target": _active_search_target,
+                        "target": search_target,
                         "direction": search_res.get("direction"),
                         "distance": search_res.get("distance_m"),
                         "earcon": search_res.get("earcon"),
@@ -1923,6 +1942,12 @@ async def _phone_ai_worker_loop() -> None:
                     ensure_ascii=False,
                 )
                 await _broadcast_websocket(phone_stream_sockets, s_payload)
+                if search_res.get("arrived"):
+                    await _broadcast_websocket(phone_stream_sockets, json.dumps({
+                        "type": "SEARCH_ARRIVED",
+                        "search_id": req_sess_id,
+                        "target": search_target,
+                    }, ensure_ascii=False))
             elif session_still_valid and not _active_search_target:
                 # 1. Báo Tiền VNĐ về điện thoại ngay khi phát hiện
                 curr_item = ai_res.get("currency_detected") or next(
@@ -2118,12 +2143,25 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                         caregiver_state["is_demo_data"] = False
                         _mark_device_freshness("sensor")
                         accel = parsed.get("accel") or {}
-                        impact_mag = float(parsed.get("impact") or accel.get("mag") or 25.0)
+                        impact_mag = parsed.get("impact", accel.get("mag"))
                         sos_state = _handle_phone_fall_alert(impact_mag)
+                        event_logger.log_event("phone_fall_alert", {
+                            "impact": impact_mag if isinstance(impact_mag, (int, float)) else None,
+                            "accepted": sos_state is not None,
+                        })
+                        await websocket.send_json({
+                            "type": "FALL_ALERT_ACK", "accepted": sos_state is not None,
+                            "status": (sos_state or {}).get("status"),
+                        })
                         if sos_state is not None:
                             await broadcast_dashboard_update()
+                            if sos_state.get("status") == "ESCALATED":
+                                await _broadcast_phone_dashboard({
+                                    "type": "SOS_ESCALATED",
+                                    "text": "Cảnh báo SOS đã được kích hoạt.",
+                                })
                 except Exception:
-                    pass
+                    logger.exception("Phone stream message processing failed")
 
                 if not handled_search:
                     dead = set()

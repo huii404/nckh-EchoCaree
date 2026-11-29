@@ -14,19 +14,18 @@ Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an to�
 > - [03_distance_estimation_flow.md](./docs/diagrams/03_distance_estimation_flow.md): Ước lượng khoảng cách mét & đối chiếu mốc nhà.
 > - [04_training_pipeline.md](./docs/diagrams/04_training_pipeline.md): Quy trình dữ liệu và huấn luyện mô hình.
 > - [05_ui_nguoi_giam_ho_va_ket_noi_dien_thoai.md](./docs/diagrams/05_ui_nguoi_giam_ho_va_ket_noi_dien_thoai.md): Kết nối và giao diện Dashboard Người giám hộ.
-> - [06_pham_vi_demo_30_11.md](./docs/diagrams/06_pham_vi_demo_30_11.md): Phạm vi chốt cứng cho buổi demo 30/11/2026.
-> - [07_context_brain_state_machine.md](./docs/diagrams/07_context_brain_state_machine.md): Máy trạng thái 6 pha & Hàng đợi TTS đa mức ưu tiên.
+> - [06_context_brain_state_machine.md](./docs/diagrams/06_context_brain_state_machine.md): Ghi chú thiết kế context brain; hiện là phác thảo, chưa khớp runtime.
 >
 > Xem chi tiết dữ liệu huấn luyện & nguồn dataset uy tín tại:
 > - [03_du_lieu_va_nguon_train_data.md](./docs/03_du_lieu_va_nguon_train_data.md)
 >
 > **Phạm vi demo dự kiến 30/11/2026:** Tài liệu phạm vi này được lập cho buổi demo đã lên kế hoạch; cần kiểm tra lại luồng thực sự chạy được trước khi tái sử dụng. Lifestyle/PyOD là hướng mở rộng, không mặc định là tính năng đã được đánh giá thực tế.
 
-> **Rà soát hồi quy 27/11/2026:** Bộ test quality, vision/OCR, lifestyle/map/SOS và frontend đạt 35/35; nhóm lớp server/geo độc lập đạt 10 pass và 1 skip do cần build lại DLL C++. Một số ca khởi động HTTP app/worker chưa xác minh vì treo trong sandbox. Chi tiết tại [báo cáo rà soát](./tests/bao_cao_ra_soat.md).
+> **Rà soát hồi quy 27/11/2026:** Nhật ký cũ ghi 35/35 ở một số nhóm và 10 pass/1 skip ở nhóm server/geo; file báo cáo được dẫn không có trong checkout hiện tại. Xem số này là kết quả lịch sử, chưa tái kiểm chứng.
 
 > **Kết nối điện thoại:** Tab Camera AI của dashboard hiển thị mã QR để mở `/phone` trên điện thoại cùng mạng Wi-Fi, giảm thao tác nhập địa chỉ thủ công. Ảnh QR tải từ QuickChart; URL luôn có dạng chữ làm đường dự phòng.
 
-> **Camera iPhone qua LAN:** Trình duyệt chỉ cho phép `getUserMedia` trong secure context (HTTPS hoặc localhost trên cùng thiết bị). Mở URL LAN bằng HTTP sẽ bị chặn; trang phone giờ hiện hướng dẫn thay vì lỗi truy cập thuộc tính `undefined`.
+> **Camera điện thoại qua LAN:** `getUserMedia` cần secure context (HTTPS hoặc localhost trên chính thiết bị). URL LAN dùng HTTP có thể bị chặn; kiểm tra trên trình duyệt đích.
 
 > **Mode & vị trí:** Phone chỉ chạy mode tự động và gửi `SET_MODE: auto` khi WebSocket kết nối. GPS dùng `watchPosition` tự động sau khi người dùng cấp quyền, gửi lại tọa độ mới nhất khi socket reconnect. Geolocation trên web cũng cần HTTPS/localhost. Dùng `tools/start_phone_tunnel.ps1` để mở URL HTTPS tạm qua `tools/cloudflared.exe`; script hỏi xác nhận `PUBLIC`, tự dừng tunnel bằng Ctrl+C và cảnh báo Quick Tunnel công khai ứng dụng cho bất kỳ ai có URL.
 
@@ -59,3 +58,7 @@ Chi tiết đánh giá & file `README.md` gốc xem tại [REVIEW_TONG_HOP_CORE_
 | `DepthAnything/Depth-Anything-V2` | 9.1k \| **Apache-2.0** | Đo khoảng cách mét vùng lõi vật cản trong nhà (`code/map_vision/depth_estimator.py`). |
 | `SYSTRAN/faster-whisper` | 26.8k \| **MIT** | Nhận diện giọng nói tiếng Việt (STT) & bắt lệnh SOS offline (`code/voice_io/stt_engine.py`). |
 | `yzhao062/pyod` | 10.0k \| **BSD-2-Clause** | Mô hình học không giám sát phân tích bất thường lối sống (`code/lifestyle_tracker/activity_monitor.py`). |
+Ngày 2026-11-30 đã dọn dataset và checkpoint train gộp thử nghiệm để giải phóng dung lượng. Pipeline hiện dùng lại hai model tiền và thuốc cũ.
+
+Android phải mở `/phone` qua HTTPS tunnel; QR bị ẩn khi Dashboard mở bằng localhost/HTTP để tránh quét URL không dùng được trên điện thoại. SOS backend có bộ đếm tự leo thang, log/ACK va chạm, và kênh SMTP tùy chọn với trạng thái gửi riêng. Webhook mẫu không còn trỏ vào route POST chưa tồn tại.
+

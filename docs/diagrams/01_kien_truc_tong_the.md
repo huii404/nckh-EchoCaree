@@ -1,8 +1,8 @@
 # Sơ đồ 1: Kiến trúc Tổng thể Hệ thống (Web – App – Python ML – Context Brain)
 
-> Đây là sơ đồ kiến trúc toàn repository bao gồm cả các hướng nghiên cứu mở rộng. 
-> Phạm vi trình diễn ngày 30/11/2026 được lọc riêng tại [Sơ đồ 6](./06_pham_vi_demo_30_11.md); các nhánh Lifestyle/PyOD trong sơ đồ này được xếp vào diện phân hệ mở rộng (hoãn khỏi checklist demo).
-> Trạng thái kiểm thử mã nguồn 27/11/2026: 35/35 quality/vision/lifestyle/frontend; server/geo độc lập 10 pass, 1 native DLL check skip. HTTP app/worker còn vài ca chưa xác minh do sandbox treo. Xem [báo cáo](../../tests/bao_cao_ra_soat.md).
+> Sơ đồ này là kiến trúc mục tiêu lịch sử; các nhánh và tên module chưa chắc còn trong runtime. Đối chiếu `server.py`, `unified_vision_engine.py` và README trước khi dùng như sơ đồ code hiện tại.
+> Phạm vi demo và phần mở rộng cần đối chiếu README hiện hành; tài liệu phạm vi trước đây không có trong checkout.
+> Nhật ký cũ ghi một số kết quả kiểm thử 27/11/2026, nhưng báo cáo được dẫn không tồn tại trong checkout hiện tại; chưa thể tái kiểm chứng từ artefact.
 
 ```mermaid
 flowchart TB
@@ -16,14 +16,14 @@ flowchart TB
 
     subgraph BRAIN_LAYER["2. BỘ NÃO ĐIỀU PHỐI NGỮ CẢNH (Context-Aware Coordinator)"]
         GATE["Fast Scene Gatekeeper<br/>Phân loại đặc trưng ảnh & ý định giọng nói"]
-        SM["Máy Trạng Thái 6 Pha (State Machine)<br/>IDLE | GUIDANCE | MEDICINE | MONEY | DANGER | EMERGENCY_SOS"]
+        SM["Điều phối xử lý theo nhánh<br/>(không phải state machine 6 pha đã xác nhận)"]
     end
 
     subgraph CORE["3. PYTHON ML & BACKEND CORE (PERMISSIVE LICENSE)"]
-        API_GW["fastapi/fastapi (MIT)<br/>REST & WebSocket API (/ws/camera, /ws/sensors, /ws/caregiver)"]
+        API_GW["FastAPI<br/>REST & WebSocket API; xem route hiện hành trong server.py"]
         VIS["map_vision (Apache-2.0)<br/>MediaPipe + Depth-Anything-V2 + Landmark Localizer"]
-        OCR_MOD["medicine_ocr (Apache-2.0)<br/>PaddleOCR + VietOCR + MobileLiteDW (Lớp 2)"]
-        VND_MOD["vnd_currency<br/>MobileNetV3 + OCR kiểm chứng mệnh giá VNĐ"]
+        OCR_MOD["medicine_ocr<br/>OCR + bộ phân loại ảnh thuốc + kiểm tra theo luật"]
+        VND_MOD["UnifiedVisionEngine<br/>Detector tiền + OCR/logic theo code"]
         STT_MOD["voice_io (MIT)<br/>faster-whisper / PhoWhisper CT2 (int8 CPU)"]
         SOS_MOD["sos_engine<br/>Smart SOS: Đếm ngược 15–30s & Cảnh báo đa tầng"]
         EXT_API["External Vision API Fallback (Gemini Flash)<br/>(Kênh dự phòng khi độ tin cậy local thấp)"]
@@ -31,7 +31,7 @@ flowchart TB
     end
 
     subgraph OUTPUT["4. ĐẦU RA, PHẢN HỒI & GIÁM SÁT HAI CHIỀU"]
-        TTS_Q["Priority Audio Queue (voice_io)<br/>Hàng đợi đa mức ưu tiên:<br/>1. EMERGENCY (Preemption ngắt lời tức thì)<br/>2. OBSTACLE (Bíp/Rung d < 1.0m)<br/>3. INFO (Đọc kết quả thuốc/tiền, cooldown 3s)"]
+        TTS_Q["Audio phản hồi trên client<br/>TTS / âm báo / rung theo từng luồng; chưa có hàng đợi ưu tiên chung được xác nhận"]
         CARE_DASH["Caregiver Web Dashboard (web_caregiver/)<br/>Telemetry HUD realtime (State, FPS, Latency),<br/>Banner SOS leo thang, Tab Thuốc/Tiền/Camera, phân biệt Live vs Demo"]
     end
 
@@ -44,12 +44,12 @@ flowchart TB
     MP --> SOS_MOD
     LS -.-> LIFE_MOD
 
-    %% Bộ não điều phối
+    %% Điều phối hiện hành theo API/worker, sơ đồ không tuyên bố máy trạng thái 6 pha
     GATE --> SM
-    SM -->|"Trạng thái GUIDANCE / DANGER"| VIS
-    SM -->|"Trạng thái MEDICINE"| OCR_MOD
-    SM -->|"Trạng thái MONEY"| VND_MOD
-    SM -->|"Trạng thái EMERGENCY_SOS"| SOS_MOD
+    SM --> VIS
+    SM --> OCR_MOD
+    SM --> VND_MOD
+    SM --> SOS_MOD
 
     %% Xử lý Core & Fallback
     OCR_MOD -.->|"Độ tin cậy thấp / cần xác thực"| EXT_API
@@ -70,6 +70,6 @@ flowchart TB
 ```
 
 ## Ghi chú Kiến trúc
-- **Trung tâm điều phối:** `Context-Aware Brain State Machine` là hạt nhân quyết định việc kích hoạt pipeline thị giác nào, tránh chạy đồng thời nhiều model nặng gây nghẽn phần cứng.
-- **Cơ chế an toàn:** Hàng đợi âm thanh `Priority Audio Queue` đảm bảo các cảnh báo vật cản gần (<1.0m) và lệnh SOS lập tức ngắt lời các câu thông báo thường.
-- **Phân định phạm vi:** Các phân hệ theo dõi lối sống dài hạn (`PyOD`) và luồng cảm biến điện thoại được giữ trong mã nguồn nhưng hoãn khỏi kịch bản demo 30/11 để tập trung nguồn lực.
+- **Điều phối:** `UnifiedVisionEngine` và các handler API/worker hiện có thực hiện các nhánh nhận diện. Sơ đồ này không tuyên bố có state machine 6 pha.
+- **Cơ chế an toàn:** Cần đánh giá từng luồng âm thanh/TTS trong code và trên thiết bị; sơ đồ này không khẳng định có priority queue hoặc preemption toàn cục.
+- **Phân định phạm vi:** Kiểm tra runtime và README để biết nhánh nào đang hoạt động; không suy ra trạng thái chỉ từ sơ đồ kiến trúc lịch sử.

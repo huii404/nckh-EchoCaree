@@ -6,6 +6,20 @@ function initializePhoneClientQr() {
   if (!qr || !address) return;
 
   const phoneUrl = new URL("/phone", window.location.href);
+  if (["localhost", "127.0.0.1", "::1"].includes(phoneUrl.hostname)) {
+    qr.hidden = true;
+    qr.style.display = "none";
+    address.textContent = "Địa chỉ này chỉ dùng trên máy tính. Chạy tools/start_web.ps1 và mở Dashboard bằng link HTTPS được in ra để quét QR trên Android.";
+    return;
+  }
+  if (phoneUrl.protocol !== "https:") {
+    qr.hidden = true;
+    qr.style.display = "none";
+    address.textContent = "Camera Android cần HTTPS. Chạy tools/start_web.ps1 rồi mở Dashboard bằng link HTTPS.";
+    return;
+  }
+  qr.hidden = false;
+  qr.style.display = "";
   address.textContent = phoneUrl.href;
   const qrUrl = new URL("https://quickchart.io/qr");
   qrUrl.searchParams.set("text", phoneUrl.href);

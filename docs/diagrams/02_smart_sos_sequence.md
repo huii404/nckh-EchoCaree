@@ -1,6 +1,6 @@
 # Sơ đồ 2: Luồng Smart SOS Đa tầng & Xác minh 15–30 Giây (Mermaid Sequence)
 
-> Đây là luồng kiến trúc đầy đủ. Với demo 30/11, chỉ trình bày trigger voice/nút hoặc kịch bản đã kiểm thử; các trigger Lifestyle và các hình thức gọi điện/chuyển tiếp chưa được xác nhận là tích hợp thực tế nằm ngoài phạm vi demo. Xem [Sơ đồ phạm vi demo](./06_pham_vi_demo_30_11.md).
+> Đây là sơ đồ kiến trúc tham khảo. Dùng code `server.py`, `smart_sos.py`, `alert_router.py` và `notifier.py` làm nguồn sự thật; không xem mọi nhánh minh họa là đã tích hợp.
 
 ```mermaid
 sequenceDiagram
@@ -8,8 +8,7 @@ sequenceDiagram
     participant App as App / Cảm biến Điện thoại
     participant SOS as Smart SOS Engine (Python)
     participant User as Người khiếm thị
-    participant Fam1 as Người thân Ưu tiên 1
-    participant Fam2 as Người thân Ưu tiên 2
+    participant Fam1 as Liên hệ khẩn cấp có email
     participant Around as Người xung quanh
 
     App->>SOS: Kích hoạt: Té ngã (gia tốc điện thoại) / Từ khóa SOS / Quá giờ thức dậy bất thường
@@ -22,11 +21,10 @@ sequenceDiagram
     else Hết 15–30 giây không phản hồi
         par Cảnh báo tại chỗ
             SOS->>Around: Phát còi báo động lớn + Đọc to Hồ sơ y tế số (Nhóm máu, bệnh nền, dị ứng)
-        and Leo thang người thân (Tầng 1)
-            SOS->>Fam1: Gửi GPS + Trạng thái sự cố + Hồ sơ y tế số + Gọi khẩn cấp
-        end
-        opt Người thân 1 không tiếp nhận sau thời gian chờ
-            SOS->>Fam2: Leo thang gửi toàn bộ thông tin cấp cứu sang Người thân Ưu tiên 2
+        and Gửi thông báo nếu đã cấu hình
+            SOS->>Fam1: SMTP: sự cố + GPS + tóm tắt y tế
         end
     end
 ```
+
+Backend tự kiểm tra hết hạn xác minh ngay cả khi Dashboard không mở. Email chỉ gửi khi `SOS_EMAIL_ENABLED=true`, `ECHOCAREE_ENV=local`, cấu hình SMTP hợp lệ và hồ sơ có liên hệ email; webhook là kênh riêng nếu URL nhận POST được cấu hình. Chưa có gọi điện hay leo thang nhiều tầng tự động.

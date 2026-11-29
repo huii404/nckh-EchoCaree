@@ -1,4 +1,9 @@
-"""Demo floor-plan dead reckoning and collision checks, independent of camera detections."""
+"""Demo floor-plan dead reckoning and collision checks, independent of camera detections.
+
+The device compass heading is used as the direction of each detected step. This
+assumes the phone is carried aligned with the travel direction; it does not
+estimate a user's body heading or intent and can drift when the phone is rotated.
+"""
 
 import math
 

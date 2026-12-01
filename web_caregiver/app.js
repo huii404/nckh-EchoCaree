@@ -9,13 +9,13 @@ function initializePhoneClientQr() {
   if (["localhost", "127.0.0.1", "::1"].includes(phoneUrl.hostname)) {
     qr.hidden = true;
     qr.style.display = "none";
-    address.textContent = "Địa chỉ này chỉ dùng trên máy tính. Chạy tools/start_web.ps1 và mở Dashboard bằng link HTTPS được in ra để quét QR trên Android.";
+    address.textContent = "Địa chỉ này chỉ dùng trên máy tính. Chạy tools/start_web.ps1 và mở Dashboard bằng link HTTPS được in ra để kết nối cảm biến điện thoại.";
     return;
   }
   if (phoneUrl.protocol !== "https:") {
     qr.hidden = true;
     qr.style.display = "none";
-    address.textContent = "Camera Android cần HTTPS. Chạy tools/start_web.ps1 rồi mở Dashboard bằng link HTTPS.";
+    address.textContent = "Cảm biến chuyển động trên điện thoại cần HTTPS. Chạy tools/start_web.ps1 rồi mở Dashboard bằng link HTTPS.";
     return;
   }
   qr.hidden = false;
@@ -36,6 +36,7 @@ let lastNearbyLookupKey = "";
 let lastNearbyLookupAt = 0;
 const NEARBY_LOOKUP_MIN_INTERVAL_MS = 60_000;
 let currentUser = null;
+let registrationAvailable = false;
 let recentWsLogs = [];
 let isBackendConnected = false;
 let sosPollInterval = null;
@@ -131,6 +132,7 @@ function showAuthError(msg) {
 }
 
 function switchAuthMode(mode) {
+  if (mode === "register" && !registrationAvailable) mode = "login";
   const isReg = mode === "register";
   document.getElementById("tabBtnLogin")?.classList.toggle("active", !isReg);
   document.getElementById("tabBtnRegister")?.classList.toggle("active", isReg);
@@ -158,11 +160,21 @@ async function checkAuthSession() {
   } catch {
     currentUser = null;
   }
+  try {
+    const registrationRes = await fetch(`${API_BASE}/api/v1/auth/registration-status`, { credentials: "include" });
+    const registration = registrationRes.ok ? await registrationRes.json() : { available: false };
+    registrationAvailable = registration.available === true;
+  } catch {
+    registrationAvailable = false;
+  }
+  const registerTab = document.getElementById("tabBtnRegister");
+  if (registerTab) registerTab.hidden = !registrationAvailable;
+  switchAuthMode(registrationAvailable && !currentUser ? "register" : "login");
   updateAuthUI();
   if (currentUser) {
     await fetchDashboard();
     connectCaregiverWebSocket();
-    connectPhoneDashboardFeed();
+    connectDashboardFeed();
   }
 }
 
@@ -189,7 +201,7 @@ document.getElementById("loginForm")?.addEventListener("submit", async (e) => {
     showToast(`Chào mừng ${currentUser.full_name}!`, "safe");
     await fetchDashboard();
     connectCaregiverWebSocket();
-    connectPhoneDashboardFeed();
+    connectDashboardFeed();
   } catch {
     showAuthError("Không kết nối được tới máy chủ FastAPI.");
   }
@@ -226,12 +238,14 @@ document.getElementById("registerForm")?.addEventListener("submit", async (e) =>
       return;
     }
     currentUser = data.user;
+    registrationAvailable = false;
+    document.getElementById("tabBtnRegister")?.setAttribute("hidden", "");
     profileFormDirty = false;
     updateAuthUI();
     showToast("Tạo tài khoản thành công! Đã liên kết thông tin người thân.", "safe");
     await fetchDashboard();
     connectCaregiverWebSocket();
-    connectPhoneDashboardFeed();
+    connectDashboardFeed();
   } catch {
     showAuthError("Không kết nối được tới máy chủ FastAPI.");
   }
@@ -246,7 +260,9 @@ document.getElementById("btnLogout")?.addEventListener("click", async () => {
   currentUser = null;
   currentState = null;
   profileFormDirty = false;
-  disconnectPhoneDashboardFeed();
+  window.stopDashboardCamera?.();
+  window.stopDashboardMicrophone?.();
+  disconnectDashboardFeed();
   if (wsReconnectTimer) {
     clearTimeout(wsReconnectTimer);
     wsReconnectTimer = null;
@@ -277,6 +293,7 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     if (btn.dataset.tab === "camera" && window.performance?.clearResourceTimings) {
       window.performance.clearResourceTimings();
     }
+    if (btn.dataset.tab === "camera") window.startDashboardCamera?.();
   });
 });
 
@@ -394,7 +411,24 @@ function renderAll() {
   renderCaregiverProfile();
   renderMedicineSection();
   renderAlerts();
+  renderSensorSummary();
   renderCameraSafetyState();
+}
+
+function renderSensorSummary() {
+  if (!currentState) return;
+  const stepsEl = document.getElementById("dispSteps");
+  const cadenceEl = document.getElementById("dispCadence");
+  const accelEl = document.getElementById("dispAccel");
+  const fallEl = document.getElementById("dispFallState");
+  const steps = Number(currentState.step_counter?.total_steps ?? currentState.latest_lifestyle?.steps ?? 0);
+  if (stepsEl && Number.isFinite(steps)) stepsEl.textContent = String(steps);
+  if (cadenceEl) cadenceEl.textContent = currentState.latest_lifestyle?.source === "phone_sensor" ? "Đang nhận từ điện thoại" : "Đang chờ điện thoại";
+  const sensor = currentState.latest_sensor;
+  if (!sensor) return;
+  const magnitude = Number(sensor.magnitude_ms2);
+  if (accelEl && Number.isFinite(magnitude)) accelEl.textContent = `${magnitude.toFixed(2)} m/s²`;
+  if (fallEl) fallEl.textContent = `x: ${Number(sensor.ax).toFixed(2)} · y: ${Number(sensor.ay).toFixed(2)} · z: ${Number(sensor.az).toFixed(2)} m/s²`;
 }
 
 function renderKPIs() {

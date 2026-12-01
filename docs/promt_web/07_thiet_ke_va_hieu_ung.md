@@ -1,13 +1,12 @@
 # Prompt 07 — Thiết kế hình ảnh và motion brief
 
-Thiết kế lại giao diện EchoCaree dựa trên code hiện hành. Giữ kiến trúc FastAPI/WebSocket, 5 tab caregiver, trang `/phone`, các trạng thái quyền thiết bị, tìm vật thể bằng tiếng nói, HUD camera, map trong nhà, SOS và hồ sơ thuốc. Đọc Prompt 00–06 để biết ranh giới logic.
+Thiết kế lại giao diện EchoCaree dựa trên code hiện hành. Giữ kiến trúc FastAPI/WebSocket, 4 tab caregiver hiện có, trang `/phone` chỉ có bước chân và gia tốc, camera PC/tìm kiếm giọng nói tiếng Việt/HUD ở dashboard, SOS và hồ sơ thuốc. Không thêm minimap hoặc nạp map vào UI. Đọc Prompt 00–06 để biết ranh giới logic.
 
 ## Mục tiêu hình ảnh
 
 - Giao diện hỗ trợ tiếp cận: độ tương phản tốt, chữ tiếng Việt rõ, thứ bậc ưu tiên cảnh báo dễ nhận biết.
 - Tổng quan thể hiện sức khỏe kết nối và độ mới dữ liệu trước KPI.
 - Camera AI có vùng video rõ, HUD không che chủ thể và mục tiêu chạm lớn.
-- Map là thành phần phụ trợ, không được trình bày như định vị chính xác.
 - SOS nổi bật nhưng không gây hoảng loạn; trạng thái bằng chữ + biểu tượng + màu.
 - Mobile ưu tiên một cột, dùng được khi phóng to và khi có screen reader.
 

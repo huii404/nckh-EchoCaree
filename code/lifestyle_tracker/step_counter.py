@@ -16,6 +16,7 @@ from typing import Dict, Any, List, Optional, Tuple
 
 GRAVITY_MS2 = 9.80665
 VALID_UNITS = {"m/s2", "g"}
+MAX_SENSOR_AXIS_VALUE = 1000.0  # m/s²; rejects corrupted/hostile values before downstream math.
 
 
 def _parse_finite_float(value: Any, field_name: str) -> Tuple[Optional[float], Optional[str]]:
@@ -45,6 +46,8 @@ def validate_sensor_payload(payload: Any) -> Tuple[Optional[Dict[str, Any]], Opt
         val, err = _parse_finite_float(payload[axis], axis)
         if err:
             return None, err
+        if val is None or abs(val) > MAX_SENSOR_AXIS_VALUE:
+            return None, f"Trường '{axis}' vượt giới hạn vật lý cho phép."
         clean[axis] = val
 
     raw_unit = payload.get("unit", "m/s2")

@@ -175,4 +175,5 @@ Bo_50_Cau_Hoi_Kiem_Thu_Du_An_Khiem_Thi.docx
 *.swp
 *.swo
 tests/*
+!tests/NGHIEN_CUU_RUT_GON_KIEN_TRUC.md
 

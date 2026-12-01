@@ -468,7 +468,7 @@
           <span>1. Mục tiêu &amp; Kiến trúc tổng thể</span>
           <span>5. Benchmark Mô hình Tiền VNĐ</span>
           <span>2. Web Mobile &amp; Giọng nói chủ động</span>
-          <span>6. Minimap 2D, Cảm biến &amp; Smart SOS</span>
+          <span>6. Cảm biến &amp; Smart SOS</span>
           <span>3. Dashboard Caregiver &amp; API Backend</span>
           <span>7. Chuẩn Chuyển động &amp; Tiếp cận (A11y)</span>
           <span>4. Benchmark Mô hình Thuốc (30/11/2026)</span>
@@ -506,7 +506,7 @@
 
         <rect x="206" y="16" width="168" height="86" rx="10" fill="#fff" stroke="#0d9488" stroke-width="2"/>
         <text x="290" y="42" text-anchor="middle" font-size="12" font-weight="700" fill="#0b192c">2. FastAPI Server</text>
-        <text x="290" y="60" text-anchor="middle" font-size="10" fill="#475569">/ws/phone_stream</text>
+        <text x="290" y="60" text-anchor="middle" font-size="10" fill="#475569">/ws/dashboard_camera</text>
         <text x="290" y="76" text-anchor="middle" font-size="10" fill="#475569">/ws/dashboard_feed • SQLite</text>
 
         <line x1="374" y1="59" x2="406" y2="59" stroke="#0d9488" stroke-width="2.2" marker-end="url(#arr)"/>
@@ -537,7 +537,7 @@
       <tbody>
         <tr>
           <td><code>code/api/server.py</code></td>
-          <td>Máy chủ FastAPI, Auth SQLite, WebSocket <code>/ws/phone_stream</code> &amp; <code>/ws/dashboard_feed</code>, scheduler nhắc thuốc, SMTP SOS.</td>
+          <td>Máy chủ FastAPI, Auth SQLite, WebSocket <code>/ws/dashboard_camera</code>, <code>/ws/sensors</code> &amp; <code>/ws/dashboard_feed</code>, scheduler nhắc thuốc, SMTP SOS.</td>
           <td><span class="badge b-ok">Hoạt động</span> 1 phone mỗi process.</td>
         </tr>
         <tr>
@@ -552,7 +552,7 @@
         </tr>
         <tr>
           <td><code>web_caregiver/index.html</code> &amp; <code>app.js</code></td>
-          <td>Dashboard 5 tab cho người giám hộ: Tổng quan, Thuốc &amp; Y tế, Camera AI (Minimap 2D), Nhật ký, Hồ sơ.</td>
+          <td>Dashboard 5 tab cho người giám hộ: Tổng quan, Thuốc &amp; Y tế, Camera AI, Nhật ký, Hồ sơ.</td>
           <td><span class="badge b-ok">Hoạt động</span> Đồng bộ qua WebSocket.</td>
         </tr>
       </tbody>
@@ -603,7 +603,7 @@
         <tr>
           <td><strong>Tìm đồ vật</strong></td>
           <td><code>"Tìm giúp tôi cái laptop"</code>, <code>"Chai nước ở đâu rồi"</code>, <code>"Có thấy tờ tiền không"</code>, <code>"Chỉ đường tới cái ghế"</code></td>
-          <td>Gửi <code>VOICE_SEARCH_OBJECT</code> về server, phát TTS + chỉ hướng Trái/Phải/Thẳng.</td>
+          <td>Tìm vật từ camera PC bằng câu lệnh tiếng Việt; phản hồi TTS đặt giọng <code>vi-VN</code>.</td>
         </tr>
         <tr>
           <td><strong>Hủy tìm kiếm</strong></td>
@@ -640,8 +640,8 @@
         <p class="small">Quản lý lịch uống thuốc, phát nhắc nhở <code>MED_REMINDER</code> về điện thoại đúng giờ và tra cứu cơ sở y tế quanh GPS.</p>
       </div>
       <div class="card">
-        <div class="card-title">3. Camera AI &amp; Map <span class="badge b-info">Minimap</span></div>
-        <p class="small">Xem luồng ảnh từ điện thoại kèm lớp phủ nhận diện AI và Minimap 2D trong nhà khi có file cấu hình map thật.</p>
+        <div class="card-title">3. Camera AI trên dashboard</div>
+        <p class="small">Camera PC hiển thị preview cục bộ, lớp phủ nhận diện AI và điều khiển tìm vật bằng tiếng Việt.</p>
       </div>
     </div>
 
@@ -658,7 +658,7 @@
 
     <h3>Ràng buộc vận hành Backend cần lưu ý</h3>
     <ul>
-      <li><strong>Khóa phiên 1 điện thoại:</strong> <code>/ws/phone_stream</code> dùng asyncio lock cho phép tối đa 1 điện thoại stream mỗi process; thiết bị thứ hai nhận <code>PHONE_REJECTED</code> và tự thử lại sau 5 giây.</li>
+      <li><strong>Khóa phiên camera dashboard:</strong> <code>/ws/dashboard_camera</code> giới hạn một camera dashboard trong mỗi process; thông điệp từ chối dùng mã <code>CAMERA_REJECTED</code>.</li>
       <li><strong>Quick Tunnel HTTPS:</strong> Script <code>tools/start_phone_tunnel.ps1</code> tạo URL HTTPS công khai tạm thời qua Cloudflare Tunnel để điện thoại mở Camera/GPS/Mic; mọi người có link đều truy cập được nếu không bảo vệ thêm.</li>
       <li><strong>Loại bỏ dữ liệu giả:</strong> Các route diễn tập demo đã được tách riêng khỏi luồng live; khi thiếu map thật hoặc thiếu cảm biến, UI hiển thị rõ trạng thái thiếu dữ liệu thay vì điền số giả.</li>
     </ul>
@@ -760,26 +760,26 @@
     </div>
   </section>
 
-  <!-- TRANG 7: MỤC 6 - MINIMAP 2D, CẢM BIẾN & SMART SOS -->
+  <!-- TRANG 7: MỤC 6 - CẢM BIẾN & SMART SOS -->
   <section class="pagebreak reveal">
-    <h2><span class="sec-num">6</span> Minimap 2D, Cảm biến Phần cứng &amp; Smart SOS</h2>
+    <h2><span class="sec-num">6</span> Cảm biến Mobile &amp; Smart SOS</h2>
     <p>
-      Web Mobile thu thập trực tiếp dữ liệu từ phần cứng điện thoại (<code>devicemotion</code>, <code>deviceorientation</code>, <code>Geolocation</code>) và truyền về server ở tần số ~4 Hz để phục vụ theo dõi vận động, định vị tương đối trong nhà và cảnh báo té ngã.
+      Web Mobile chỉ thu thập gia tốc từ <code>devicemotion</code>; bộ đếm bước cục bộ hiển thị trên điện thoại, còn backend xử lý mẫu để cập nhật dashboard và xác minh SOS.
     </p>
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">Đếm bước chân &amp; Minimap 2D <span class="badge b-warn">Dead Reckoning</span></div>
+        <div class="card-title">Cảm biến mobile &amp; bản đồ phòng</div>
         <ul>
-          <li>Bộ lọc EMA động (<code>gravityEma</code>) kết hợp gia tốc tuyến tính để đếm bước chân với ngưỡng xung <code>0.35 m/s²</code> và khoảng nghỉ tối thiểu <code>280 ms</code>.</li>
-          <li>Nạp bản đồ phòng đo thật qua biến môi trường <code>ECHOCARE_INDOOR_MAP</code> (JSON/CSV).</li>
-          <li>Khi chưa đủ mốc chuẩn hoặc map bị cũ, marker vị trí tự động ẩn để tránh hiển thị sai lệch.</li>
+          <li>Mobile chỉ hiển thị số bước cục bộ và gia tốc; backend đếm bước từ mẫu gia tốc để cập nhật dashboard.</li>
+          <li>Dashboard không còn minimap hay giao diện nạp sơ đồ nhà.</li>
+          <li>Localizer/map backend chỉ còn trong pipeline camera độc lập để đánh giá drift.</li>
         </ul>
       </div>
       <div class="card">
         <div class="card-title">Luồng Smart SOS &amp; Email <span class="badge b-info">Xác minh</span></div>
         <ul>
-          <li>Khi tổng gia tốc vượt <code>25.0 m/s²</code>, điện thoại phát cảnh báo giọng nói + rung và gửi <code>FALL_ALERT</code> lên server.</li>
+          <li>Backend phân tích mẫu gia tốc từ mobile và giữ logic phát hiện va đập/bất động để khởi tạo bước xác minh SOS.</li>
           <li>Backend chuyển trạng thái sang đếm ngược xác minh; nếu người dùng không hủy, hệ thống leo thang cảnh báo.</li>
           <li>Email SOS lấy địa chỉ từ danh bạ khẩn cấp, yêu cầu cấu hình SMTP thật và bật <code>SOS_EMAIL_ENABLED=true</code>.</li>
         </ul>
@@ -802,9 +802,9 @@
           <td>Dùng máy trạng thái <code>ARMED → PEAK</code> và thời gian trễ 280 ms.</td>
         </tr>
         <tr>
-          <td><strong>Vị trí trong nhà (2D)</strong></td>
-          <td>Sai số la bàn (heading) + độ dài sải chân tích lũy dần theo quãng đường.</td>
-          <td>Giới hạn bước nhảy mỗi gói tin và hỗ trợ căn chỉnh theo mốc ảnh khi đủ điều kiện.</td>
+          <td><strong>Gia tốc mobile</strong></td>
+          <td>Khác biệt thiết bị, cách cầm và nhiễu chuyển động làm bộ đếm bước có thể sai.</td>
+          <td>Bộ lọc server và bộ đếm bước cục bộ; cần hiệu chỉnh trên thiết bị thật.</td>
         </tr>
         <tr>
           <td><strong>GPS &amp; Cảm biến iOS</strong></td>
@@ -832,7 +832,7 @@
       <strong>3. Thẻ KPI &amp; Tương tác — 140 ms:</strong> Đổi màu viền và đổ bóng nhẹ khi hover/focus; hiển thị vòng <code>focus-visible</code> rõ ràng cho điều hướng bàn phím.
     </div>
     <div class="motion-item">
-      <strong>4. Marker Minimap 2D — 220–350 ms:</strong> Nội suy vị trí có giới hạn, tự hủy animation cũ khi có tọa độ mới và tạm dừng khi tab bị ẩn.
+      <strong>4. Camera HUD:</strong> Canvas chỉ vẽ bounding box của kết quả AI mới nhất lên preview cục bộ.
     </div>
     <div class="motion-item">
       <strong>5. Skeleton Loading:</strong> Chỉ hiển thị trong thời gian chờ request; nếu quá hạn, chuyển ngay sang thông báo lỗi kèm nút thử lại.
@@ -882,11 +882,11 @@
       <tbody>
         <tr>
           <td><strong>Kiểm thử Android HTTPS</strong></td>
-          <td>Test thực địa trên nhiều thiết bị Android/iOS để đo độ ổn định của micro tự động, camera sau, đếm bước chân và gửi Email SOS qua SMTP thật.</td>
+          <td>Test trên nhiều thiết bị để đo độ ổn định cảm biến bước/gia tốc và gửi Email SOS qua SMTP thật.</td>
         </tr>
         <tr>
           <td><strong>Mở rộng Dataset &amp; Model</strong></td>
-          <td>Thu thập thêm ảnh thực tế từ camera điện thoại (đặc biệt các lớp dễ nhầm như Paracetamol vs Metformin) và tách đánh giá định kỳ theo từng checkpoint.</td>
+          <td>Thu thập thêm ảnh thực tế từ camera dashboard PC (đặc biệt các lớp dễ nhầm như Paracetamol vs Metformin) và tách đánh giá định kỳ theo từng checkpoint.</td>
         </tr>
         <tr>
           <td><strong>Đa thiết bị &amp; Bảo mật</strong></td>

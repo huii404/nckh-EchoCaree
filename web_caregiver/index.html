@@ -295,44 +295,30 @@
       </div>
     </section>
 
-        <!-- TAB 3: CAMERA AI TRỰC TIẾP TỪ ĐIỆN THOẠI -->
+        <!-- TAB 3: CAMERA AI TRỰC TIẾP TỪ MÁY TÍNH -->
     <section id="tab-camera" class="tab-panel">
       <div class="cam-grid">
 
-        <!-- Card 1: Camera điện thoại -->
+        <!-- Card 1: Camera máy tính -->
         <article class="card cam-feed">
           <header class="card-header">
             <div>
-              <h2>Camera điện thoại</h2>
-              <p class="card-desc">Luồng hình ảnh và nhận diện vật thể theo thời gian thực</p>
+              <h2>Camera máy tính · AI thời gian thực</h2>
+              <p class="card-desc">Camera, YOLO và phân tích hình ảnh chạy từ dashboard máy tính</p>
             </div>
-            <span id="phoneStatusBadge" class="badge badge-neutral">Đang chờ điện thoại...</span>
+              <span id="cameraClientStatusBadge" class="badge badge-neutral">Camera chưa bật</span>
           </header>
 
           <div class="camera-stage">
-            <img id="liveFeed" class="camera-video" alt="Luồng hình ảnh từ camera điện thoại" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='640' height='480'><rect width='100%25' height='100%25' fill='%23020617'/><text x='50%25' y='50%25' font-family='sans-serif' font-size='16' fill='%2394a3b8' text-anchor='middle'>Đang đợi camera điện thoại...</text></svg>" />
+            <video id="liveFeed" class="camera-video" autoplay playsinline muted aria-label="Hình ảnh camera máy tính"></video>
             <canvas id="hudCanvas" class="camera-overlay"></canvas>
-            <div id="dashboardIndoorMiniMap" class="dashboard-indoor-minimap" role="img" aria-label="Bản đồ trong nhà: đang chờ cấu hình bản đồ thực">
-              <span id="dashboardIndoorMiniMapTitle" class="dashboard-indoor-minimap-title">BẢN ĐỒ TRONG NHÀ</span>
-              <svg id="dashboardIndoorMiniMapSvg" viewBox="0 0 240 240" aria-hidden="true">
-                <defs><clipPath id="dashboardIndoorMiniMapClip"><circle cx="120" cy="120" r="116" /></clipPath></defs>
-                <circle cx="120" cy="120" r="115" fill="rgba(15, 23, 42, 0.34)" stroke="rgba(226, 232, 240, 0.28)" stroke-width="1" />
-                <g id="dashboardIndoorMiniMapLayer" clip-path="url(#dashboardIndoorMiniMapClip)"></g>
-              </svg>
-              <span id="dashboardIndoorMiniMapStatus" class="dashboard-indoor-minimap-status" aria-live="polite">Đang chờ bản đồ thực</span>
-            </div>
           </div>
-          <details class="floorplan-settings">
-            <summary>Cấu hình sơ đồ nhà</summary>
-            <div class="floorplan-controls" aria-label="Điều khiển sơ đồ nhà">
-              <label class="btn btn-secondary btn-sm" for="indoorMapFile">Nạp sơ đồ JSON/CSV</label>
-              <input id="indoorMapFile" type="file" accept=".json,.csv,application/json,text/csv" hidden />
-              <a class="btn btn-secondary btn-sm" href="/api/v1/map/template" download>Tải JSON mẫu</a>
-              <a class="btn btn-secondary btn-sm" href="/api/v1/map/template.csv" download>Tải CSV mẫu</a>
-              <a class="btn btn-secondary btn-sm" href="/map_guide.html" target="_blank" rel="noopener">Hướng dẫn chỉnh sơ đồ</a>
-              <span id="indoorMapUploadStatus">Tường liền: vật cản · nét đứt: lối mở · hình vàng: nội thất</span>
-            </div>
-          </details>
+          <div class="camera-controls">
+            <button id="btnStopCamera" class="btn btn-secondary" type="button">Bật camera</button>
+            <button id="btnToggleMicrophone" class="btn btn-secondary" type="button" aria-pressed="true">Tắt micro</button>
+            <span id="cameraClientStatus" class="card-desc" role="status" aria-live="polite">Camera và micro bật tự động khi mở thẻ này.</span>
+          </div>
+          <div id="dashboardSearchStatus" class="card-desc" role="status" aria-live="polite">Tìm vật đang tắt</div>
         </article>
 
         <!-- Card 3: Cảm biến điện thoại -->
@@ -354,12 +340,7 @@
             <div class="sensor-tile">
               <span class="sensor-label">Gia tốc</span>
               <strong id="dispAccel" class="sensor-value">9.81 m/s²</strong>
-              <span id="dispFallState" class="sensor-sub">An toàn</span>
-            </div>
-            <div class="sensor-tile sensor-tile-wide">
-              <span class="sensor-label">Tư thế</span>
-              <strong id="dispPitch" class="sensor-value">Thẳng đứng (0°)</strong>
-              <span id="dispOrientation" class="sensor-sub">Hướng: 0°</span>
+              <span id="dispFallState" class="sensor-sub">Gia tốc ba trục gần nhất</span>
             </div>
             <div id="sensorSafetyCard" class="sensor-tile sensor-tile-wide sensor-safety-card is-safe" role="status" aria-live="assertive">
               <span class="sensor-label">Trạng thái an toàn</span>
@@ -375,7 +356,7 @@
 
           <div class="phone-connect-card" aria-label="Mã QR kết nối điện thoại">
             <div class="phone-connect-text">
-              <h3>Mở camera điện thoại</h3>
+              <h3>Kết nối điện thoại làm cảm biến phụ</h3>
               <p id="phoneClientAddress" class="phone-client-address"></p>
             </div>
             <img id="phoneClientQr" class="phone-client-qr" alt="Mã QR mở giao diện điện thoại EchoCaree" width="160" height="160" loading="lazy" />
@@ -455,8 +436,9 @@
     </section>
   </main>
 
-  <script src="./phone_feed.js?v=20261201-camera-safety"></script>
-  <script src="./app.js?v=20261201-camera-safety"></script>
+  <script src="./phone_feed.js?v=20261201-pc-camera"></script>
+  <script src="./dashboard_camera.js?v=20261201-camera-voice-auto"></script>
+  <script src="./app.js?v=20261201-pc-camera"></script>
 </body>
 
 </html>

@@ -1,435 +1,55 @@
 <!DOCTYPE html>
 <html lang="vi">
-
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>EchoCare - Thiết Bị Trợ Lực Người Khiếm Thị</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#090d16" />
+  <title>EchoCare · Cảm biến điện thoại</title>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-
-    body {
-      background: #090d16;
-      color: #f1f5f9;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding-bottom: 8px;
-      border-bottom: 1px solid #1e293b;
-    }
-
-    .header h1 {
-      font-size: 1.1rem;
-      color: #f8fafc;
-      font-weight: 700;
-      letter-spacing: 0.5px;
-    }
-
-    .badge {
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 0.75rem;
-      font-weight: 600;
-    }
-
-    .badge-online {
-      background: #1e293b;
-      color: #38bdf8;
-      border: 1px solid #38bdf8;
-    }
-
-    .badge-offline {
-      background: #1e293b;
-      color: #ef4444;
-      border: 1px solid #ef4444;
-    }
-
-    /* Tabs chọn chế độ quét AI */
-    .mode-tabs {
-      display: grid;
-      grid-template-columns: 1fr 1fr 1fr;
-      gap: 6px;
-    }
-
-    .tab-btn {
-      padding: 9px 4px;
-      font-size: 0.78rem;
-      font-weight: 600;
-      background: #131b2e;
-      color: #94a3b8;
-      border: 1px solid #202c42;
-      border-radius: 8px;
-      cursor: pointer;
-      text-align: center;
-      transition: all 0.2s;
-    }
-
-    .tab-btn.active {
-      background: #1e293b;
-      color: #f8fafc;
-      border-color: #38bdf8;
-    }
-
-    .camera-card {
-      background: #000;
-      border-radius: 10px;
-      overflow: hidden;
-      border: 1px solid #202c42;
-      position: relative;
-    }
-
-    video {
-      width: 100%;
-      height: 220px;
-      object-fit: cover;
-      background: #000;
-      display: block;
-    }
-
-    canvas {
-      display: none;
-    }
-
-    .camera-overlay {
-      position: absolute;
-      top: 8px;
-      right: 8px;
-      background: rgba(9, 13, 22, 0.85);
-      padding: 3px 8px;
-      border-radius: 4px;
-      font-size: 0.75rem;
-      color: #94a3b8;
-      border: 1px solid #202c42;
-    }
-
-    .camera-access-notice {
-      padding: 10px 12px;
-      border: 1px solid #f59e0b;
-      border-radius: 8px;
-      background: #451a03;
-      color: #fde68a;
-      font-size: 0.82rem;
-      line-height: 1.4;
-    }
-
-    .btn-main:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
-    }
-
-    .btn-main {
-      padding: 12px;
-      border-radius: 8px;
-      font-size: 0.95rem;
-      font-weight: 700;
-      border: 1px solid #334155;
-      background: #1e293b;
-      color: #f8fafc;
-      cursor: pointer;
-      width: 100%;
-      text-align: center;
-    }
-
-    .btn-main:active {
-      background: #334155;
-    }
-
-    /* Khối Dẫn Hướng & Tìm Kiếm Đồ Vật */
-    .guide-card {
-      background: #131b2e;
-      border-radius: 10px;
-      padding: 12px;
-      border: 1px solid #202c42;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .guide-title {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 0.85rem;
-      font-weight: 700;
-      color: #cbd5e1;
-    }
-
-    .guide-actions {
-      display: flex;
-      gap: 6px;
-    }
-
-    .voice-status-pill {
-      flex: 1;
-      padding: 10px 12px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      background: #0f172a;
-      color: #22c55e;
-      border: 1px solid #334155;
-      border-radius: 8px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .voice-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: #64748b;
-      flex-shrink: 0;
-    }
-
-    .voice-dot.processing {
-      background: #22c55e;
-      box-shadow: 0 0 8px #22c55e;
-    }
-
-    .voice-dot.listening, .voice-dot.speaking {
-      background: #38bdf8;
-    }
-
-    .voice-status-pill.listening, .voice-status-pill.speaking {
-      color: #38bdf8;
-    }
-
-    .voice-status-pill.processing {
-      color: #22c55e;
-    }
-
-    .voice-dot.paused {
-      background: #f59e0b;
-    }
-
-    .voice-dot.error {
-      background: #ef4444;
-    }
-
-    .btn-cancel {
-      padding: 10px 14px;
-      font-size: 0.85rem;
-      font-weight: 600;
-      background: #1e293b;
-      color: #94a3b8;
-      border: 1px solid #334155;
-      border-radius: 8px;
-      cursor: pointer;
-    }
-
-    .guide-display {
-      display: none;
-      background: #090d16;
-      border-radius: 8px;
-      padding: 12px;
-      border: 1px solid #38bdf8;
-      text-align: center;
-    }
-
-    .guide-target {
-      font-size: 0.75rem;
-      color: #94a3b8;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-    }
-
-    .guide-direction {
-      font-size: 1.5rem;
-      font-weight: 800;
-      color: #38bdf8;
-      margin: 4px 0;
-    }
-
-    .guide-distance {
-      font-size: 1rem;
-      font-weight: 600;
-      color: #f8fafc;
-    }
-
-    /* Bảng Cảm Biến */
-    .hud-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-    }
-
-    .hud-box {
-      background: #131b2e;
-      border: 1px solid #202c42;
-      border-radius: 8px;
-      padding: 8px 10px;
-    }
-
-    .hud-title {
-      font-size: 0.7rem;
-      color: #64748b;
-      text-transform: uppercase;
-      font-weight: 600;
-    }
-
-    .hud-val {
-      font-size: 1.15rem;
-      font-weight: 700;
-      color: #f8fafc;
-      margin: 2px 0;
-    }
-
-    .hud-sub {
-      font-size: 0.68rem;
-      color: #94a3b8;
-    }
-
-    .btn-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-    }
-
-    .btn-sub {
-      padding: 9px;
-      font-size: 0.78rem;
-      font-weight: 600;
-      background: #131b2e;
-      color: #94a3b8;
-      border: 1px solid #202c42;
-      border-radius: 8px;
-      cursor: pointer;
-    }
-
-    .log-box {
-      background: #000;
-      border-radius: 8px;
-      padding: 8px;
-      font-size: 0.72rem;
-      font-family: monospace;
-      color: #94a3b8;
-      height: 70px;
-      overflow-y: auto;
-      border: 1px solid #1e293b;
-    }
-
-    .alert-banner {
-      display: none;
-      position: absolute;
-      z-index: 3;
-      left: 8px;
-      bottom: 8px;
-      max-width: calc(100% - 16px);
-      background: #7f1d1d;
-      color: #fee2e2;
-      padding: 6px 10px;
-      border-radius: 999px;
-      text-align: left;
-      font-weight: 700;
-      font-size: 0.76rem;
-      border: 1px solid #ef4444;
-    }
-    .alert-banner::before {
-      content: "";
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      margin-right: 7px;
-      border-radius: 50%;
-      background: #f87171;
-      vertical-align: 1px;
-    }
-
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 18px; min-height: 100vh; background: #090d16; color: #f1f5f9; font: 16px/1.5 system-ui, sans-serif; }
+    main { width: min(100%, 560px); margin: 0 auto; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0 18px; border-bottom:1px solid #263246; }
+    h1 { margin:0; font-size:1.2rem; }
+    .badge { border:1px solid #475569; border-radius:999px; padding:5px 11px; color:#cbd5e1; font-size:.8rem; }
+    .badge.online { border-color:#22c55e; color:#86efac; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:20px; }
+    article { min-height:150px; padding:18px; border:1px solid #263246; border-radius:16px; background:#111a2a; }
+    .label { color:#94a3b8; font-size:.85rem; }
+    .value { display:block; margin:10px 0 4px; font-size:2rem; font-weight:800; font-variant-numeric:tabular-nums; }
+    .detail { color:#94a3b8; font-size:.8rem; }
+    button { width:100%; margin-top:16px; padding:13px 16px; border:0; border-radius:12px; background:#2563eb; color:white; font-size:1rem; font-weight:700; }
+    button:disabled { opacity:.55; }
+    #status { min-height:48px; color:#cbd5e1; }
+    .auth-form { display:grid; gap:12px; margin-top:20px; }
+    input { width:100%; padding:12px; border:1px solid #475569; border-radius:10px; background:#111a2a; color:#f1f5f9; font:inherit; }
+    #authError { color:#fca5a5; min-height:24px; }
+    footer { margin-top:20px; color:#64748b; font-size:.78rem; }
   </style>
 </head>
-
 <body>
-
-  <div class="header">
-    <h1>EchoCare Mobile</h1>
-    <span id="connBadge" class="badge badge-offline">Mất Kết Nối</span>
-  </div>
-
-  <!-- Khung Camera điện thoại -->
-  <div class="camera-card">
-    <video id="phoneVideo" autoplay playsinline muted></video>
-    <canvas id="captureCanvas"></canvas>
-    <div id="fallAlertBanner" class="alert-banner" role="status" aria-live="assertive">
-      Va chạm phát hiện · Đang xác minh SOS
-    </div>
-    <div class="camera-overlay">
-      <span id="streamFps">FPS: 0</span> • <span id="cameraState">Camera Tắt</span>
-    </div>
-  </div>
-  <div id="cameraAccessNotice" class="camera-access-notice" role="status" aria-live="polite" hidden></div>
-    <button id="btnToggleCam" class="btn-main">Bật Camera</button>
-
-  <!-- Khối Dẫn Hướng & Tìm Kiếm Đồ Vật Bằng Giọng Nói Tự Động -->
-  <div class="guide-card">
-    <div class="guide-title">
-      <span>Trợ Lý Giọng Nói & Tìm Đồ Vật</span>
-      <span id="searchBadge" style="font-size:0.75rem; color:#94a3b8;">Sẵn sàng</span>
-    </div>
-
-    <div class="guide-actions">
-      <div id="voiceStatusPill" class="voice-status-pill" role="status" aria-live="polite">
-        <span id="voiceDot" class="voice-dot"></span>
-        <span id="voiceStatusText">Đang khởi động micro tự động...</span>
-      </div>
-      <button id="btnCancelSearch" class="btn-cancel">Hủy</button>
-    </div>
-
-    <!-- Chỉ dẫn điều hướng lớn -->
-    <div id="searchGuideBox" class="guide-display">
-      <div id="searchTargetTitle" class="guide-target">MỤC TIÊU: LAPTOP</div>
-      <div id="searchDirectionArrow" class="guide-direction">ĐI THẲNG</div>
-      <div id="searchGuideDist" class="guide-distance">Hãy lia nhẹ camera để tìm</div>
-    </div>
-  </div>
-
-  <p class="sensor-status-note">Cảm biến và vị trí được cập nhật tự động khi trình duyệt cấp quyền.</p>
-
-  <!-- Bảng Thông Số Cảm Biến Phần Cứng Thật -->
-  <div class="hud-grid">
-    <div class="hud-box">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div class="hud-title">Số bước chân</div>
-        <button id="btnTestStep" style="padding:2px 8px; font-size:0.68rem; background:#1e293b; color:#38bdf8; border:1px solid #334155; border-radius:4px; cursor:pointer;" type="button">+1 Test</button>
-      </div>
-      <div id="valSteps" class="hud-val">0</div>
-      <div id="valCadence" class="hud-sub">Cảm biến: Đang chờ...</div>
-    </div>
-    <div class="hud-box">
-      <div class="hud-title">Gia tốc tổng</div>
-      <div id="valAccel" class="hud-val">9.8 m/s²</div>
-      <div id="valAccelAxes" class="hud-sub">x:0 y:9.8 z:0</div>
-    </div>
-    <div class="hud-box">
-      <div class="hud-title">Góc nghiêng</div>
-      <div id="valOrientation" class="hud-val">0°</div>
-      <div id="valRoll" class="hud-sub">Roll: 0° | Heading: 0°</div>
-    </div>
-    <div class="hud-box">
-      <div class="hud-title">Vị trí GPS</div>
-      <div id="valGps" class="hud-val">Đang dò...</div>
-      <div id="valGpsSub" class="hud-sub">GPS Vệ Tinh / Mạng</div>
-    </div>
-  </div>
-
-  <div class="log-box" id="logBox">
-    [EchoCare] Thiết bị đã sẵn sàng kết nối.
-  </div>
-
+  <main>
+    <header><h1>EchoCare · Cảm biến</h1><span id="connBadge" class="badge">Đang kết nối…</span></header>
+    <section id="phoneAuth">
+      <p>Đăng nhập bằng cùng tài khoản caregiver đang dùng trên dashboard.</p>
+      <form id="phoneLoginForm" class="auth-form">
+        <label>Tên đăng nhập hoặc email<input id="phoneUsername" autocomplete="username" required maxlength="120" /></label>
+        <label>Mật khẩu<input id="phonePassword" type="password" autocomplete="current-password" required maxlength="128" /></label>
+        <button type="submit">Đăng nhập caregiver</button>
+      </form>
+      <p id="authError" role="alert" aria-live="polite"></p>
+    </section>
+    <section id="phoneSensors" hidden>
+    <p id="status" role="status" aria-live="polite">Đang khởi tạo cảm biến chuyển động.</p>
+    <section class="grid" aria-label="Thông số cảm biến điện thoại">
+      <article><span class="label">Số bước chân</span><strong id="valSteps" class="value">0</strong><span id="stepState" class="detail">Chờ chuyển động</span></article>
+      <article><span class="label">Gia tốc tổng</span><strong id="valAccel" class="value">—</strong><span id="valAxes" class="detail">x: — · y: — · z: — m/s²</span></article>
+    </section>
+    <button id="enableSensors" type="button">Bật cảm biến</button>
+    </section>
+    <footer>Điện thoại chỉ hiển thị bước chân và gia tốc; camera, nhận diện AI và các tính năng còn lại chạy trên dashboard máy tính.</footer>
+  </main>
   <script src="/phone_step_detector.js"></script>
-  <script src="/phone_search_feedback.js"></script>
-  <script src="/phone_client.js?v=20261201-split-script"></script>
+  <script src="/phone_client.js?v=20261201-sensors-only"></script>
 </body>
-
 </html>

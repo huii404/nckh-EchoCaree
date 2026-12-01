@@ -132,6 +132,8 @@ class ContextAwareCoordinator:
         self.pipeline = pipeline
         self.current_state = BrainState.NAV_OBSTACLES
         self._lock = threading.Lock()
+        self._emergency_event = threading.Event()
+        self._emergency_generation = 0
 
         # Quản lý Telemetry FPS & Latency
         self._frame_count = 0
@@ -140,11 +142,19 @@ class ContextAwareCoordinator:
 
     def set_emergency_mode(self, enabled: bool = True) -> None:
         """Đặt trạng thái khẩn cấp SOS - ngắt các tác vụ thị giác nặng để bảo toàn CPU."""
-        with self._lock:
-            if enabled:
-                self.current_state = BrainState.EMERGENCY_SOS
-            else:
-                self.current_state = BrainState.NAV_OBSTACLES
+        # Avoid blocking the event loop on a lock held while a model is running.
+        if enabled:
+            if not self._emergency_event.is_set():
+                self._emergency_generation += 1
+            self._emergency_event.set()
+            self.current_state = BrainState.EMERGENCY_SOS
+        else:
+            self._emergency_event.clear()
+            self.current_state = BrainState.NAV_OBSTACLES
+
+    def emergency_generation(self) -> int:
+        """Generation changes whenever SOS starts; workers use it to drop stale frames."""
+        return self._emergency_generation
 
     def _update_fps(self) -> float:
         """Tính toán FPS thực tế dựa trên các khung hình đã qua xử lý."""
@@ -209,8 +219,9 @@ class ContextAwareCoordinator:
         """
         t_start = time.perf_counter()
         fps = self._update_fps()
+        emergency_generation = self._emergency_generation
 
-        if self.current_state == BrainState.EMERGENCY_SOS:
+        def emergency_response() -> Dict[str, Any]:
             return {
                 "status": "SOS_ACTIVE",
                 "brain_state": BrainState.EMERGENCY_SOS.value,
@@ -225,6 +236,9 @@ class ContextAwareCoordinator:
                 "overlay": {"boxes": [], "primary_alert": "SOS_ACTIVE"},
                 "details": {},
             }
+
+        if self._emergency_event.is_set() or self.current_state == BrainState.EMERGENCY_SOS:
+            return emergency_response()
 
         if frame_bgr is None or frame_bgr.size == 0:
             return {
@@ -260,8 +274,6 @@ class ContextAwareCoordinator:
         t_gate_end = time.perf_counter()
         gatekeeper_ms = round((t_gate_end - t_gate_start) * 1000.0, 2)
 
-        self.current_state = target_state
-
         vision_ms = 0.0
         depth_ms = 0.0
         ocr_ms = 0.0
@@ -276,6 +288,11 @@ class ContextAwareCoordinator:
         # TẦNG 2: THỰC THI CHUYÊN BIỆT THEO NGỮ CẢNH (TRÁNH TRANH CHẤP TÀI NGUYÊN)
         # =========================================================================
         with self._lock:
+            # SOS may be raised after the optimistic check above. Recheck
+            # under the same lock used by set_emergency_mode before inference.
+            if self._emergency_event.is_set() or self.current_state == BrainState.EMERGENCY_SOS:
+                return emergency_response()
+            self.current_state = target_state
             frame_h, frame_w = frame_bgr.shape[:2]
             drift_detector = getattr(self.pipeline, "drift_detector", None)
             pre_objects: List[Dict[str, Any]] = []
@@ -533,7 +550,11 @@ class ContextAwareCoordinator:
                         obj["distance_m"] = None
                     else:
                         obj["distance_m"] = float(distance)
-                    obj["distance_status"] = "OK" if obj["distance_m"] is not None else "UNKNOWN"
+                    obj["distance_status"] = "ESTIMATED" if obj["distance_m"] is not None else "UNKNOWN"
+                    obj["distance_method"] = (
+                        "depth_model_hybrid" if dmap is not None and not depth_is_fallback
+                        else "bbox_height_heuristic"
+                    ) if obj["distance_m"] is not None else None
 
                     label_vi = _to_vi_label(obj.get("label"))
                     obj["label_vi"] = label_vi
@@ -561,9 +582,11 @@ class ContextAwareCoordinator:
                         "y": round(ny, 4),
                         "w": round(nw, 4),
                         "h": round(nh, 4),
-                        "label": f"{label_vi} ({direction}): {dist:.1f}m" if dist is not None else f"{label_vi} ({direction}): chưa rõ khoảng cách",
+                        "label": f"{label_vi} ({direction}): ~{dist:.1f}m (ước tính)" if dist is not None else f"{label_vi} ({direction}): chưa rõ khoảng cách",
                         "color": col,
                         "distance_m": dist,
+                        "distance_status": obj["distance_status"],
+                        "distance_method": obj["distance_method"],
                     })
 
                 depth_ms = round((time.perf_counter() - t_dep_start) * 1000.0, 2)
@@ -578,11 +601,11 @@ class ContextAwareCoordinator:
                     c_label_vi = closest.get("label_vi") or _to_vi_label(closest.get("label"))
                     c_dir = closest.get("direction", "phía trước")
                     c_dist = float(closest["distance_m"])
-                    target_detected = f"{c_label_vi} ({c_dir} - {c_dist:.1f}m)"
+                    target_detected = f"{c_label_vi} ({c_dir} - khoảng {c_dist:.1f}m, ước tính)"
                     if c_dist < 1.2:
-                        voice_prompt = f"Cảnh báo: {c_label_vi} ở {c_dir} cách {c_dist:.1f} mét."
+                        voice_prompt = f"Cảnh báo: {c_label_vi} ở {c_dir}; khoảng cách ước tính khoảng {c_dist:.1f} mét."
                     else:
-                        voice_prompt = f"Phát hiện {c_label_vi} ở {c_dir} cách {c_dist:.1f} mét."
+                        voice_prompt = f"Phát hiện {c_label_vi} ở {c_dir}; khoảng cách ước tính khoảng {c_dist:.1f} mét."
                 elif objects:
                     closest = objects[0]
                     c_label_vi = closest.get("label_vi") or _to_vi_label(closest.get("label"))
@@ -595,7 +618,8 @@ class ContextAwareCoordinator:
                 details = {
                     "objects": objects,
                     "min_distance_m": round(float(min_dist), 3) if min_dist else None,
-                    "depth_status": "FALLBACK_UNAVAILABLE" if depth_is_fallback else ("UNKNOWN" if min_dist is None and objects else "OK"),
+                    "depth_status": "FALLBACK_UNAVAILABLE" if depth_is_fallback else ("UNKNOWN" if min_dist is None and objects else "ESTIMATED"),
+                    "distance_note": "Khoảng cách chỉ là ước tính thị giác; không thay thế cảm biến đo cự ly.",
                 }
                 if unconfirmed_medicine_result is not None:
                     details["medicine_candidate"] = unconfirmed_medicine_result
@@ -617,6 +641,9 @@ class ContextAwareCoordinator:
             },
             "cpu_contention_guarded": True,
         }
+
+        if self._emergency_event.is_set() or self._emergency_generation != emergency_generation:
+            return emergency_response()
 
         return {
             "status": "OK" if not errors else "PARTIAL_ERROR",

@@ -327,14 +327,18 @@ class UnifiedVisionEngine:
             rel_h = (y2 - y1) / float(max(1, h))
             est_distance_m = round(max(0.3, min(6.0, ref_h / max(0.05, rel_h * 0.93))), 1)
 
-            # Tính hướng không gian (Trái, Phải, Ngay phía trước)
+            # Chia khung hình thành 5 vùng để phản hồi hướng ổn định và cụ thể hơn.
             cx = (x1 + x2) / (2.0 * max(1, w))
-            if cx < 0.35:
+            if cx < 0.20:
+                direction_vi = "ngoài cùng bên trái"
+            elif cx < 0.40:
                 direction_vi = "bên trái"
-            elif cx > 0.65:
+            elif cx <= 0.60:
+                direction_vi = "ngay phía trước"
+            elif cx <= 0.80:
                 direction_vi = "bên phải"
             else:
-                direction_vi = "ngay phía trước"
+                direction_vi = "ngoài cùng bên phải"
 
             vi_name = LABEL_VI.get(raw_label, "Vật cản")
             is_human = any(k in raw_label for k in ("person", "man", "woman", "face"))
@@ -350,6 +354,8 @@ class UnifiedVisionEngine:
                     "confidence": round(conf, 2),
                     "bbox": [x1, y1, x2, y2],
                     "distance_m": est_distance_m,
+                    "distance_status": "ESTIMATED_BBOX",
+                    "distance_method": "bbox_height_heuristic",
                     "direction": direction_vi,
                     "is_danger": is_danger,
                     "color": color,
@@ -808,7 +814,11 @@ class UnifiedVisionEngine:
             if curr:
                 result["boxes"].append(curr)
 
-            danger_obstacles = [o for o in obstacles if o.get("is_danger")]
+            # Không phụ thuộc thứ tự boxes từ model: chọn mối nguy gần nhất để cảnh báo.
+            danger_obstacles = sorted(
+                (o for o in obstacles if o.get("is_danger")),
+                key=lambda o: float(o.get("distance_m", 6.0)),
+            )
             if danger_obstacles:
                 d0 = danger_obstacles[0]
                 result["danger_proximity"] = True
@@ -818,7 +828,7 @@ class UnifiedVisionEngine:
                     "direction": d0.get("direction", "ngay phía trước"),
                 }
                 result["primary_announcement"] = (
-                    f"CẢNH BÁO: {d0.get('label_vi', 'Vật cản')} {d0.get('direction', 'ngay phía trước')}, cách {d0.get('distance_m')} mét!"
+                    f"CẢNH BÁO: {d0.get('label_vi', 'Vật cản')} {d0.get('direction', 'ngay phía trước')}, khoảng cách ước tính {d0.get('distance_m')} mét!"
                 )
             elif curr:
                 result["currency_detected"] = curr
@@ -826,16 +836,22 @@ class UnifiedVisionEngine:
             elif med:
                 result["primary_announcement"] = f"Phát hiện {med['label_vi']} phía trước"
             else:
-                humans = [o for o in obstacles if o.get("is_human")]
-                doors = [o for o in obstacles if "door" in o.get("label", "")]
+                humans = sorted(
+                    (o for o in obstacles if o.get("is_human")),
+                    key=lambda o: float(o.get("distance_m", 6.0)),
+                )
+                doors = sorted(
+                    (o for o in obstacles if "door" in o.get("label", "")),
+                    key=lambda o: float(o.get("distance_m", 6.0)),
+                )
                 if humans:
                     h0 = humans[0]
-                    result["primary_announcement"] = f"Có {h0['label_vi']} phía trước cách {h0['distance_m']}m"
+                    result["primary_announcement"] = f"Có {h0['label_vi']} phía trước, khoảng cách ước tính {h0['distance_m']}m"
                 elif doors:
-                    result["primary_announcement"] = f"Có cửa đi phía trước cách {doors[0]['distance_m']}m"
+                    result["primary_announcement"] = f"Có cửa đi phía trước, khoảng cách ước tính {doors[0]['distance_m']}m"
                 elif obstacles:
-                    o0 = obstacles[0]
-                    result["primary_announcement"] = f"Vật cản {o0['label_vi']} cách {o0['distance_m']}m"
+                    o0 = min(obstacles, key=lambda o: float(o.get("distance_m", 6.0)))
+                    result["primary_announcement"] = f"Vật cản {o0['label_vi']}, khoảng cách ước tính {o0['distance_m']}m"
                 elif raw_obstacles:
                     result["primary_announcement"] = "Đang xác minh vật cản phía trước"
 
@@ -878,7 +894,7 @@ class UnifiedVisionEngine:
         search_session_id: Optional[int] = None,
         camera_heading_deg: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Tìm kiếm đồ vật bằng giọng nói có Pinning đối tượng & Anchor hướng dẫn khi mất dấu."""
+        """Tìm vật/người bằng truy vấn tiếng Việt, giữ pinning và gợi ý khi mất dấu."""
         t0 = time.perf_counter()
         if search_session_id is not None and search_session_id != self._search_session_id:
             self.reset_search_state()
@@ -890,6 +906,7 @@ class UnifiedVisionEngine:
             q,
         ).strip()
         q = re.sub(r"\s+(?:ở\s*đâu(?:\s*rồi)?|đâu\s*rồi|giúp\s*tôi|cho\s*tôi|với|nhé|nha|không)$", "", q).strip()
+        display_query = "người" if any(k in q for k in ("người", "person", "people", "human", "man", "woman")) else q
 
         if q != self._last_search_query:
             self._last_search_query = q
@@ -949,7 +966,7 @@ class UnifiedVisionEngine:
                 (("giường",), ["bed"]),
                 (("bàn",), ["desk", "table", "coffee table", "dining table"]),
                 (("cửa",), ["door"]),
-                (("người",), ["person", "man", "woman", "human face"]),
+                (("người", "person", "people", "human", "man", "woman"), ["person", "man", "woman", "human face"]),
             ]
             target_keywords = [q]
             for keys, mapped in keyword_map:
@@ -1005,7 +1022,7 @@ class UnifiedVisionEngine:
                     "status": "UNCERTAIN", "target_query": q, "found_item": found_item,
                     "direction": "scanning", "direction_vi": "chưa chắc chắn", "distance_m": None,
                     "arrived": False, "earcon": None,
-                    "speech_text": f"Có thể thấy {q}, chưa chắc chắn. Hãy giữ camera yên để kiểm tra.",
+                    "speech_text": f"Có thể thấy {name_vi}, chưa chắc chắn. Hãy giữ camera yên để kiểm tra.",
                     "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
                 }
             self._pinned_box = list(bx)
@@ -1024,12 +1041,12 @@ class UnifiedVisionEngine:
                 "status": "FOUND", "target_query": q, "found_item": found_item,
                 "direction": direction, "direction_vi": dir_vi, "distance_m": None,
                 "arrived": False, "earcon": earcon,
-                "speech_text": f"Đã thấy {name_vi} ở {dir_vi}. Hãy kiểm tra bằng tay khi an toàn.",
+                "speech_text": f"Đã tìm thấy {name_vi} ở {dir_vi}. Hãy kiểm tra khi an toàn.",
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
         self._search_candidate = None
-        recovery_text = f"Chưa thấy {q}. Hãy lia nhẹ camera xung quanh phòng"
+        recovery_text = f"Chưa tìm thấy {display_query}. Hãy lia nhẹ camera xung quanh phòng."
         recovery_dir = "scanning"
         if self._search_anchor and (time.monotonic() - self._search_anchor["ts"]) <= 8.0:
             axc, ayc = self._search_anchor["xc"], self._search_anchor["yc"]

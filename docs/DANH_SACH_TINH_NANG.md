@@ -41,7 +41,7 @@ Tài liệu tổng hợp các phân hệ, API và giao diện đã được tri�
 
 * **Ước lượng khoảng cách & Vật cản:** Dùng **Depth-Anything-V2** (`code/map_vision/depth_estimator.py`) ước lượng khoảng cách mét tới vật cản qua `POST /api/v1/vision/obstacles` và `/ws/camera`.
 * **Định vị mốc cố định trong nhà:** Ước lượng vị trí tương đối theo bản đồ mốc (`code/map_vision/localizer.py`).
-* **Kiểm tra sai lệch bản đồ (Drift Detection):** So sánh quan sát với bản đồ JSON tham chiếu (`code/map_vision/drift_detector.py`, endpoint `GET /api/v1/map/status`).
+* **Kiểm tra sai lệch bản đồ (Drift Detection):** So sánh quan sát với bản đồ JSON tham chiếu trong pipeline `/ws/camera` (`code/map_vision/drift_detector.py`). Không có UI minimap/map trên dashboard.
 * **Cảnh báo rung (Haptic):** Mô-đun phản hồi rung (`code/map_vision/haptic_alert.py`).
 
 ---
@@ -59,8 +59,9 @@ Tài liệu tổng hợp các phân hệ, API và giao diện đã được tri�
 * **Quy trình Smart SOS 2 bước (`code/sos_engine/smart_sos.py`):**
   * **Bước 1 (Xác minh):** Bắt đầu đếm ngược xác minh an toàn (15–30s, mặc định 20s qua `SOS_VERIFY_TIMEOUT_SEC`) và hỏi thăm bằng giọng nói (`POST /api/v1/sos/trigger`).
   * **Bước 2 (Leo thang hoặc Hủy):** Chỉ phát còi và gửi gói SOS (kèm GPS và danh bạ người thân theo thứ tự ưu tiên) khi hết thời gian chờ hoặc khi kích hoạt leo thang (`POST /api/v1/sos/escalate`). Người dùng/người giám hộ có thể hủy qua `POST /api/v1/sos/cancel`.
-* **Trạm gửi dữ liệu & Camera điện thoại (`web_caregiver/phone_client.html` tại `/phone`):** Kết nối `/ws/phone_stream` để stream camera JPEG nhị phân, gia tốc (`ax, ay, az` truyền vào `process_sensor_message()` để đếm bước & phát hiện nghi ngã), góc nghiêng và GPS trình duyệt (yêu cầu HTTPS trên thiết bị thật). Backend chỉ cấp một socket phone trong mỗi process; máy tiếp theo được báo chờ và tự kết nối lại. *(Các endpoint `/ws/camera` và `/ws/sensors` vẫn được giữ để tương thích ngược; state ứng dụng vẫn theo mô hình một người dùng / một dashboard cục bộ, chưa hỗ trợ nhiều worker hoặc nhiều người dùng độc lập).*
-* **Cảnh báo vật cản cự ly gần ($\le 1.0\text{m}$):** Trên luồng live `/ws/phone_stream`, `UnifiedVisionEngine` ước lượng khoảng cách gần đúng theo chiều cao bbox (Pinhole) để giữ tốc độ realtime (còn `Depth-Anything-V2` chạy ở `/api/v1/vision/obstacles` và `/ws/camera`); kết hợp BBox đỏ `#ef4444`, âm thanh TÚT `920Hz`, giọng nói tiếng Việt và rung Haptic `[250, 80, 250]ms` về điện thoại.
+* **Điện thoại cảm biến (`web_caregiver/phone_client.html` tại `/phone`):** Chỉ hiển thị bước chân cục bộ và gia tốc; gửi mẫu gia tốc qua `/ws/sensors`. Mobile không mở camera/micro/GPS và không chạy AI. Backend tính bộ đếm dùng trong snapshot dashboard và chạy logic fall/SOS hiện có.
+* **Camera dashboard PC:** `dashboard_camera.js` xin quyền camera theo thao tác, preview local, gửi JPEG giới hạn nhịp qua `/ws/dashboard_camera`; frame được chuyển tới worker AI backend. Không echo binary preview về dashboard.
+* **Cảnh báo vật cản gần:** Pipeline camera dashboard (`/ws/dashboard_camera`) dùng `UnifiedVisionEngine` ước lượng khoảng cách theo bbox; kết quả được đánh dấu là ước tính, không phải số đo đã hiệu chuẩn. Nhánh depth vẫn có trong `/api/v1/vision/obstacles` và `/ws/camera`. Dashboard nhận HUD/kết quả và lời hướng dẫn bằng giọng nói từ client.
 * **Tìm kiếm cơ sở y tế bán kính 5km (`code/api/geo_search.py`):** Dùng L1 RAM Spatial Grid Cache + L2 SQLite (tự động nạp seed ban đầu từ `configs/medical_places_sample.json` khi DB trống) và fallback OpenStreetMap Nominatim khi có mạng qua `/api/v1/fast_medical_nearby` và `/api/v1/medical/nearby`.
 
 ---
@@ -85,13 +86,11 @@ Tài liệu tổng hợp các phân hệ, API và giao diện đã được tri�
 * **Hồ sơ y tế số & Liên hệ khẩn cấp:** Lưu và đồng bộ họ tên, tuổi, nhóm máu, bệnh nền, dị ứng và danh bạ người thân ưu tiên (`/api/v1/profile/medical`, `/api/v1/profile/contacts`, `DELETE /api/v1/profile/contacts/{contact_id}`).
 * **Bộ 3 Model AI hợp nhất & Tìm đồ vật bằng giọng nói (`code/context_brain/unified_vision_engine.py`):**
   * Kết nối tập trung `models/yolov8s-oiv7.pt` (600+ lớp người & đồ vật), `models/vnd_currency_mobilenet.pth` (Tiền VNĐ + kiểm tra hình học chống Background Bias), và `models/medicine_box_classifier.pth` + `BlisterPackDetector` (Thuốc & Vỉ thuốc), kèm làm mượt theo thời gian (Temporal Stabilization).
-  * **Voice Object Finder:** Nhận lệnh giọng nói từ điện thoại hoặc Dashboard, dẫn hướng không gian (trái/thẳng/phải + mét), phát Audio Earcons đa âm sắc (`TURN_LEFT`, `TURN_RIGHT`, `OBJECT_FOUND`, `CHIME_ARRIVED`, `RADAR_PING`), ghim đối tượng (Object Pinning) và neo mốc phục hồi khi mất dấu (Anchor), đồng bộ hủy qua `search_id`.
-* **Luồng Video Kép Bất Đồng Bộ (`code/api/server.py`):**
-  * **Pipe 1:** Chuyển tiếp byte nhị phân JPEG từ `/ws/phone_stream` sang `/ws/dashboard_feed` không qua Base64.
-  * **Pipe 2:** `_phone_ai_worker_loop` chạy AI nền trên frame mới nhất không chặn WebSocket.
+* **Voice Object Finder:** Nhận lệnh giọng nói từ dashboard PC, dẫn hướng không gian (trái/thẳng/phải), ghim mục tiêu và neo phục hồi khi mất dấu; đồng bộ hủy qua `search_id`. TTS dùng trình duyệt dashboard; hỗ trợ phụ thuộc Web Speech API.
+* **Luồng camera AI (`code/api/server.py`):** `/ws/dashboard_camera` nhận JPEG từ dashboard; `_dashboard_ai_worker_loop` chạy AI nền trên frame mới nhất. Preview ở browser local nên server không gửi lại ảnh nhị phân.
 * **Giao diện Dashboard (`web_caregiver/index.html`, `web_caregiver/app.js`):**
   * **Tổng quan:** Trạng thái hệ thống, bản đồ nhà, luồng thiết bị, tỷ lệ tuân thủ thuốc, danh sách cảnh báo, vị trí GPS từ điện thoại và radar cơ sở y tế 2–5 km siêu tốc.
   * **Thuốc & Y tế:** Quản lý đơn thuốc 2 chiều, lịch sử quét OCR, hồ sơ y tế và danh bạ khẩn cấp.
-  * **Camera AI:** Nhận trực tiếp luồng camera từ điện thoại (`/phone`), vẽ AI HUD Bounding Box, điều khiển Tìm đồ vật bằng giọng nói và theo dõi sinh trắc học/tư thế/bước chân (đã loại bỏ hoàn toàn camera PC).
-  * **Minimap trong nhà:** Khung tròn phủ góc dưới preview Camera AI trên dashboard; marker có chỉ hướng từ điện thoại. Có thể nạp JSON hoặc CSV theo mẫu, backend kiểm tra rồi lưu JSON. Sơ đồ mặc định chỉ là dữ liệu demo; cần đo map thật và kiểm chứng sai số trước khi dùng dẫn đường. Dashboard PC hiển thị cảnh báo mà không phát voice/bíp.
+  * **Camera AI:** Mở camera máy tính ngay trên dashboard, vẽ HUD Bounding Box và điều khiển tìm vật bằng giọng nói; hiển thị thông số cảm biến điện thoại trong cùng tab.
+  * **Minimap:** Đã gỡ khỏi dashboard cùng luồng hiển thị map realtime. Localizer/map backend được giữ cho pipeline vision `/ws/camera`.
   * **Nhật ký:** Đọc log WebSocket lưu từ file JSONL (`GET /api/v1/logs/recent`) và xem cảnh báo đã phát sinh từ luồng hoạt động.

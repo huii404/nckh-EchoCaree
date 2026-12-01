@@ -70,3 +70,10 @@ Android phải mở `/phone` qua HTTPS tunnel; QR bị ẩn khi Dashboard mở b
 > **Tổng quan:** Ưu tiên trạng thái theo dõi, bước chân ước tính, kết nối camera và thuốc; danh sách cảnh báo giới hạn chiều cao và cuộn. Không suy ra sinh hoạt bình thường chỉ từ dữ liệu bước chân.
 
 > **Tìm vật tiếng Việt:** chia trạng thái chưa thấy / chưa chắc / nhận diện ổn định, xác nhận hai khung cùng mục tiêu, giữ ghim tối đa hai giây khi mất dấu và hạn chế lời nhắc lặp. Không tự kết luận đã đến vật từ khoảng cách chưa hiệu chuẩn; cần thử nghiệm trên thiết bị thật và cùng người dùng.
+
+## Xác thực caregiver và giới hạn đầu vào (2026-12-01)
+
+- Một household caregiver dùng chung trạng thái trên dashboard và điện thoại. Tài khoản đầu tiên được tạo qua bootstrap; sau đó đăng ký công khai bị khóa. Trang `/phone` yêu cầu đăng nhập bằng cùng tài khoản.
+- API dữ liệu và AI cùng WebSocket cảm biến/camera kiểm tra session caregiver. WebSocket chỉ nhận kết nối same-origin; request API giới hạn body, ảnh có giới hạn byte/pixel, còn cảm biến giới hạn kích thước message, tần suất và biên gia tốc.
+- Timestamp cảm biến phía client không điều khiển cửa sổ đếm bước/ngã; backend dùng thời điểm nhận mẫu. SOS bật cờ khẩn cấp không chờ khóa inference và worker bỏ kết quả hoàn tất sau khi SOS bắt đầu.
+- Đây vẫn là prototype demo; không dùng dữ liệu y tế thật hoặc công khai Quick Tunnel cho dịch vụ production.

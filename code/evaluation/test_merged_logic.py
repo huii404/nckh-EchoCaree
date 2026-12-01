@@ -3,13 +3,14 @@ Bộ kiểm thử logic & hồi quy (Logic Check & Regression Suite) sau khi g�
 Kiểm tra:
 1. FastSpatialMedicalSearch (L1 RAM + L2 SQLite < 5ms).
 2. UnifiedVisionEngine (Temporal Stabilization, Priority Arbiter, Voice Search + Pinning + Anchor, False Positive Guard).
-3. FastAPI Server Regression (/api/v1/health, /phone, /, /api/v1/fast_medical_nearby, loại bỏ camera PC trên Dashboard).
+3. FastAPI Server Regression (/api/v1/health, /phone, /, /api/v1/fast_medical_nearby, camera PC ở dashboard và mobile chỉ cảm biến).
 """
 
 from __future__ import annotations
 
 import sys
 import time
+import asyncio
 import unittest
 from pathlib import Path
 
@@ -22,9 +23,32 @@ if str(CODE_DIR) not in sys.path:
 
 from api.geo_search import FastSpatialMedicalSearch
 from context_brain.unified_vision_engine import UnifiedVisionEngine
+from context_brain.coordinator import ContextAwareCoordinator
 
 
 class TestMergedSystem(unittest.TestCase):
+    def test_context_brain_skips_inference_during_sos(self):
+        brain = ContextAwareCoordinator()
+        brain.set_emergency_mode(True)
+        frame = np.zeros((32, 32, 3), dtype=np.uint8)
+        result = brain.process_continuous_frame(frame)
+        self.assertEqual(result["status"], "SOS_ACTIVE")
+        self.assertEqual(result["brain_state"], "EMERGENCY_SOS")
+
+    def test_dashboard_camera_websocket_rejects_anonymous_session(self):
+        from api.server import ws_dashboard_camera_endpoint
+
+        class AnonymousSocket:
+            cookies = {}
+            close_args = None
+
+            async def close(self, **kwargs):
+                self.close_args = kwargs
+
+        socket = AnonymousSocket()
+        asyncio.run(ws_dashboard_camera_endpoint(socket))
+        self.assertEqual(socket.close_args["code"], 1008)
+
     def test_geo_search_l2_and_l1_speed(self):
         engine = FastSpatialMedicalSearch()
         res_l2 = engine.search_nearby_fast(16.0718, 108.2144, radius_km=5.0, allow_remote_fallback=False)
@@ -109,7 +133,7 @@ class TestMergedSystem(unittest.TestCase):
         self.assertEqual(res["boxes"], [])
         self.assertFalse(res["danger_proximity"])
 
-    def test_server_endpoints_and_no_pc_webcam(self):
+    def test_server_endpoints_dashboard_camera_and_mobile_sensors(self):
         from fastapi.testclient import TestClient
         from api.server import app
 
@@ -120,28 +144,28 @@ class TestMergedSystem(unittest.TestCase):
 
         r_phone = client.get("/phone")
         self.assertEqual(r_phone.status_code, 200)
-        self.assertIn("/ws/phone_stream", r_phone.text)
+        self.assertNotIn("getUserMedia", r_phone.text)
+        self.assertNotIn("phoneVideo", r_phone.text)
 
         r_dash = client.get("/")
         self.assertEqual(r_dash.status_code, 200)
-        self.assertNotIn("btnStartCamera", r_dash.text)
-        self.assertNotIn("cameraVideo", r_dash.text)
+        self.assertIn("btnStopCamera", r_dash.text)
         self.assertIn("liveFeed", r_dash.text)
 
         app_js = (REPO_ROOT / "web_caregiver" / "app.js").read_text(encoding="utf-8")
         phone_feed_js = (REPO_ROOT / "web_caregiver" / "phone_feed.js").read_text(encoding="utf-8")
+        phone_js = (REPO_ROOT / "web_caregiver" / "phone_client.js").read_text(encoding="utf-8")
+        camera_js = (REPO_ROOT / "web_caregiver" / "dashboard_camera.js").read_text(encoding="utf-8")
         self.assertNotIn("getUserMedia", app_js)
         self.assertNotIn("getUserMedia", phone_feed_js)
         self.assertIn("/ws/dashboard_feed", phone_feed_js)
+        self.assertIn("/ws/sensors", phone_js)
+        self.assertNotIn("getUserMedia", phone_js)
+        self.assertIn("/ws/dashboard_camera", camera_js)
+        self.assertIn("getUserMedia", camera_js)
 
-        t0 = time.perf_counter()
         r_geo = client.get("/api/v1/fast_medical_nearby?lat=16.0718&lng=108.2144&radius_km=3.0")
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        self.assertEqual(r_geo.status_code, 200)
-        data = r_geo.json()
-        self.assertEqual(data["status"], "ok")
-        self.assertGreater(len(data["facilities"]), 0)
-        self.assertLess(elapsed_ms, 200.0)
+        self.assertEqual(r_geo.status_code, 401)
 
     def test_yolo_currency_model_and_inference(self):
         """Kiểm tra mô hình YOLO Currency riêng biệt được nạp và phát hiện đúng định dạng."""

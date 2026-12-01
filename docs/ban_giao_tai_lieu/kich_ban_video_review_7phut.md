@@ -14,7 +14,7 @@
 | **2. Kiến trúc tổng thể EchoCaree** | `00:45 – 01:25` (40s) | **AI tạo video** (Motion graphic) | Luồng 2 chiều: Mobile Web ↔ FastAPI ↔ Vision AI ↔ Caregiver Dashboard |
 | **3. Demo Web Mobile & Voice tự động** | `01:25 – 02:50` (1m25s) | **Người quay thực tế** | Mở web là tự nghe (`"Echo ơi"`, `"tìm chai nước"`), lọc ồn, không cần chạm nút |
 | **4. Demo Nhận diện Tiền & Thuốc + Benchmark** | `02:50 – 04:10` (1m20s) | **Người quay + Slide số liệu** | Nhận diện tiền VNĐ (YOLOv8n), kiểm tra thuốc 3 lớp (88.33% test), đọc TTS |
-| **5. Demo Dashboard Caregiver & Smart SOS** | `04:10 – 05:15` (1m05s) | **Người quay màn hình PC + Phone** | Minimap 2D, bước chân, cảm biến té ngã & xác minh SOS |
+| **5. Demo Dashboard Caregiver & Smart SOS** | `04:10 – 05:15` (1m05s) | **Người quay màn hình PC + Phone** | Camera AI trên PC, bước chân, cảm biến té ngã & xác minh SOS |
 | **6. Thừa nhận điểm yếu hiện tại của dự án** | `05:15 – 06:15` (1m00s) | **Người quay trực tiếp** | Thời gian ít & bài toán khó, thiếu dataset chuẩn, tốn thời gian tối ưu/test, hạn chế kỹ thuật |
 | **7. Hướng phát triển & Kết luận** | `06:15 – 06:40` (25s) | **Người quay trực tiếp** | Định hướng nghe nhạc, đọc báo tóm tắt AI trên luồng voice tự động |
 
@@ -71,10 +71,10 @@
 - **Góc quay:** Chia đôi màn hình: bên trái là Dashboard trên laptop (`index.html`), bên phải là điện thoại.
 - **Thao tác demo:**
   1. Lướt nhanh 5 tab trên Dashboard: Tổng quan, Thuốc & Y tế, Camera AI, Nhật ký, Hồ sơ.
-  2. Chỉ vào **Camera AI** có **Minimap 2D** hiển thị vị trí tương đối theo bước chân và hướng di chuyển.
+  2. Bật camera PC ở tab **Camera AI**, sau đó tìm vật bằng câu lệnh tiếng Việt; mở dashboard khác để chỉ số bước/gia tốc.
   3. Thực hiện test cảm biến va chạm / nút xác minh SOS → thấy cảnh báo xuất hiện trên Dashboard với đếm ngược xác minh trước khi leo thang gửi email/webhook cho người thân.
 - **Lời thoại:**
-  > *"Ở phía người giám hộ, Dashboard cập nhật liên tục trạng thái thiết bị, số bước chân, vị trí GPS và khung hình Camera AI kèm Minimap 2D trong nhà. Khi cảm biến gia tốc trên điện thoại phát hiện chấn động mạnh nghi té ngã, hệ thống sẽ phát âm thanh cảnh báo và đếm ngược xác minh. Nếu người dùng không hủy trong thời gian chờ, cảnh báo SOS sẽ được đẩy lên Dashboard và gửi thông báo tới liên hệ khẩn cấp."*
+  > *"Dashboard trên máy tính nhận hình ảnh camera, hiển thị kết quả AI và điều khiển tìm vật bằng giọng nói tiếng Việt. Web điện thoại bổ sung số bước chân và gia tốc. Khi backend phát hiện mẫu gia tốc nghi té ngã, hệ thống bắt đầu xác minh SOS; nếu không được hủy, cảnh báo được đẩy lên Dashboard và gửi tới liên hệ khẩn cấp."*
 
 ---
 
@@ -84,7 +84,7 @@
   1. **Thời gian làm quá ít trong khi dự án thuộc dạng khó:** Kết hợp cùng lúc nhiều mảng (Thị giác máy tính đa nhánh, Nhận diện giọng nói tự động, Cảm biến di động, WebSocket thời gian thực và Dashboard giám hộ) nên hệ thống hiện mới dừng ở mức prototype.
   2. **Chưa đủ dataset thực tế để model nhận diện thật sự chuẩn:** Dữ liệu tiền và thuốc còn thiếu nhiều bối cảnh đời thực (ánh sáng yếu, mờ do rung tay, góc nghiêng gắt, đa dạng chủng loại hộp/vỉ thuốc ngoài hiệu thuốc), nên độ chính xác ngoài thực địa chưa thể đồng đều như trong phòng thử nghiệm.
   3. **Khả năng tối ưu & kiểm thử chiếm phần lớn thời gian:** Nhóm phải dành rất nhiều công sức để tối ưu FPS stream chống lag, sửa lỗi nhận nhầm khuôn mặt/nền gỗ thành tiền hay vỉ thuốc, lọc ồn micro và debug quyền thiết bị trên Android/iOS — điều này làm tốn thời gian và khiến tiến độ mở rộng các tính năng phụ bị chậm lại.
-  4. **Các hạn chế kỹ thuật khác:** Sai số tích lũy khi đếm bước chân trên Minimap 2D (dead reckoning), Web Speech API phụ thuộc vào HTTPS và chính sách từng trình duyệt, và server hiện mới hỗ trợ 1 thiết bị mobile kết nối stream trên mỗi tiến trình.
+  4. **Các hạn chế kỹ thuật khác:** Bộ đếm bước là ước lượng, Web Speech API phụ thuộc HTTPS và hỗ trợ trình duyệt; camera AI dashboard giới hạn một phiên trên mỗi process.
 - **Lời thoại:**
   > *"Bên cạnh những kết quả đạt được, nhóm cũng xin thẳng thắn thừa nhận những điểm yếu hiện tại của EchoCaree. Thứ nhất, quỹ thời gian thực hiện quá ít trong khi đây là một dự án khá khó vì phải ghép đồng thời nhiều mảng từ Vision AI, giọng nói tự động, cảm biến điện thoại đến WebSocket thời gian thực. Thứ hai, tụi mình vẫn chưa có đủ bộ dữ liệu thực tế đa dạng ánh sáng, góc chụp và nhiều loại thuốc ngoài thị trường để mô hình nhận diện thật sự chuẩn trong mọi tình huống. Thứ ba, phần lớn thời gian của nhóm đã dồn vào việc tối ưu độ trễ, chống nhận nhầm nền và kiểm thử đi kiểm thử lại trên thiết bị thật — rất tốn thời gian nên một số tính năng phụ chưa kịp hoàn thiện sâu. Ngoài ra, định vị bước chân trong nhà vẫn còn sai số tích lũy, giọng nói trình duyệt phụ thuộc vào HTTPS và hệ thống hiện mới chạy ổn định cho một điện thoại trên mỗi phiên máy chủ."*
 

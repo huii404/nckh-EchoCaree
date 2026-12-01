@@ -170,6 +170,14 @@ class AuthDatabase:
         med_full_name = (patient_name or "").strip() or "Chưa thiết lập"
 
         with self._db() as conn:
+            # Serialize bootstrap across threads and server processes. A plain
+            # SELECT followed by INSERT allows two first-run requests to both
+            # observe an empty household and create separate owners.
+            conn.execute("BEGIN IMMEDIATE")
+            account_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            if account_count:
+                raise ValueError("Household đã có caregiver chính; đăng ký công khai đã đóng.")
+
             existing = conn.execute(
                 "SELECT id FROM users WHERE username = ? OR (? IS NOT NULL AND email = ?)",
                 (clean_username, clean_email, clean_email),
@@ -223,6 +231,11 @@ class AuthDatabase:
             )
 
             return self.get_user_by_id(user_id, conn=conn)  # type: ignore[return-value]
+
+    def has_users(self) -> bool:
+        """Return whether the one-household caregiver bootstrap is complete."""
+        with self._db() as conn:
+            return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
 
     def authenticate_user(self, username: str, password: str) -> Optional[Dict[str, Any]]:
         """Xác thực tài khoản bằng username hoặc email."""

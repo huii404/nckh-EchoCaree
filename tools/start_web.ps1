@@ -116,7 +116,8 @@ $env:ECHOCARE_INDOOR_MAP = $resolvedIndoorMapPath
 
 try {
     $serverProcess = Start-BackendProcess $pythonPath @(
-        "-m", "uvicorn", "api.server:app", "--app-dir", "code", "--host", "127.0.0.1", "--port", "$activePort"
+        "-m", "uvicorn", "api.server:app", "--app-dir", "code", "--host", "127.0.0.1", "--port", "$activePort",
+        "--ws-max-size", "7340032", "--ws-max-queue", "4"
     )
     if (-not (Wait-Backend $serverProcess 60)) {
         $details = Get-Content -LiteralPath $serverErr -ErrorAction SilentlyContinue | Select-Object -Last 20

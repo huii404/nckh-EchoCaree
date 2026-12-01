@@ -6,7 +6,9 @@ Bạn là kỹ sư sản phẩm senior. Nâng cấp web EchoCaree trong reposito
 
 - FastAPI phục vụ dashboard, hồ sơ, nhắc thuốc, SOS, map JSON/CSV và WebSocket.
 - Dashboard caregiver có 5 tab: Tổng quan, Thuốc & Y tế, Camera AI, Nhật ký, Hồ sơ.
-- Phone client `/phone` gửi JPEG và telemetry qua `/ws/phone_stream`; quyền camera/micro/GPS phụ thuộc trình duyệt và secure context. Voice search dùng Web Speech API phía client và gửi lệnh qua WebSocket.
+- Dashboard PC là client chính: mở camera theo thao tác người dùng, preview local và gửi JPEG tới `/ws/dashboard_camera`; AI kết quả hiển thị tại dashboard.
+- Phone client `/phone` chỉ hiển thị số bước và gia tốc, gửi mẫu qua `/ws/sensors`; không có camera/micro/GPS/voice UI.
+- Voice search chạy từ dashboard bằng Web Speech API và gửi lệnh qua dashboard feed.
 - Vision có các nhánh riêng cho vật cản/đồ vật, tiền VNĐ, OCR/phân loại thuốc. Model tồn tại không chứng minh độ chính xác thực tế.
 - Map trong nhà do người dùng nạp JSON/CSV; vị trí là ước lượng có sai số. Map mẫu chỉ phục vụ demo.
 - SOS có xác minh/leo thang; kênh thông báo phụ thuộc cấu hình. Chỉ báo “đã gửi” khi server xác nhận gửi thành công.

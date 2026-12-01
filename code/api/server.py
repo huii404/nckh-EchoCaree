@@ -1,6 +1,6 @@
 """
 Khung sườn Backend API (Bản Demo Local) kết nối giữa:
-1. Thiết bị người khiếm thị (Điện thoại stream Camera/Cảm biến qua WebSocket).
+1. Dashboard máy tính stream camera; điện thoại phụ gửi cảm biến qua WebSocket.
 2. Python ML Core (BlindAssistPipeline — hiện chạy ở chế độ khung sườn/mô phỏng).
 3. Giao diện Web Người giám hộ (web_caregiver/) nhận cập nhật real-time qua `/ws/caregiver`.
 
@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Set, Tuple
 import base64
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 import cv2
@@ -43,9 +44,6 @@ except ImportError as exc:  # pragma: no cover
 from main_pipeline import BlindAssistPipeline
 from lifestyle_tracker.step_counter import validate_sensor_payload
 from map_vision.haptic_alert import HapticProximityAlert
-from map_vision.indoor_navigation import advance_pose
-from map_vision.localizer import IndoorLandmarkLocalizer
-from map_vision.map_converter import validate_indoor_map, parse_map_from_csv
 from map_vision.drift_detector import _canonical_label
 from api.event_logger import DemoEventLogger
 from api.alert_router import AlertRouter
@@ -80,7 +78,11 @@ auth_db = AuthDatabase(
     db_path=LOG_DIR / "echocaree.db",
 )
 SESSION_COOKIE_NAME = "echocaree_session"
-MAX_PHONE_FRAME_BYTES = 2 * 1024 * 1024
+MAX_DASHBOARD_FRAME_BYTES = 2 * 1024 * 1024
+MAX_CAMERA_FRAME_BYTES = 2 * 1024 * 1024
+MAX_SENSOR_MESSAGE_BYTES = 8 * 1024
+MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_JSON_BYTES = 7 * 1024 * 1024
 WEBSOCKET_SEND_TIMEOUT_SECONDS = 2.0
 logger = logging.getLogger(__name__)
 
@@ -104,14 +106,98 @@ app.add_middleware(
 )
 
 
+class ApiRequestBodyLimitMiddleware:
+    """Bound streamed and Content-Length API bodies before JSON/multipart parsing."""
+
+    def __init__(self, application):
+        self.application = application
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/api/v1/"):
+            await self.application(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        image_route = path.startswith("/api/v1/vision/") or path in {
+            "/api/v1/medicine/scan-image", "/api/v1/brain/process_frame"
+        }
+        max_bytes = MAX_IMAGE_JSON_BYTES if image_route else 1024 * 1024
+        messages = []
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                messages.append(message)
+                break
+            body = message.get("body", b"")
+            total += len(body)
+            if total > max_bytes:
+                response_body = b'{"detail":"Request body exceeds allowed size."}'
+                await send({"type": "http.response.start", "status": 413, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(response_body)).encode())]})
+                await send({"type": "http.response.body", "body": response_body})
+                return
+            messages.append(message)
+            if not message.get("more_body", False):
+                break
+
+        message_index = 0
+
+        async def replay_receive():
+            nonlocal message_index
+            if message_index < len(messages):
+                result = messages[message_index]
+                message_index += 1
+                return result
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        await self.application(scope, replay_receive, send)
+
+
+app.add_middleware(ApiRequestBodyLimitMiddleware)
+
+
 @app.middleware("http")
 async def no_cache_static_web(request: Request, call_next):
-    response = await call_next(request)
     path = request.url.path
+    if path.startswith("/api/v1/"):
+        public_api_paths = {
+            "/api/v1/auth/register",
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
+            "/api/v1/auth/registration-status",
+            "/api/v1/news/latest",
+        }
+        if path not in public_api_paths:
+            user = get_optional_user(request)
+            if not user:
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={"detail": "Cần đăng nhập caregiver để sử dụng chức năng này."},
+                )
+
+    content_length = request.headers.get("content-length")
+    is_image_route = path.startswith("/api/v1/vision/") or path in {
+        "/api/v1/medicine/scan-image", "/api/v1/brain/process_frame"
+    }
+    try:
+        if content_length and int(content_length) > (MAX_IMAGE_JSON_BYTES if is_image_route else 1024 * 1024):
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "Ảnh vượt giới hạn cho phép." if is_image_route else "Request vượt giới hạn 1 MiB."},
+            )
+    except ValueError:
+        return JSONResponse(status_code=400, content={"detail": "Content-Length không hợp lệ."})
+    response = await call_next(request)
     if path == "/" or path.endswith((".html", ".css", ".js")):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
     return response
+
+
+@app.get("/api/v1/auth/registration-status")
+def registration_status() -> Dict[str, bool]:
+    """Expose only whether the one-time caregiver bootstrap is still available."""
+    return {"available": not auth_db.has_users()}
 
 # Trạng thái mặc định ban đầu (chỉ dùng khi chưa có snapshot JSON lưu trên đĩa)
 def default_caregiver_state() -> Dict[str, Any]:
@@ -133,6 +219,7 @@ def default_caregiver_state() -> Dict[str, Any]:
         },
         "lifestyle_history_7d": [],
         "latest_location": None,
+        "latest_sensor": None,
         "medicine_logs": [],
         "alerts": [],
         "device_freshness": {
@@ -165,48 +252,55 @@ if _saved_snapshot and isinstance(_saved_snapshot.get("caregiver_state"), dict):
 
 caregiver_ws_clients: Set[WebSocket] = set()
 camera_ws_clients: Set[WebSocket] = set()
-phone_stream_sockets: Set[WebSocket] = set()
-_phone_connection_lock = asyncio.Lock()
+dashboard_camera_sockets: Set[WebSocket] = set()
+_dashboard_camera_lock = asyncio.Lock()
 dashboard_feed_sockets: Set[WebSocket] = set()
-_phone_ai_mode: str = "auto"
+_last_sensor_dashboard_broadcast_at: float = 0.0
+_last_sensor_snapshot_at: float = 0.0
+_last_sensor_event_log_at: float = 0.0
+_dashboard_camera_mode: str = "auto"
 _active_search_target: Optional[str] = None
 _search_session_id: int = 0
-_latest_phone_frame: Optional[bytes] = None
-_phone_camera_active: bool = False
-_phone_camera_generation: int = 0
-_phone_map_pose: Optional[Tuple[float, float]] = None
-_phone_map_steps: Optional[int] = None
-_phone_map_last_alert: float = 0.0
-_phone_preview_send_task: Optional[asyncio.Task] = None
-_last_phone_ai_time: float = 0.0
-_phone_heading_deg: Optional[float] = None
-_phone_ai_worker_task: Optional[asyncio.Task] = None
+_latest_dashboard_frame: Optional[bytes] = None
+_dashboard_camera_active: bool = False
+_dashboard_camera_generation: int = 0
+_last_dashboard_ai_time: float = 0.0
+_dashboard_ai_worker_task: Optional[asyncio.Task] = None
 _CAMERA_LOG_COOLDOWN: Dict[str, float] = {}
+_CAMERA_ANNOUNCEMENT_LAST_SEEN: Dict[str, float] = {}
 _REMINDED_MED_SLOTS: Set[str] = set()
 
 
 class MedicineScanRequest(BaseModel):
-    ocr_lines: List[str]
-    ocr_confidence: float = 0.9
+    ocr_lines: List[str] = Field(..., max_length=40)
+    ocr_confidence: float = Field(default=0.9, ge=0.0, le=1.0)
+
+    @field_validator("ocr_lines")
+    @classmethod
+    def bound_ocr_lines(cls, values: List[str]) -> List[str]:
+        clean = [str(value).strip() for value in values]
+        if any(len(value) > 500 for value in clean):
+            raise ValueError("Mỗi dòng OCR không được vượt quá 500 ký tự.")
+        return clean
 
 
 class MedicineRemindRequest(BaseModel):
-    medicine_name: str
+    medicine_name: str = Field(..., min_length=1, max_length=120)
 
 
 class LifestyleLogRequest(BaseModel):
-    distance_km: Optional[float] = None
-    inactive_minutes: Optional[int] = None
-    actual_wakeup_time: Optional[str] = None
+    distance_km: Optional[float] = Field(default=None, ge=0.0, le=1000.0)
+    inactive_minutes: Optional[int] = Field(default=None, ge=0, le=1440)
+    actual_wakeup_time: Optional[str] = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     is_phone_charging: bool = False
     medication_adherence_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
-    steps_override: Optional[int] = None
+    steps_override: Optional[int] = Field(default=None, ge=0, le=100_000_000)
 
 
 class SOSTriggerRequest(BaseModel):
-    reason: str
-    lat: Optional[float] = None
-    lng: Optional[float] = None
+    reason: str = Field(..., min_length=1, max_length=300)
+    lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
 
 
 class SOSEscalateRequest(BaseModel):
@@ -214,7 +308,7 @@ class SOSEscalateRequest(BaseModel):
 
 
 class LocationUpdateRequest(BaseModel):
-    """Payload cập nhật vị trí GPS gửi từ trình duyệt Dashboard hoặc thiết bị di động."""
+    """Payload cập nhật vị trí GPS từ trình duyệt có quyền vị trí."""
 
     lat: float = Field(..., ge=-90.0, le=90.0)
     lng: float = Field(..., ge=-180.0, le=180.0)
@@ -224,7 +318,7 @@ class LocationUpdateRequest(BaseModel):
 
 
 class AlertAckRequest(BaseModel):
-    actor: str = "Caregiver"
+    actor: str = Field(default="Caregiver", max_length=120)
 
 
 class RegisterRequest(BaseModel):
@@ -286,6 +380,12 @@ def _extract_session_token(request: Request) -> Optional[str]:
     return None
 
 
+def _request_uses_https(request: Request) -> bool:
+    """Recognize HTTPS terminated by the local tunnel/proxy as well as direct TLS."""
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+    return request.url.scheme == "https" or forwarded_proto == "https"
+
+
 def get_optional_user(request: Request) -> Optional[Dict[str, Any]]:
     token = _extract_session_token(request)
     return auth_db.get_user_by_session(token)
@@ -293,6 +393,11 @@ def get_optional_user(request: Request) -> Optional[Dict[str, Any]]:
 
 def _get_websocket_user(websocket: WebSocket) -> Optional[Dict[str, Any]]:
     """Resolve the existing HTTP session cookie during a same-origin WS handshake."""
+    headers = getattr(websocket, "headers", {})
+    origin = headers.get("origin")
+    host = headers.get("host", "").lower()
+    if not origin or urlsplit(origin).netloc.lower() != host:
+        return None
     token = websocket.cookies.get(SESSION_COOKIE_NAME)
     return auth_db.get_user_by_session(token) if token else None
 
@@ -357,60 +462,6 @@ def _mark_device_freshness(source: str) -> None:
     freshness["last_data_source"] = source
 
 
-def _get_map_status() -> Dict[str, Any]:
-    return {
-        "valid": bool(getattr(pipeline.localizer, "map_valid", False)),
-        "errors": list(getattr(pipeline.localizer, "map_errors", [])),
-        "room_bounds": getattr(pipeline.localizer, "room_bounds", None),
-        "landmark_count": len(getattr(pipeline.localizer, "landmarks", {})),
-    }
-
-
-def _get_indoor_minimap_payload() -> Dict[str, Any]:
-    """Return the configured indoor map and objects for the dashboard minimap."""
-    localizer = getattr(pipeline, "localizer", None)
-    if not localizer or not getattr(localizer, "map_valid", False):
-        return {"available": False, "message": "Chưa cấu hình bản đồ trong nhà đã đo thực."}
-    bounds = getattr(localizer, "room_bounds", None)
-    if not bounds or len(bounds) != 2:
-        return {"available": False, "message": "Bản đồ thiếu kích thước phòng hợp lệ."}
-
-    map_data = localizer.map_data
-    room_name = str(map_data.get("room_name") or "Bản đồ trong nhà")
-
-    landmarks = [
-        {"label": label, "x_m": float(xy[0]), "y_m": float(xy[1])}
-        for label, xy in getattr(localizer, "landmarks", {}).items()
-    ]
-    objects = []
-    for obj in map_data.get("movable_objects", []):
-        if not isinstance(obj, dict):
-            continue
-        position = obj.get("position_m")
-        if not isinstance(position, (list, tuple)) or len(position) != 2:
-            continue
-        try:
-            x_m, y_m = float(position[0]), float(position[1])
-        except (TypeError, ValueError):
-            continue
-        if not (math.isfinite(x_m) and math.isfinite(y_m)):
-            continue
-        objects.append({"label": str(obj.get("label") or "Vật thể"), "x_m": x_m, "y_m": y_m})
-    return {
-        "available": True,
-        "room_name": room_name,
-        "bounds_m": {"width": float(bounds[0]), "length": float(bounds[1])},
-        "landmarks": landmarks,
-        "objects": objects,
-        "fixtures": map_data.get("fixtures", []),
-        "walls": map_data.get("walls", []),
-        "initial_position_m": map_data.get("initial_position_m", [float(bounds[0]) / 2, float(bounds[1]) / 2]),
-        "localization_ready": len(landmarks) >= 2,
-        "message": "Cần ít nhất 2 mốc để ước lượng; 3 mốc cho kết quả metric tốt hơn."
-        if len(landmarks) < 2 else "Đang chờ định vị từ camera.",
-    }
-
-
 def _record_sos_escalation(result: Dict[str, Any]) -> None:
     routed = alert_router.route_alert(
         caregiver_state["alerts"], alert_type="SOS_ESCALATED",
@@ -426,7 +477,7 @@ def _record_sos_escalation(result: Dict[str, Any]) -> None:
         "status": result.get("status"), "channels": channels,
     })
 def build_dashboard_snapshot() -> Dict[str, Any]:
-    """Tạo snapshot trạng thái hiện tại để trả REST API hoặc broadcast qua /ws/caregiver."""
+    """Tạo snapshot trạng thái hiện tại cho REST API và dashboard WebSocket."""
     sos_state = pipeline.sos_engine.get_state()
     if sos_state and sos_state.get("status") == "VERIFYING" and sos_state.get("is_expired"):
         escalated = pipeline.escalate_if_expired(force=False)
@@ -442,6 +493,7 @@ def build_dashboard_snapshot() -> Dict[str, Any]:
             "total_steps": pipeline.step_counter.total_steps,
         },
         "latest_lifestyle": caregiver_state["latest_lifestyle"],
+        "latest_sensor": caregiver_state.get("latest_sensor"),
         "lifestyle_history_7d": caregiver_state["lifestyle_history_7d"],
         "latest_location": caregiver_state["latest_location"],
         "medicine_logs": caregiver_state["medicine_logs"][-10:],
@@ -450,12 +502,11 @@ def build_dashboard_snapshot() -> Dict[str, Any]:
         "recent_alerts": caregiver_state["alerts"][-10:],
         "sos_state": sos_state,
         "device_freshness": caregiver_state.get("device_freshness", {}),
-        "map_status": _get_map_status(),
     }
 
 
 async def broadcast_camera_reminder(medicine_name: str, voice_prompt: str) -> None:
-    """Gửi nhắc thuốc tới client camera và app điện thoại đang kết nối."""
+    """Gửi nhắc thuốc tới dashboard camera và pipeline camera phụ."""
     payload = {
         "event": "MED_REMINDER",
         "medicine_name": medicine_name,
@@ -463,8 +514,8 @@ async def broadcast_camera_reminder(medicine_name: str, voice_prompt: str) -> No
         "timestamp": datetime.now().strftime("%H:%M:%S"),
     }
     await _broadcast_websocket(camera_ws_clients, payload)
-    phone_payload = json.dumps({"type": "MED_REMINDER", **payload}, ensure_ascii=False)
-    await _broadcast_websocket(phone_stream_sockets, phone_payload)
+    camera_payload = json.dumps({"type": "MED_REMINDER", **payload}, ensure_ascii=False)
+    await _broadcast_websocket(dashboard_camera_sockets, camera_payload)
 
 
 async def _persist_camera_insight(
@@ -585,11 +636,11 @@ async def _medication_scheduler_loop() -> None:
 
 @app.on_event("startup")
 async def _start_background_schedulers() -> None:
-    global _phone_ai_worker_task
+    global _dashboard_ai_worker_task
     asyncio.create_task(_medication_scheduler_loop())
     asyncio.create_task(_sos_expiry_loop())
-    if _phone_ai_worker_task is None:
-        _phone_ai_worker_task = asyncio.create_task(_phone_ai_worker_loop())
+    if _dashboard_ai_worker_task is None:
+        _dashboard_ai_worker_task = asyncio.create_task(_dashboard_ai_worker_loop())
 
 
 async def _sos_expiry_loop() -> None:
@@ -631,20 +682,32 @@ def process_sensor_message(raw_payload: Any, *, count_steps: bool = True) -> Dic
 
     caregiver_state["is_demo_data"] = False
     if clean["gps"] is not None:
-        gps_payload = dict(clean["gps"])
-        gps_payload.setdefault("source", "phone_sensor")
-        gps_payload.setdefault("updated_at", datetime.now().isoformat())
-        caregiver_state["latest_location"] = gps_payload
+        caregiver_state["latest_location"] = {
+            **clean["gps"],
+            "accuracy_m": None,
+            "source": "phone_sensor",
+            "updated_at": datetime.now().isoformat(),
+        }
         _mark_device_freshness("gps")
-
+    _mark_device_freshness("sensor")
     step_state = pipeline.step_counter.process_sample(
         ax=clean["ax"],
         ay=clean["ay"],
         az=clean["az"],
-        timestamp_sec=clean["timestamp"],
+        # Arrival time is authoritative. A client clock in the far future can
+        # otherwise poison the detector's fall and cadence windows.
+        timestamp_sec=None,
         unit=clean["unit"],
         count_steps=count_steps,
     )
+
+    sensor_scale = 9.80665 if clean["unit"] == "g" else 1.0
+    ax_ms2, ay_ms2, az_ms2 = (clean[axis] * sensor_scale for axis in ("ax", "ay", "az"))
+    caregiver_state["latest_sensor"] = {
+        "ax": round(ax_ms2, 3), "ay": round(ay_ms2, 3), "az": round(az_ms2, 3),
+        "magnitude_ms2": round(math.hypot(ax_ms2, ay_ms2, az_ms2), 3),
+        "timestamp": datetime.now().isoformat(), "source": "phone_sensor",
+    }
 
     caregiver_state["latest_lifestyle"]["distance_km"] = step_state["distance_km"]
     caregiver_state["latest_lifestyle"]["goal_progress_pct"] = round(
@@ -654,6 +717,7 @@ def process_sensor_message(raw_payload: Any, *, count_steps: bool = True) -> Dic
     caregiver_state["latest_lifestyle"]["source"] = "phone_sensor"
 
     if step_state["fall_suspected"]:
+        pipeline.brain.set_emergency_mode(True)
         sos_state = pipeline.handle_fall_or_sos(
             trigger_reason="Cảm biến điện thoại phát hiện va đập nghi té ngã",
             gps=caregiver_state["latest_location"],
@@ -680,56 +744,6 @@ def _set_search_target(target: Optional[str]) -> None:
     global _active_search_target, _search_session_id
     _active_search_target = target
     _search_session_id += 1
-
-
-def _apply_phone_telemetry(client_steps: Optional[int], accel: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Apply client-counted steps and process accelerometer for fall detection only."""
-    if client_steps is not None:
-        caregiver_state["is_demo_data"] = False
-        steps = max(0, int(client_steps))
-        pipeline.step_counter.total_steps = max(pipeline.step_counter.total_steps, steps)
-        caregiver_state["latest_lifestyle"]["steps"] = pipeline.step_counter.total_steps
-        caregiver_state["latest_lifestyle"]["distance_km"] = round(
-            pipeline.step_counter.total_steps * pipeline.step_counter.stride_length_m / 1000.0, 3
-        )
-        caregiver_state["latest_lifestyle"]["goal_progress_pct"] = round(
-            caregiver_state["latest_lifestyle"]["distance_km"] / max(pipeline.lifestyle.daily_goal_km, 0.1) * 100, 1
-        )
-        caregiver_state["latest_lifestyle"]["timestamp"] = datetime.now().isoformat()
-        caregiver_state["latest_lifestyle"]["source"] = "phone_sensor"
-        caregiver_state["is_demo_data"] = False
-
-    if not isinstance(accel, dict) or not all(accel.get(k) is not None for k in ("x", "y", "z")):
-        return None
-    return process_sensor_message(
-        {"ax": float(accel["x"]), "ay": float(accel["y"]), "az": float(accel["z"])},
-        count_steps=client_steps is None,
-    )
-
-
-def _handle_phone_fall_alert(impact_mag: Any) -> Optional[Dict[str, Any]]:
-    """Start SOS verification for a valid, threshold-level client fall alert."""
-    try:
-        magnitude = float(impact_mag)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(magnitude) or magnitude < pipeline.step_counter.fall_impact_threshold:
-        return None
-    sos_state = pipeline.handle_fall_or_sos(
-        trigger_reason="Cảm biến điện thoại phát hiện va đập nghi té ngã",
-        gps=caregiver_state.get("latest_location"),
-        force_escalate=False,
-    )
-    alert_router.route_alert(
-        caregiver_state["alerts"],
-        alert_type="FALL_SUSPECTED",
-        message="Phát hiện va đập mạnh từ điện thoại — đang xác minh an toàn.",
-        severity="CRITICAL",
-        source="phone_sensor",
-        is_demo=bool(caregiver_state.get("is_demo_data", True)),
-        notifier=None,
-    )
-    return sos_state
 
 
 def _position_xy(position: Optional[Dict[str, Any]]) -> Optional[Tuple[float, float]]:
@@ -835,59 +849,6 @@ async def get_latest_news(limit: int = Query(3, ge=1, le=5)) -> Dict[str, Any]:
             if not _NEWS_CACHE:
                 raise HTTPException(status_code=502, detail="Chưa lấy được bản tin RSS. Thử lại sau.") from exc
     return {"source": "VnExpress RSS", "source_url": "https://vnexpress.net/rss", "items": _NEWS_CACHE[:limit]}
-
-
-@app.get("/api/v1/map/status")
-def get_map_status() -> Dict[str, Any]:
-    """Kiểm tra trạng thái hợp lệ của bản đồ nhà JSON đang nạp."""
-    return _get_map_status()
-
-
-@app.get("/api/v1/map/template")
-def download_indoor_map_template(request: Request) -> Response:
-    require_current_user(request)
-    content = (BASE_DIR / "configs" / "indoor_map_floorplan_sample.json").read_bytes()
-    return Response(content=content, media_type="application/json", headers={
-        "Content-Disposition": 'attachment; filename="indoor_map_floorplan_sample.json"'
-    })
-
-
-@app.get("/api/v1/map/template.csv")
-def download_indoor_map_csv_template(request: Request) -> Response:
-    require_current_user(request)
-    content = (BASE_DIR / "configs" / "indoor_map_floorplan_sample.csv").read_bytes()
-    return Response(content=content, media_type="text/csv; charset=utf-8", headers={
-        "Content-Disposition": 'attachment; filename="indoor_map_floorplan_sample.csv"'
-    })
-
-
-@app.post("/api/v1/map/upload")
-async def upload_indoor_map(request: Request) -> Dict[str, Any]:
-    """Load a floor-plan JSON or CSV without restarting the camera/dashboard."""
-    global _phone_map_pose, _phone_map_steps
-    require_current_user(request)
-    raw = await request.body()
-    if len(raw) > 256 * 1024:
-        raise HTTPException(status_code=413, detail="File sơ đồ vượt quá 256 KB.")
-    try:
-        if request.headers.get("content-type", "").lower().startswith("text/csv"):
-            map_data = parse_map_from_csv(raw.decode("utf-8-sig"))
-        else:
-            map_data = json.loads(raw)
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise HTTPException(status_code=400, detail=f"File sơ đồ không hợp lệ: {exc}") from exc
-    valid, errors = validate_indoor_map(map_data)
-    if not valid:
-        raise HTTPException(status_code=422, detail=errors)
-    path = LOG_DIR / "indoor_map_uploaded.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(map_data, ensure_ascii=False, indent=2), encoding="utf-8")
-    pipeline.localizer = IndoorLandmarkLocalizer(str(path))
-    _phone_map_pose = None
-    _phone_map_steps = None
-    payload = _get_indoor_minimap_payload()
-    await _broadcast_websocket(dashboard_feed_sockets, {"type": "INDOOR_MAP", "data": payload})
-    return payload
 
 
 @app.post("/api/v1/alerts/{event_id}/ack")
@@ -1046,27 +1007,45 @@ async def _extract_frame_and_bytes_from_request(
     raw_bytes: Optional[bytes] = None
     if file is not None:
         try:
-            raw_bytes = await file.read()
+            raw_bytes = await file.read(MAX_IMAGE_UPLOAD_BYTES + 1)
+            if len(raw_bytes) > MAX_IMAGE_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail="Ảnh vượt giới hạn 5 MiB.")
+        except HTTPException:
+            raise
         except Exception:
-            pass
+            raw_bytes = None
     if not raw_bytes:
         try:
-            body = await request.json()
+            body_bytes = bytearray()
+            async for chunk in request.stream():
+                if len(body_bytes) + len(chunk) > MAX_IMAGE_JSON_BYTES:
+                    raise HTTPException(status_code=413, detail="Payload ảnh vượt giới hạn 7 MiB.")
+                body_bytes.extend(chunk)
+            body = json.loads(body_bytes) if body_bytes else {}
             if isinstance(body, dict):
                 b64_str = body.get("image_base64") or body.get("image") or ""
                 if b64_str:
                     if "," in b64_str:
                         b64_str = b64_str.split(",", 1)[1]
-                    raw_bytes = base64.b64decode(b64_str)
-        except Exception:
-            pass
+                    raw_bytes = base64.b64decode(b64_str, validate=True)
+                    if len(raw_bytes) > MAX_IMAGE_UPLOAD_BYTES:
+                        raise HTTPException(status_code=413, detail="Ảnh vượt giới hạn 5 MiB.")
+        except HTTPException:
+            raise
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError, RuntimeError):
+            raw_bytes = None
     if not raw_bytes:
         return None, None
     try:
         arr = np.frombuffer(raw_bytes, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is not None and img.size > 0:
+            height, width = img.shape[:2]
+            if width > 4096 or height > 4096 or width * height > 16_000_000:
+                raise HTTPException(status_code=413, detail="Kích thước ảnh giải mã vượt giới hạn 16 megapixel.")
             return img, raw_bytes
+    except HTTPException:
+        raise
     except Exception:
         pass
     return None, raw_bytes
@@ -1383,11 +1362,11 @@ async def escalate_sos(req: Optional[SOSEscalateRequest] = None) -> Dict[str, An
 
 @app.post("/api/v1/sos/cancel")
 async def cancel_sos() -> Dict[str, Any]:
+    res = pipeline.sos_engine.cancel_sos()
     try:
         pipeline.brain.set_emergency_mode(False)
     except Exception:
         pass
-    res = pipeline.sos_engine.cancel_sos()
     alert_router.route_alert(
         caregiver_state["alerts"],
         alert_type="SOS_CANCELLED",
@@ -1401,19 +1380,16 @@ async def cancel_sos() -> Dict[str, Any]:
 
 
 @app.get("/api/v1/caregiver/dashboard")
-def get_caregiver_dashboard(request: Request) -> Dict[str, Any]:
+def get_caregiver_dashboard(user: Dict[str, Any] = Depends(require_current_user)) -> Dict[str, Any]:
     """Endpoint cung cấp chỉ số tổng hợp đồng bộ trạng thái thật từ backend cho UI Người giám hộ."""
-    user = get_optional_user(request)
-    if user:
-        _sync_pipeline_profile_for_user(user["id"])
+    _sync_pipeline_profile_for_user(user["id"])
     snap = build_dashboard_snapshot()
-    if user:
-        snap["current_user"] = user
+    snap["current_user"] = user
     return snap
 
 
 @app.post("/api/v1/auth/register")
-async def register_account(req: RegisterRequest) -> JSONResponse:
+async def register_account(req: RegisterRequest, request: Request) -> JSONResponse:
     try:
         user = auth_db.register_user(
             username=req.username,
@@ -1425,7 +1401,8 @@ async def register_account(req: RegisterRequest) -> JSONResponse:
             patient_name=req.patient_name,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        code = status.HTTP_409_CONFLICT if "đăng ký công khai đã đóng" in str(exc) else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
 
     raw_token = auth_db.create_session(user["id"])
     med_profile, contacts = _sync_pipeline_profile_for_user(user["id"])
@@ -1444,6 +1421,7 @@ async def register_account(req: RegisterRequest) -> JSONResponse:
         value=raw_token,
         httponly=True,
         samesite="lax",
+        secure=_request_uses_https(request),
         max_age=7 * 24 * 3600,
         path="/",
     )
@@ -1451,7 +1429,7 @@ async def register_account(req: RegisterRequest) -> JSONResponse:
 
 
 @app.post("/api/v1/auth/login")
-async def login_account(req: LoginRequest) -> JSONResponse:
+async def login_account(req: LoginRequest, request: Request) -> JSONResponse:
     user = auth_db.authenticate_user(req.username, req.password)
     if not user:
         raise HTTPException(
@@ -1476,6 +1454,7 @@ async def login_account(req: LoginRequest) -> JSONResponse:
         value=raw_token,
         httponly=True,
         samesite="lax",
+        secure=_request_uses_https(request),
         max_age=7 * 24 * 3600,
         path="/",
     )
@@ -1579,13 +1558,29 @@ async def websocket_caregiver_dashboard(websocket: WebSocket):
 @app.websocket("/ws/sensors")
 async def websocket_phone_sensors(websocket: WebSocket):
     """
-    Nhận luồng cảm biến gia tốc (ax, ay, az, đơn vị m/s²) + GPS từ điện thoại qua Wi-Fi.
-    Tự động đẩy cập nhật real-time sang `/ws/caregiver`.
+    Nhận mẫu gia tốc từ web mobile; xử lý mọi mẫu, nhưng giới hạn log/snapshot/broadcast dashboard.
     """
+    global _last_sensor_dashboard_broadcast_at, _last_sensor_snapshot_at, _last_sensor_event_log_at
+    if not _get_websocket_user(websocket):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
+        return
     await websocket.accept()
+    window_started = time.monotonic()
+    messages_in_window = 0
     try:
         while True:
             raw_text = await websocket.receive_text()
+            if len(raw_text.encode("utf-8")) > MAX_SENSOR_MESSAGE_BYTES:
+                await websocket.close(code=1009, reason="Sensor message exceeds 8 KiB")
+                break
+            now_rate = time.monotonic()
+            if now_rate - window_started >= 1.0:
+                window_started = now_rate
+                messages_in_window = 0
+            messages_in_window += 1
+            if messages_in_window > 100:
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Sensor rate limit exceeded")
+                break
             try:
                 raw_payload = json.loads(raw_text)
             except json.JSONDecodeError:
@@ -1599,22 +1594,45 @@ async def websocket_phone_sensors(websocket: WebSocket):
                 continue
 
             response = process_sensor_message(raw_payload)
-            event_logger.log_event(channel="/ws/sensors", payload=raw_payload, response=response)
-            if response["event"] in ("STEP_UPDATE", "SOS_VERIFY"):
+            now = time.monotonic()
+            event_name = response.get("event")
+            if event_name == "INVALID_PAYLOAD":
+                await websocket.send_json(response)
+                continue
+            if event_name == "SOS_VERIFY":
+                event_logger.log_event(channel="/ws/sensors", payload=raw_payload, response=response)
                 event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+                _last_sensor_snapshot_at = now
                 await broadcast_dashboard_update()
+                await websocket.send_json(response)
+                continue
+
+            # Sensor sampling can be 25 Hz. Persist and fan out at a slower cadence so
+            # telemetry stays light while the server-side step/fall detector sees every sample.
+            if now - _last_sensor_event_log_at >= 5.0:
+                event_logger.log_event(channel="/ws/sensors", payload=raw_payload, response=response)
+                _last_sensor_event_log_at = now
+            if now - _last_sensor_snapshot_at >= 5.0:
+                event_logger.save_snapshot(caregiver_state, pipeline.step_counter.total_steps)
+                _last_sensor_snapshot_at = now
+            if now - _last_sensor_dashboard_broadcast_at >= 0.5:
+                await broadcast_dashboard_update()
+                _last_sensor_dashboard_broadcast_at = now
             await websocket.send_json(response)
     except WebSocketDisconnect:
         pass
 
 
 @app.websocket("/ws/camera")
-async def websocket_phone_camera(websocket: WebSocket):
+async def websocket_vision_camera(websocket: WebSocket):
     """
-    Nhận frame ảnh camera từ điện thoại qua WebSocket, phân tích đối tượng (MediaPipe),
+    Nhận frame ảnh camera qua WebSocket, phân tích đối tượng (MediaPipe),
     ước lượng độ sâu (Depth-Anything-V2), kiểm tra sai lệch bản đồ & cảnh báo rung Haptic.
     Tích hợp Bộ điều tiết giao thông C++ (Latest-Frame-Only) chống nghẽn & Context Brain.
     """
+    if not _get_websocket_user(websocket):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
+        return
     await websocket.accept()
     camera_ws_clients.add(websocket)
     tc = TrafficController(cam_capacity=2, interactive_capacity=8)
@@ -1633,13 +1651,19 @@ async def websocket_phone_camera(websocket: WebSocket):
                 if "bytes" in msg and msg["bytes"]:
                     _frame_bytes = msg["bytes"]
                 elif "text" in msg and msg["text"]:
+                    if len(msg["text"].encode("utf-8")) > MAX_IMAGE_JSON_BYTES:
+                        await websocket.close(code=1009, reason="Camera message exceeds 7 MiB")
+                        break
                     try:
                         payload = json.loads(msg["text"])
                         if "frame_base64" in payload:
                             b64 = payload["frame_base64"]
                             if "," in b64:
                                 b64 = b64.split(",", 1)[1]
-                            _frame_bytes = base64.b64decode(b64)
+                            _frame_bytes = base64.b64decode(b64, validate=True)
+                            if len(_frame_bytes) > MAX_CAMERA_FRAME_BYTES:
+                                await websocket.close(code=1009, reason="Frame exceeds 2 MiB")
+                                break
                         forced_mode = payload.get("mode")
                     except Exception:
                         _frame_bytes = None
@@ -1651,6 +1675,9 @@ async def websocket_phone_camera(websocket: WebSocket):
                         "data": None,
                     })
                     continue
+                if len(_frame_bytes) > MAX_CAMERA_FRAME_BYTES:
+                    await websocket.close(code=1009, reason="Frame exceeds 2 MiB")
+                    break
 
                 mode_bytes = (str(forced_mode) if forced_mode else "").encode("utf-8")
                 packed = len(mode_bytes).to_bytes(2, "big") + mode_bytes + _frame_bytes
@@ -1695,11 +1722,26 @@ async def websocket_phone_camera(websocket: WebSocket):
                         "data": None,
                     })
                     continue
+                frame_h, frame_w = frame_bgr.shape[:2]
+                if frame_w > 4096 or frame_h > 4096 or frame_w * frame_h > 16_000_000:
+                    await websocket.send_json({
+                        "event": "INVALID_FRAME",
+                        "error": "Kích thước khung hình vượt giới hạn 16 megapixel.",
+                        "data": None,
+                    })
+                    continue
 
                 t0 = time.perf_counter()
                 _mark_device_freshness("camera")
                 f_mode = None if (forced_mode in (None, "", "auto", "all")) else forced_mode
+                req_emergency_generation = pipeline.brain.emergency_generation()
                 brain_res = await asyncio.to_thread(pipeline.process_continuous_frame, frame_bgr, forced_mode=f_mode)
+                if pipeline.brain.emergency_generation() != req_emergency_generation:
+                    continue
+                sos_state = pipeline.sos_engine.get_state()
+                if sos_state and sos_state.get("status") in {"VERIFYING", "ESCALATED"}:
+                    pipeline.brain.set_emergency_mode(True)
+                    continue
 
                 b_state = brain_res.get("brain_state")
                 details = brain_res.get("details", {})
@@ -1772,41 +1814,50 @@ async def websocket_phone_camera(websocket: WebSocket):
                 t.cancel()
 
 
-async def _broadcast_phone_dashboard(payload: dict) -> None:
-    """Gửi thông điệp đồng bộ tới cả Phone stream và Dashboard feed."""
+async def _broadcast_dashboard_camera(payload: dict) -> None:
+    """Gửi thông điệp điều khiển camera tới dashboard và dashboard feed."""
     txt = json.dumps(payload, ensure_ascii=False)
     await asyncio.gather(
-        _broadcast_websocket(phone_stream_sockets, txt),
+        _broadcast_websocket(dashboard_camera_sockets, txt),
         _broadcast_websocket(dashboard_feed_sockets, txt),
     )
 
 
-async def _phone_ai_worker_loop() -> None:
-    """Chạy UnifiedVisionEngine ở background cho luồng camera điện thoại mà không chặn WebSocket."""
-    global _last_phone_ai_time, _latest_phone_frame
+async def _dashboard_ai_worker_loop() -> None:
+    """Chạy UnifiedVisionEngine nền cho camera dashboard mà không chặn WebSocket."""
+    global _last_dashboard_ai_time, _latest_dashboard_frame
     while True:
         await asyncio.sleep(0.03)
-        if _latest_phone_frame is None or len(phone_stream_sockets) == 0:
+        if _latest_dashboard_frame is None or len(dashboard_camera_sockets) == 0:
             continue
         now = time.perf_counter()
-        if now - _last_phone_ai_time < 0.20:
+        if now - _last_dashboard_ai_time < 0.20:
             continue
 
-        frame_bytes = _latest_phone_frame
-        _latest_phone_frame = None
-        _last_phone_ai_time = now
+        frame_bytes = _latest_dashboard_frame
+        _latest_dashboard_frame = None
+        _last_dashboard_ai_time = now
 
-        req_mode = _phone_ai_mode
+        req_mode = _dashboard_camera_mode
         req_target = _active_search_target
         req_sess_id = _search_session_id
-        req_camera_generation = _phone_camera_generation
-        req_heading_deg = _phone_heading_deg
+        req_camera_generation = _dashboard_camera_generation
+        req_emergency_generation = pipeline.brain.emergency_generation()
+
+        sos_state = pipeline.sos_engine.get_state()
+        if sos_state and sos_state.get("status") in {"VERIFYING", "ESCALATED"}:
+            pipeline.brain.set_emergency_mode(True)
+            _latest_dashboard_frame = None
+            continue
 
         try:
-            def _infer(b: bytes, mode: str, target: Optional[str], heading_deg: Optional[float]):
+            def _infer(b: bytes, mode: str, target: Optional[str]):
                 arr = np.frombuffer(b, dtype=np.uint8)
                 img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-                if img is None:
+                if img is None or img.size == 0:
+                    return None, None
+                frame_h, frame_w = img.shape[:2]
+                if frame_w > 4096 or frame_h > 4096 or frame_w * frame_h > 16_000_000:
                     return None, None
                 ai_r = unified_ai.process_frame_auto(img, forced_mode=mode if mode != "auto" else None)
                 ai_r["frame_width"] = int(img.shape[1])
@@ -1819,16 +1870,17 @@ async def _phone_ai_worker_loop() -> None:
                         target,
                         precomputed_obstacles=raw_obs if mode == "auto" else None,
                         search_session_id=req_sess_id,
-                        camera_heading_deg=heading_deg,
                     )
                 return ai_r, search_r
 
-            ai_res, search_res = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target, req_heading_deg)
+            ai_res, search_res = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target)
+            if pipeline.brain.emergency_generation() != req_emergency_generation:
+                continue
             if (
                 not ai_res
-                or len(phone_stream_sockets) == 0
-                or not _phone_camera_active
-                or req_camera_generation != _phone_camera_generation
+                or len(dashboard_camera_sockets) == 0
+                or not _dashboard_camera_active
+                or req_camera_generation != _dashboard_camera_generation
             ):
                 continue
 
@@ -1854,19 +1906,39 @@ async def _phone_ai_worker_loop() -> None:
                         "target": search_target,
                         "status": search_res.get("status"),
                         "direction": search_res.get("direction"),
+                        "direction_vi": search_res.get("direction_vi"),
                         "distance": search_res.get("distance_m"),
                         "earcon": search_res.get("earcon"),
                         "text": search_res.get("speech_text"),
                     },
                     ensure_ascii=False,
                 )
-                await _broadcast_websocket(phone_stream_sockets, s_payload)
+                await _broadcast_websocket(dashboard_camera_sockets, s_payload)
             elif session_still_valid and not _active_search_target:
-                # 1. Báo Tiền VNĐ về điện thoại ngay khi phát hiện
                 curr_item = ai_res.get("currency_detected") or next(
                     (b for b in ai_res.get("boxes", []) if b.get("type") == "CURRENCY"), None
                 )
+                d_item = ai_res.get("danger_item", {})
                 if curr_item:
+                    alert_key = f"currency:{curr_item.get('denomination') or curr_item.get('text_vi') or 'unknown'}"
+                    cooldown = 12.0
+                elif ai_res.get("danger_proximity"):
+                    alert_key = f"proximity:{d_item.get('label_vi') or d_item.get('label') or 'obstacle'}"
+                    cooldown = 12.0
+                else:
+                    alert_key = None
+                    cooldown = 0.0
+
+                now_mono = time.monotonic()
+                for old_key, last_seen in list(_CAMERA_ANNOUNCEMENT_LAST_SEEN.items()):
+                    if now_mono - last_seen > 60.0:
+                        _CAMERA_ANNOUNCEMENT_LAST_SEEN.pop(old_key, None)
+                last_seen = _CAMERA_ANNOUNCEMENT_LAST_SEEN.get(alert_key, 0.0) if alert_key else 0.0
+                should_announce = bool(alert_key and now_mono - last_seen >= cooldown)
+                if alert_key and should_announce:
+                    _CAMERA_ANNOUNCEMENT_LAST_SEEN[alert_key] = now_mono
+
+                if curr_item and should_announce:
                     c_payload = json.dumps(
                         {
                             "type": "CURRENCY_ALERT",
@@ -1878,11 +1950,8 @@ async def _phone_ai_worker_loop() -> None:
                         },
                         ensure_ascii=False,
                     )
-                    await _broadcast_websocket(phone_stream_sockets, c_payload)
-
-                # 2. Báo Cảnh báo va chạm / dẫn đường vật cản gần về điện thoại
-                if ai_res.get("danger_proximity"):
-                    d_item = ai_res.get("danger_item", {})
+                    await _broadcast_websocket(dashboard_camera_sockets, c_payload)
+                elif ai_res.get("danger_proximity") and should_announce:
                     prox_payload = json.dumps(
                         {
                             "type": "PROXIMITY_ALERT",
@@ -1893,9 +1962,9 @@ async def _phone_ai_worker_loop() -> None:
                         },
                         ensure_ascii=False,
                     )
-                    await _broadcast_websocket(phone_stream_sockets, prox_payload)
+                    await _broadcast_websocket(dashboard_camera_sockets, prox_payload)
         except Exception:
-            logger.exception("Phone AI worker iteration failed")
+            logger.exception("Dashboard camera AI worker iteration failed")
 
 
 @app.get("/phone")
@@ -1912,32 +1981,30 @@ async def get_phone_client_page():
     return HTMLResponse("<h1>Chưa tìm thấy web_caregiver/phone_client.html</h1>", status_code=404)
 
 
-@app.websocket("/ws/phone_stream")
-async def ws_phone_stream_endpoint(websocket: WebSocket):
-    """Kênh điện thoại đơn chủ: chỉ một thiết bị được gửi frame/telemetry tại một thời điểm."""
-    global _phone_ai_mode, _active_search_target, _search_session_id, _latest_phone_frame
-    global _phone_camera_active, _phone_camera_generation
-    global _phone_map_pose, _phone_map_steps, _phone_map_last_alert, _phone_preview_send_task
-    global _phone_heading_deg
-    async with _phone_connection_lock:
-        if phone_stream_sockets:
+@app.websocket("/ws/dashboard_camera")
+async def ws_dashboard_camera_endpoint(websocket: WebSocket):
+    """Kênh camera đơn chủ từ browser dashboard máy tính tới AI backend."""
+    global _dashboard_camera_mode, _active_search_target, _search_session_id, _latest_dashboard_frame
+    global _dashboard_camera_active, _dashboard_camera_generation
+    if not _get_websocket_user(websocket):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Authentication required")
+        return
+    async with _dashboard_camera_lock:
+        if dashboard_camera_sockets:
             await websocket.accept()
             await websocket.send_json({
-                "type": "PHONE_REJECTED",
-                "reason": "Đã có một điện thoại đang kết nối. Thiết bị này sẽ thử lại khi phiên hiện tại kết thúc.",
+                "type": "CAMERA_REJECTED",
+                "reason": "Đã có dashboard camera khác đang dùng luồng AI. Hãy đóng phiên đó rồi thử lại.",
             })
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Phone stream slot is occupied")
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Dashboard camera slot is occupied")
             return
         await websocket.accept()
-        phone_stream_sockets.add(websocket)
-        _phone_camera_generation += 1
-        _phone_camera_active = False
-        _latest_phone_frame = None
-        _phone_heading_deg = None
-        _phone_map_pose = None
-        _phone_map_steps = None
+        dashboard_camera_sockets.add(websocket)
+        _dashboard_camera_generation += 1
+        _dashboard_camera_active = False
+        _latest_dashboard_frame = None
 
-    st_msg = json.dumps({"type": "PHONE_STATUS", "connected": True, "count": len(phone_stream_sockets)})
+    st_msg = json.dumps({"type": "CAMERA_CONNECTION", "connected": True, "count": len(dashboard_camera_sockets)})
     for db in list(dashboard_feed_sockets):
         try:
             await db.send_text(st_msg)
@@ -1945,7 +2012,7 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
             pass
 
     try:
-        await websocket.send_json({"type": "PHONE_CONNECTED", "count": 1})
+        await websocket.send_json({"type": "CAMERA_CONNECTED", "count": 1})
         if _active_search_target:
             await websocket.send_text(
                 json.dumps({"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}, ensure_ascii=False)
@@ -1962,125 +2029,54 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                 break
 
             if "bytes" in msg and msg["bytes"]:
-                if not _phone_camera_active:
+                if not _dashboard_camera_active:
                     continue
                 raw_bytes = msg["bytes"]
-                if len(raw_bytes) > MAX_PHONE_FRAME_BYTES:
+                if len(raw_bytes) > MAX_DASHBOARD_FRAME_BYTES:
                     await websocket.close(code=1009, reason="Frame vượt quá giới hạn 2 MiB.")
                     break
-                _latest_phone_frame = raw_bytes
-                _phone_camera_active = True
+                _latest_dashboard_frame = raw_bytes
+                _dashboard_camera_active = True
                 caregiver_state["is_demo_data"] = False
                 _mark_device_freshness("camera")
-                # A slow dashboard must never block the phone receiver or accumulate frames.
-                if dashboard_feed_sockets and (_phone_preview_send_task is None or _phone_preview_send_task.done()):
-                    _phone_preview_send_task = asyncio.create_task(
-                        _broadcast_websocket(dashboard_feed_sockets, raw_bytes, binary=True)
-                    )
+                # Dashboard preview lấy trực tiếp từ MediaStream cục bộ; không echo frame qua mạng.
 
 
             elif "text" in msg and msg["text"]:
                 text_data = msg["text"]
                 handled_search = False
+                command_type = None
+                parsed = None
                 try:
                     parsed = json.loads(text_data)
                     p_type = parsed.get("type")
+                    command_type = p_type
                     if p_type == "SET_MODE":
-                        _phone_ai_mode = parsed.get("mode", "auto")
+                        _dashboard_camera_mode = parsed.get("mode", "auto")
                     elif p_type == "CAMERA_STATUS":
                         next_camera_state = bool(parsed.get("active"))
-                        if next_camera_state != _phone_camera_active:
-                            _phone_camera_generation += 1
-                            _phone_camera_active = next_camera_state
-                            _latest_phone_frame = None
-                            _phone_heading_deg = None
-                        if not _phone_camera_active:
-                            _latest_phone_frame = None
+                        if next_camera_state != _dashboard_camera_active:
+                            _dashboard_camera_generation += 1
+                            _dashboard_camera_active = next_camera_state
+                            _latest_dashboard_frame = None
+                        if not _dashboard_camera_active:
+                            _latest_dashboard_frame = None
                     elif p_type == "VOICE_SEARCH_OBJECT":
                         _set_search_target(parsed.get("target"))
                         handled_search = True
-                        await _broadcast_phone_dashboard(
+                        await _broadcast_dashboard_camera(
                             {"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}
                         )
                     elif p_type == "CANCEL_SEARCH":
                         _set_search_target(None)
                         handled_search = True
-                        await _broadcast_phone_dashboard({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
-                    elif p_type in ("GPS", "REAL_ADDRESS") and parsed.get("lat") is not None and parsed.get("lng") is not None:
-                        caregiver_state["is_demo_data"] = False
-                        caregiver_state["latest_location"] = {
-                            "lat": round(float(parsed["lat"]), 6),
-                            "lng": round(float(parsed["lng"]), 6),
-                            "accuracy_m": parsed.get("accuracy"),
-                            "address": parsed.get("address"),
-                            "source": "phone_hardware_gps",
-                            "updated_at": datetime.now().isoformat(),
-                        }
-                        _mark_device_freshness("gps")
-                        await broadcast_dashboard_update()
-                    elif p_type == "TELEMETRY":
-                        caregiver_state["is_demo_data"] = False
-                        _mark_device_freshness("sensor")
-                        client_steps = parsed.get("steps")
-                        orientation = parsed.get("orientation")
-                        heading = orientation.get("heading") if isinstance(orientation, dict) else None
-                        if type(heading) in (int, float) and math.isfinite(float(heading)) and 0 <= heading < 360:
-                            _phone_heading_deg = float(heading)
-                        sensor_resp = _apply_phone_telemetry(client_steps, parsed.get("accel"))
-                        map_info = _get_indoor_minimap_payload()
-                        if map_info.get("available"):
-                            initial = map_info["initial_position_m"]
-                            if _phone_map_pose is None:
-                                _phone_map_pose = (float(initial[0]), float(initial[1]))
-                            count = int(client_steps or 0)
-                            delta = max(0, min(3, count - _phone_map_steps)) if _phone_map_steps is not None else 0
-                            _phone_map_steps = count
-                            collision = None
-                            orientation = parsed.get("orientation")
-                            heading = orientation.get("heading") if isinstance(orientation, dict) else None
-                            if type(heading) in (int, float) and 0 <= heading < 360:
-                                if delta:
-                                    _phone_map_pose, collision = advance_pose(
-                                        pipeline.localizer.map_data, _phone_map_pose, delta, heading
-                                    )
-                                await _broadcast_websocket(dashboard_feed_sockets, {
-                                    "type": "INDOOR_POSITION", "data": {
-                                        "position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate", "heading_deg": heading},
-                                        "message": "Va chạm: " + collision if collision else "Vị trí ước lượng từ bước chân",
-                                        "collision": collision,
-                                    },
-                                })
-                            if collision and time.monotonic() - _phone_map_last_alert > 2:
-                                _phone_map_last_alert = time.monotonic()
-                                await _broadcast_phone_dashboard({"type": "MAP_COLLISION", "label": collision})
-                        if sensor_resp is not None:
-                            if sensor_resp.get("event") in ("SOS_VERIFY", "STEP_UPDATE"):
-                                await broadcast_dashboard_update()
-                    elif p_type == "FALL_ALERT":
-                        caregiver_state["is_demo_data"] = False
-                        _mark_device_freshness("sensor")
-                        accel = parsed.get("accel") or {}
-                        impact_mag = parsed.get("impact", accel.get("mag"))
-                        sos_state = _handle_phone_fall_alert(impact_mag)
-                        event_logger.log_event("phone_fall_alert", {
-                            "impact": impact_mag if isinstance(impact_mag, (int, float)) else None,
-                            "accepted": sos_state is not None,
-                        })
-                        await websocket.send_json({
-                            "type": "FALL_ALERT_ACK", "accepted": sos_state is not None,
-                            "status": (sos_state or {}).get("status"),
-                        })
-                        if sos_state is not None:
-                            await broadcast_dashboard_update()
-                            if sos_state.get("status") == "ESCALATED":
-                                await _broadcast_phone_dashboard({
-                                    "type": "SOS_ESCALATED",
-                                    "text": "Cảnh báo SOS đã được kích hoạt.",
-                                })
+                        await _broadcast_dashboard_camera({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
                 except Exception:
-                    logger.exception("Phone stream message processing failed")
+                    logger.exception("Dashboard camera message processing failed")
 
-                if not handled_search:
+                if not handled_search and command_type not in {
+                    "SET_MODE", "CAMERA_STATUS", "CMD_VIBRATE", "CMD_VOICE"
+                }:
                     dead = set()
                     for db in list(dashboard_feed_sockets):
                         try:
@@ -2092,25 +2088,16 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
     except (WebSocketDisconnect, Exception):
         pass
     finally:
-        phone_stream_sockets.discard(websocket)
-        if len(phone_stream_sockets) == 0:
-            _phone_camera_generation += 1
-            _latest_phone_frame = None
-            _phone_camera_active = False
-            _phone_map_steps = None
-            _phone_heading_deg = None
+        dashboard_camera_sockets.discard(websocket)
+        if len(dashboard_camera_sockets) == 0:
+            _dashboard_camera_generation += 1
+            _latest_dashboard_frame = None
+            _dashboard_camera_active = False
             _active_search_target = None
-            _phone_ai_mode = "auto"
+            _dashboard_camera_mode = "auto"
             _search_session_id += 1
-            await _broadcast_websocket(
-                dashboard_feed_sockets,
-                {"type": "INDOOR_POSITION", "data": {
-                    "position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate"} if _phone_map_pose else None,
-                    "message": "Điện thoại ngắt kết nối; giữ vị trí minimap gần nhất.",
-                }},
-            )
-        st_disc = json.dumps({"type": "PHONE_STATUS", "connected": len(phone_stream_sockets) > 0, "count": len(phone_stream_sockets)})
-        cancel_msg = json.dumps({"type": "SEARCH_CANCELLED", "search_id": _search_session_id}) if len(phone_stream_sockets) == 0 else None
+        st_disc = json.dumps({"type": "CAMERA_CONNECTION", "connected": len(dashboard_camera_sockets) > 0, "count": len(dashboard_camera_sockets)})
+        cancel_msg = json.dumps({"type": "SEARCH_CANCELLED", "search_id": _search_session_id}) if len(dashboard_camera_sockets) == 0 else None
         for db in list(dashboard_feed_sockets):
             try:
                 await db.send_text(st_disc)
@@ -2122,24 +2109,18 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
 
 @app.websocket("/ws/dashboard_feed")
 async def ws_dashboard_feed_endpoint(websocket: WebSocket):
-    """Kênh phát trực tiếp video + AI HUD + telemetry từ điện thoại sang Dashboard Người giám hộ."""
-    global _phone_ai_mode, _active_search_target, _search_session_id
+    """Kênh phát trạng thái cảm biến và kết quả AI tới Dashboard Người giám hộ."""
+    global _dashboard_camera_mode, _active_search_target, _search_session_id
     if not _get_websocket_user(websocket):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     await websocket.accept()
     dashboard_feed_sockets.add(websocket)
 
-    init_st = json.dumps({"type": "PHONE_STATUS", "connected": len(phone_stream_sockets) > 0, "count": len(phone_stream_sockets)})
+    init_st = json.dumps({"type": "CAMERA_CONNECTION", "connected": len(dashboard_camera_sockets) > 0, "count": len(dashboard_camera_sockets)})
     try:
         await websocket.send_text(init_st)
-        await websocket.send_json({"type": "CAMERA_STATUS", "active": _phone_camera_active})
-        await websocket.send_json({"type": "INDOOR_MAP", "data": _get_indoor_minimap_payload()})
-        if _phone_map_pose is not None:
-            await websocket.send_json({"type": "INDOOR_POSITION", "data": {
-                "position": {"x_m": _phone_map_pose[0], "y_m": _phone_map_pose[1], "confidence": "approximate"},
-                "message": "Vị trí minimap gần nhất",
-            }})
+        await websocket.send_json({"type": "CAMERA_STATUS", "active": _dashboard_camera_active})
         if _active_search_target:
             await websocket.send_text(
                 json.dumps({"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}, ensure_ascii=False)
@@ -2156,28 +2137,33 @@ async def ws_dashboard_feed_endpoint(websocket: WebSocket):
                 cmd = json.loads(data)
                 c_type = cmd.get("type")
                 if c_type == "SET_MODE":
-                    _phone_ai_mode = cmd.get("mode", "auto")
+                    _dashboard_camera_mode = cmd.get("mode", "auto")
                     continue
                 if c_type == "VOICE_SEARCH_OBJECT":
                     _set_search_target(cmd.get("target"))
-                    await _broadcast_phone_dashboard(
+                    await _broadcast_dashboard_camera(
                         {"type": "SEARCH_STARTED", "target": _active_search_target, "search_id": _search_session_id}
                     )
                     continue
                 if c_type == "CANCEL_SEARCH":
                     _set_search_target(None)
-                    await _broadcast_phone_dashboard({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
+                    await _broadcast_dashboard_camera({"type": "SEARCH_CANCELLED", "search_id": _search_session_id})
                     continue
 
-                for p in list(phone_stream_sockets):
+                if c_type not in {"CMD_VIBRATE", "CMD_VOICE"}:
+                    continue
+
+                for p in list(dashboard_camera_sockets):
                     try:
                         if c_type == "CMD_VIBRATE":
                             await p.send_text(json.dumps({"type": "HAPTIC_VIBRATE", "pattern": cmd.get("pattern", [200, 100, 200])}))
                         elif c_type == "CMD_VOICE":
                             await p.send_text(json.dumps({"type": "VOICE_PROMPT", "text": cmd.get("text", "")}))
+                        else:
+                            continue
                     except Exception:
                         try:
-                            await p.close(code=1011, reason="Phone stream is not responding")
+                            await p.close(code=1011, reason="Dashboard camera is not responding")
                         except Exception:
                             pass
             except Exception:

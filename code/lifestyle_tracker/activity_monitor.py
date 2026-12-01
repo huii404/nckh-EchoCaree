@@ -251,6 +251,16 @@ class LifestyleMonitor:
                 f"Tỷ lệ uống thuốc đúng giờ giảm ({int(medication_adherence_rate * 100)}%). Nhắc người bệnh & lưu ý người thân."
             )
 
+        try:
+            parsed_distance = float(distance_km)
+        except (TypeError, ValueError):
+            parsed_distance = None
+        distance_value = (
+            parsed_distance
+            if parsed_distance is not None and np.isfinite(parsed_distance) and parsed_distance >= 0
+            else None
+        )
+
         # 4. Đánh giá bằng mô hình PyOD (chỉ khi model thực sự đã được nạp/train)
         pyod_status = "not_loaded"
         pyod_anomaly = False
@@ -287,15 +297,6 @@ class LifestyleMonitor:
         elif self.pyod_model is not None:
             pyod_status = "input_missing"
 
-        try:
-            parsed_distance = float(distance_km)
-        except (TypeError, ValueError):
-            parsed_distance = None
-        distance_value = (
-            parsed_distance
-            if parsed_distance is not None and np.isfinite(parsed_distance) and parsed_distance >= 0
-            else None
-        )
         progress_pct = round((distance_value / max(self.daily_goal_km, 0.1)) * 100, 1) if distance_value is not None else None
         has_observation = (
             distance_value is not None

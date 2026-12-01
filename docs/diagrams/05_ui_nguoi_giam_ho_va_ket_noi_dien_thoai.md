@@ -20,10 +20,10 @@ flowchart LR
     end
 
     subgraph CAREGIVER_UI["3. DASHBOARD NGƯỜI GIÁM HỘ (web_caregiver/ — 4 Tab, bỏ Camera PC)"]
-        UI_OVERVIEW["Tab Tổng quan<br/>Ưu tiên cảnh báo, GPS từ điện thoại & Radar y tế 2–5km"]
-        UI_CAM["Tab Camera AI<br/>Nhận luồng video / AI HUD và minimap nhà phủ góc dưới;<br/>Tìm đồ vật bằng giọng nói & Sinh trắc học/Góc nghiêng"]
+        UI_OVERVIEW["Tab Tổng quan<br/>Trạng thái, bước chân ước tính, cảnh báo cuộn, GPS & Radar y tế"]
+        UI_CAM["Tab Camera AI<br/>Nhận luồng video / AI HUD và minimap nhà phủ góc dưới;<br/>Cấu hình sơ đồ thu gọn & cảm biến điện thoại"]
         UI_MED["Tab Thuốc & Y tế<br/>Quản lý đơn thuốc 2 chiều, lịch sử OCR & hồ sơ dị ứng"]
-        UI_LOGS["Tab Nhật ký<br/>Log WebSocket JSONL & cảnh báo hệ thống"]
+        UI_PROFILE["Tab Hồ sơ & Cài đặt<br/>Hồ sơ, liên hệ & chẩn đoán log WebSocket JSONL"]
     end
 
     CAM -->|"Binary JPEG"| WS_PHONE
@@ -43,7 +43,7 @@ flowchart LR
     WS_FEED --> UI_CAM
     WS_CARE --> UI_OVERVIEW
     WS_CARE --> UI_MED
-    WS_CARE --> UI_LOGS
+    DB --> UI_PROFILE
     GEO --> UI_OVERVIEW
 ```
 
@@ -58,3 +58,7 @@ flowchart LR
 - Minimap tròn phủ góc dưới preview camera trên dashboard. Map JSON chứa tường cố định, kích thước phòng và vị trí khởi đầu; chấm đỏ di chuyển theo bước chân và hướng điện thoại, va chạm với tường phát cảnh báo. Map test có tọa độ tổng hợp; vị trí là ước lượng có sai số tích lũy. Phòng vượt vùng nhìn thì map cuộn theo vị trí.
 - Marker tròn có chỉ hướng theo điện thoại; không còn nút thử bốn hướng. Tab Camera AI nạp JSON hoặc CSV theo biểu mẫu cột cố định, server kiểm tra rồi lưu JSON. Tường là đoạn thẳng liền hoặc đứt; đồ nội thất là hình chữ nhật hoặc tròn theo tọa độ mét. Dashboard PC không phát voice/bíp; âm thanh cảnh báo ở điện thoại.
 - Hướng mũi tên là hướng la bàn của điện thoại; dịch chuyển chấm là dead reckoning từ bước chân theo heading đó. Logic giả định điện thoại đang cầm cùng hướng đi của người dùng. Nếu xoay điện thoại khi vẫn đi thẳng, vector bước có thể quay theo máy và trông như đi ngược/lệch; đây không phải heading cơ thể hay ý định di chuyển.
+
+- Trên điện thoại, micro xanh dương khi chờ và xanh lá khi trình duyệt báo tiếng nói/đang xử lý. Bộ đếm bước mobile chỉ cộng sau chuỗi ba đỉnh gia tốc có nhịp, cần kiểm chứng trên máy thật.
+
+- Luồng tìm vật ghim mục tiêu sau hai phát hiện liên tiếp phù hợp, báo chưa chắc/chưa thấy và hạn chế lời nhắc lặp; người dùng chủ động kết thúc. Vị trí theo khung hình chỉ mang tính hỗ trợ, không phải dẫn đường hoặc khoảng cách đã kiểm chứng.

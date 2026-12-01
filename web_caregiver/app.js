@@ -20,7 +20,7 @@ function initializePhoneClientQr() {
   }
   qr.hidden = false;
   qr.style.display = "";
-  address.textContent = phoneUrl.href;
+  address.textContent = "";
   const qrUrl = new URL("https://quickchart.io/qr");
   qrUrl.searchParams.set("text", phoneUrl.href);
   qrUrl.searchParams.set("size", "176");
@@ -273,7 +273,7 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.add("active");
     const target = document.getElementById(`tab-${btn.dataset.tab}`);
     if (target) target.classList.add("active");
-    if (btn.dataset.tab === "logs") fetchRecentLogs();
+    if (btn.dataset.tab === "profile" && document.getElementById("diagnosticLogs")?.open) fetchRecentLogs();
     if (btn.dataset.tab === "camera" && window.performance?.clearResourceTimings) {
       window.performance.clearResourceTimings();
     }
@@ -294,6 +294,15 @@ async function fetchDashboard() {
   } catch {
     isBackendConnected = false;
     updateConnectionBadge(false);
+  }
+  if (!isBackendConnected) {
+    const card = document.getElementById("sensorSafetyCard");
+    card?.classList.remove("is-sos", "is-danger");
+    card?.classList.add("is-safe");
+    const value = document.getElementById("sensorSafetyValue");
+    const detail = document.getElementById("sensorSafetyDetail");
+    if (value) value.textContent = "CHƯA KẾT NỐI";
+    if (detail) detail.textContent = "Không thể xác nhận trạng thái an toàn khi mất kết nối";
   }
   syncSosPolling();
   renderAll();
@@ -329,7 +338,7 @@ function connectCaregiverWebSocket() {
           updateConnectionBadge(true, currentState.is_demo_data, "WebSocket");
           syncSosPolling();
           renderAll();
-          if (document.getElementById("tab-logs")?.classList.contains("active")) {
+          if (document.getElementById("tab-profile")?.classList.contains("active") && document.getElementById("diagnosticLogs")?.open) {
             fetchRecentLogs();
           }
         }
@@ -363,6 +372,14 @@ function syncSosPolling() {
 
 function renderAll() {
   if (!currentState) {
+    const sensorCard = document.getElementById("sensorSafetyCard");
+    sensorCard?.classList.remove("is-sos", "is-danger");
+    sensorCard?.classList.add("is-safe");
+    document.getElementById("sensorSafetyValue")?.replaceChildren(document.createTextNode("CHƯA KẾT NỐI"));
+    document.getElementById("sensorSafetyDetail")?.replaceChildren(document.createTextNode("Đang chờ dữ liệu từ điện thoại"));
+    document.getElementById("sosTimer")?.classList.add("hidden");
+    document.getElementById("btnSosEscalate")?.classList.add("hidden");
+    document.getElementById("btnSosCancel")?.classList.add("hidden");
     const kpiEl = document.getElementById("kpiStatus");
     if (kpiEl) {
       kpiEl.textContent = "Chưa kết nối";
@@ -377,7 +394,7 @@ function renderAll() {
   renderCaregiverProfile();
   renderMedicineSection();
   renderAlerts();
-  renderSosBanner();
+  renderCameraSafetyState();
 }
 
 function renderKPIs() {
@@ -407,33 +424,22 @@ function renderKPIs() {
     kpiStatus.textContent = "Đang theo dõi";
     kpiStatus.className = "kpi-value status-safe";
   } else {
-    kpiStatus.textContent = "Bình thường";
-    kpiStatus.className = "kpi-value status-safe";
+    kpiStatus.textContent = "Chưa đủ dữ liệu";
+    kpiStatus.className = "kpi-value";
   }
 
   const timeText = life.timestamp ? new Date(life.timestamp).toLocaleTimeString("vi-VN") : "--:--";
   document.getElementById("kpiStatusSub").textContent = life.timestamp ? `Cập nhật ${timeText}` : "Chưa nhận dữ liệu theo dõi";
 
-  const mapEl = document.getElementById("kpiMapStatus");
-  const mapSubEl = document.getElementById("kpiMapSub");
-  const mapStatus = currentState.map_status;
-  if (mapEl && mapSubEl) {
-    if (!mapStatus) {
-      mapEl.textContent = "--";
-      mapEl.className = "kpi-value";
-      mapSubEl.textContent = "Chưa có thông tin map";
-    } else if (mapStatus.valid) {
-      mapEl.textContent = "Hợp lệ";
-      mapEl.className = "kpi-value status-safe";
-      const bounds = mapStatus.room_bounds ? `${mapStatus.room_bounds[0]}×${mapStatus.room_bounds[1]}m` : "--";
-      mapSubEl.textContent = `Phòng ${bounds} • ${mapStatus.landmark_count ?? 0} mốc cố định`;
-    } else {
-      const mapError = (mapStatus.errors && mapStatus.errors[0]) || "Schema JSON không hợp lệ";
-      const missingMap = mapError.includes("Không tìm thấy file bản đồ");
-      mapEl.textContent = missingMap ? "Chưa cấu hình" : "Lỗi Map";
-      mapEl.className = missingMap ? "kpi-value" : "kpi-value status-danger";
-      mapSubEl.textContent = missingMap ? "Cấu hình ECHOCARE_INDOOR_MAP bằng bản đồ đo thực" : mapError;
-    }
+  const stepsEl = document.getElementById("kpiSteps");
+  const stepsSubEl = document.getElementById("kpiStepsSub");
+  const steps = life.steps;
+  if (Number.isInteger(steps) && steps >= 0 && life.source === "phone_sensor" && life.timestamp) {
+    stepsEl.textContent = new Intl.NumberFormat("vi-VN").format(steps);
+    stepsSubEl.textContent = `Ước tính từ cảm biến • cập nhật ${timeText}`;
+  } else {
+    stepsEl.textContent = "—";
+    stepsSubEl.textContent = "Chưa nhận dữ liệu bước chân";
   }
 
   const freshEl = document.getElementById("kpiFreshness");
@@ -638,7 +644,6 @@ function renderAlerts() {
       })
       .join("") || `<div class="list-item">Chưa có cảnh báo nào được ghi nhận.</div>`;
 
-  document.getElementById("alertsList").innerHTML = html;
   document.getElementById("overviewAlertsList").innerHTML =
     alerts.length > 0 ? html : `<div class="list-item">Hệ thống chưa ghi nhận cảnh báo bất thường.</div>`;
 }
@@ -671,28 +676,46 @@ function renderWsLogs() {
       .join("") || `<div class="list-item">Chưa có log WebSocket nào được lưu hôm nay.</div>`;
 }
 
-function renderSosBanner() {
-  const banner = document.getElementById("sosBanner");
-  const sos = currentState.sos_state;
-  if (!sos) {
-    banner.classList.add("hidden");
-    return;
+// Keep the camera safety card and SOS actions within the Camera AI tab.
+function renderCameraSafetyState() {
+  const sos = currentState?.sos_state;
+  const card = document.getElementById("sensorSafetyCard");
+  const value = document.getElementById("sensorSafetyValue");
+  const detail = document.getElementById("sensorSafetyDetail");
+  const timer = document.getElementById("sosTimer");
+  const escalate = document.getElementById("btnSosEscalate");
+  const cancel = document.getElementById("btnSosCancel");
+  if (!card || !value || !detail) return;
+
+  const fallDetected = card.classList.contains("is-danger");
+  card.classList.toggle("is-sos", Boolean(sos));
+  if (sos) {
+    const escalated = sos.status === "ESCALATED";
+    value.textContent = escalated ? "SOS KHẨN CẤP" : "ĐANG XÁC MINH SOS";
+    detail.textContent = escalated
+      ? `Đã leo thang: ${sos.trigger_reason || "phát hiện sự kiện SOS"}`
+      : `Chờ xác nhận: ${sos.trigger_reason || "đang kiểm tra an toàn"}`;
+    if (timer) {
+      timer.textContent = escalated ? "SOS!" : `${sos.remaining_sec ?? sos.timeout_sec ?? 20}s`;
+      timer.classList.remove("hidden");
+    }
+    escalate?.classList.toggle("hidden", escalated);
+    cancel?.classList.toggle("hidden", escalated);
+  } else {
+    value.textContent = fallDetected ? "CẢNH BÁO TÉ NGÃ" : "AN TOÀN";
+    detail.textContent = fallDetected
+      ? "Gia tốc vượt ngưỡng 24 m/s²; cần kiểm tra người dùng"
+      : "Chưa phát hiện gia tốc bất thường";
+    timer?.classList.add("hidden");
+    escalate?.classList.add("hidden");
+    cancel?.classList.add("hidden");
   }
-  banner.classList.remove("hidden");
-  const startedAt = sos.started_at ? new Date(sos.started_at).toLocaleTimeString("vi-VN") : null;
-  const statusText = sos.status === "ESCALATED" ? "Đã leo thang" : "Đang chờ xác nhận an toàn";
-  document.getElementById("sosBannerTitle").textContent =
-    sos.status === "ESCALATED"
-      ? `ĐÃ LEO THANG KHẨN CẤP: ${sos.trigger_reason}`
-      : `CHỜ XÁC MINH SOS: ${sos.trigger_reason}`;
-  document.getElementById("sosBannerDesc").textContent =
-    sos.status === "ESCALATED"
-      ? `${statusText}${startedAt ? ` • Bắt đầu lúc ${startedAt}` : ""}. Đã ghi nhận tại Backend; kiểm tra trạng thái gửi cảnh báo trong nhật ký.`
-      : `${sos.prompt || "Đang đếm ngược xác minh..."}${startedAt ? ` Bắt đầu lúc ${startedAt}.` : ""}`;
-  document.getElementById("sosTimer").textContent =
-    sos.status === "ESCALATED" ? "SOS!" : `${sos.remaining_sec ?? sos.timeout_sec ?? 20}s`;
-  document.getElementById("btnSosEscalate").classList.toggle("hidden", sos.status === "ESCALATED");
-  document.getElementById("btnSosCancel").classList.toggle("hidden", sos.status === "ESCALATED");
+  card.classList.toggle("is-danger", Boolean(sos) || fallDetected);
+  card.classList.toggle("is-safe", !sos && !fallDetected);
+  if (sos && sos.started_at && sos.status !== "ESCALATED") {
+    const startedAt = new Date(sos.started_at).toLocaleTimeString("vi-VN");
+    detail.textContent += ` · Bắt đầu ${startedAt}`;
+  }
 }
 
 async function sendAction(path, payload = {}, method = "POST") {
@@ -719,7 +742,7 @@ async function sendAction(path, payload = {}, method = "POST") {
     }
     const data = await res.json().catch(() => ({}));
     await fetchDashboard();
-    if (document.getElementById("tab-logs")?.classList.contains("active")) {
+    if (document.getElementById("tab-profile")?.classList.contains("active") && document.getElementById("diagnosticLogs")?.open) {
       await fetchRecentLogs();
     }
     return data;
@@ -902,13 +925,9 @@ document.getElementById("contactsList")?.addEventListener("click", async (e) => 
 });
 
 // Delegated event listener cho nút Xác nhận cảnh báo (chống XSS inline onclick)
-["alertsList", "overviewAlertsList"].forEach((id) => {
-  document.getElementById(id)?.addEventListener("click", (e) => {
-    const btn = e.target.closest(".btn-ack-alert");
-    if (btn && btn.dataset.eventId) {
-      acknowledgeAlert(btn.dataset.eventId);
-    }
-  });
+document.getElementById("overviewAlertsList")?.addEventListener("click", (e) => {
+  const btn = e.target.closest(".btn-ack-alert");
+  if (btn && btn.dataset.eventId) acknowledgeAlert(btn.dataset.eventId);
 });
 
 // General Event Listeners
@@ -917,6 +936,9 @@ document.getElementById("refreshBtn")?.addEventListener("click", () => {
   fetchRecentLogs();
 });
 document.getElementById("btnReloadLogs")?.addEventListener("click", fetchRecentLogs);
+document.getElementById("diagnosticLogs")?.addEventListener("toggle", (event) => {
+  if (event.currentTarget.open && document.getElementById("tab-profile")?.classList.contains("active")) fetchRecentLogs();
+});
 document.getElementById("btnSosCancel")?.addEventListener("click", () => {
   sendAction("/api/v1/sos/cancel");
 });

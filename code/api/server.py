@@ -13,6 +13,7 @@ Chạy thử:
 
 import asyncio
 import hashlib
+import html as html_lib
 import json
 import logging
 import math
@@ -24,8 +25,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Set, Tuple
 import base64
+from xml.etree import ElementTree as ET
 
 import cv2
+import httpx
 import numpy as np
 
 try:
@@ -176,8 +179,7 @@ _phone_map_steps: Optional[int] = None
 _phone_map_last_alert: float = 0.0
 _phone_preview_send_task: Optional[asyncio.Task] = None
 _last_phone_ai_time: float = 0.0
-_last_phone_localization_time: float = 0.0
-_last_phone_localization_xy: Optional[Tuple[float, float]] = None
+_phone_heading_deg: Optional[float] = None
 _phone_ai_worker_task: Optional[asyncio.Task] = None
 _CAMERA_LOG_COOLDOWN: Dict[str, float] = {}
 _REMINDED_MED_SLOTS: Set[str] = set()
@@ -409,139 +411,6 @@ def _get_indoor_minimap_payload() -> Dict[str, Any]:
     }
 
 
-def _estimate_phone_indoor_position(
-    frame: np.ndarray,
-    detections: Optional[List[Dict[str, Any]]],
-) -> Optional[Dict[str, Any]]:
-    """Estimate position from mapped landmarks using metric depth or explicitly approximate reference geometry."""
-    global _last_phone_localization_time, _last_phone_localization_xy
-    now = time.monotonic()
-    if now - _last_phone_localization_time < 1.5:
-        return None
-    _last_phone_localization_time = now
-
-    map_info = _get_indoor_minimap_payload()
-    if not map_info.get("available"):
-        return {"position": None, "message": map_info["message"]}
-    localizer = pipeline.localizer
-    if len(localizer.landmarks) < 2:
-        return {"position": None, "message": map_info["message"]}
-    if frame is None or frame.size == 0 or not detections:
-        return {"position": None, "message": "Chưa nhận diện đủ mốc cố định trong camera."}
-
-    frame_w = frame.shape[1]
-    fov = float(getattr(getattr(pipeline, "drift_detector", None), "horizontal_fov_deg", 60.0))
-    candidates: List[Dict[str, Any]] = []
-    seen_landmarks: Set[str] = set()
-    for item in detections:
-        if not isinstance(item, dict):
-            continue
-        label = _canonical_label(item.get("label"))
-        if not label or label not in localizer.landmarks or label in seen_landmarks:
-            continue
-        bbox = item.get("bbox")
-        if not isinstance(bbox, (tuple, list)) or len(bbox) != 4:
-            continue
-        try:
-            x1, y1, x2, y2 = (int(float(value)) for value in bbox)
-            if x2 <= x1 or y2 <= y1:
-                continue
-            confidence = float(item.get("confidence", item.get("score", 0.5)))
-            if not math.isfinite(confidence) or confidence < 0.35:
-                continue
-            center_ratio = ((x1 + x2) / 2.0) / max(1, frame_w)
-            candidates.append({
-                "label": label,
-                "bbox": (x1, y1, x2, y2),
-                "angle_deg": (center_ratio - 0.5) * fov,
-                "confidence": confidence,
-            })
-            seen_landmarks.add(label)
-        except (TypeError, ValueError, OverflowError):
-            continue
-
-    if len(candidates) < 2:
-        return {"position": None, "message": f"Đang tìm ít nhất 2 mốc cố định ({len(candidates)}/2)."}
-
-    depth_estimator = getattr(pipeline, "depth_estimator", None)
-    if depth_estimator is None:
-        return {"position": None, "message": "Chưa có bộ đo chiều sâu để định vị."}
-    try:
-        depth_map = depth_estimator.predict_depth_map(frame)
-        has_metric_depth = depth_map is not None and not getattr(depth_estimator, "last_depth_is_fallback", True)
-        if not has_metric_depth:
-            depth_map = None
-    except Exception:
-        logger.exception("Phone indoor minimap depth estimation failed")
-        depth_map = None
-        has_metric_depth = False
-
-    observations: List[Dict[str, Any]] = []
-    for candidate in candidates:
-        try:
-            if has_metric_depth:
-                distance_m = float(depth_estimator.estimate_object_distance_m(
-                    depth_map,
-                    candidate["bbox"],
-                    round_to_half_m=False,
-                    use_pinhole_hybrid=True,
-                    label=candidate["label"],
-                ))
-            else:
-                distance_m = depth_estimator.estimate_reference_distance_m(
-                    candidate["bbox"], candidate["label"], frame_w
-                )
-                if distance_m is None:
-                    continue
-            if not math.isfinite(distance_m) or distance_m <= 0.0:
-                continue
-            observations.append({
-                "label": candidate["label"],
-                "distance_m": distance_m,
-                "angle_deg": candidate["angle_deg"],
-                "confidence": candidate["confidence"],
-            })
-        except (TypeError, ValueError, OverflowError):
-            continue
-
-    if len(observations) < 2:
-        method = "chiều sâu" if has_metric_depth else "kích thước vật thể"
-        return {"position": None, "message": f"Đang tìm 2 mốc có {method} hợp lệ ({len(observations)}/2)."}
-    prior = _last_phone_localization_xy
-    try:
-        position = localizer.estimate_user_position(observations, prior_position=prior)
-    except Exception:
-        logger.exception("Phone indoor minimap localization failed")
-        return {"position": None, "message": "Không giải được vị trí từ các mốc đang thấy."}
-    if not position:
-        return {"position": None, "message": "Các mốc chưa đủ nhất quán để đặt vị trí."}
-    min_spread = 1.0 if has_metric_depth else 1.5
-    if float(position.get("spread_m", math.inf)) > min_spread:
-        return {"position": None, "message": "Sai số giữa các mốc còn lớn; đang xác minh lại."}
-    if has_metric_depth:
-        if position.get("confidence") not in {"high", "medium"} or len(position.get("matched_landmarks", [])) < 3:
-            return {"position": None, "message": "Đang chờ ít nhất 3 mốc và chiều sâu metric đủ tin cậy."}
-    else:
-        if len(position.get("matched_landmarks", [])) < 2:
-            return {"position": None, "message": "Cần ít nhất 2 mốc để ước lượng vị trí gần đúng."}
-        position["confidence"] = "approximate"
-        position["method"] = "reference_object_size_trilateration"
-
-    x_m, y_m = float(position["x_m"]), float(position["y_m"])
-    width_m, length_m = localizer.room_bounds
-    if not (0.0 <= x_m <= width_m and 0.0 <= y_m <= length_m):
-        return {"position": None, "message": "Ước lượng nằm ngoài ranh giới phòng; đang xác minh lại."}
-    position["x_m"] = x_m
-    position["y_m"] = y_m
-    _last_phone_localization_xy = (x_m, y_m)
-    message = (
-        "Vị trí gần đúng · kích thước vật thể tham chiếu"
-        if not has_metric_depth
-        else "Đã cập nhật từ mốc trong nhà."
-    )
-    return {"position": position, "message": message}
-
-
 def _record_sos_escalation(result: Dict[str, Any]) -> None:
     routed = alert_router.route_alert(
         caregiver_state["alerts"], alert_type="SOS_ESCALATED",
@@ -724,6 +593,7 @@ async def _start_background_schedulers() -> None:
 
 
 async def _sos_expiry_loop() -> None:
+    # Poll the authoritative backend state so a lost dashboard connection cannot stop SOS escalation.
     while True:
         try:
             await asyncio.sleep(0.5)
@@ -810,7 +680,6 @@ def _set_search_target(target: Optional[str]) -> None:
     global _active_search_target, _search_session_id
     _active_search_target = target
     _search_session_id += 1
-    unified_ai.reset_search_state()
 
 
 def _apply_phone_telemetry(client_steps: Optional[int], accel: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -891,6 +760,9 @@ def health_check() -> Dict[str, Any]:
 
 _TTS_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
 _TTS_CACHE_MAX = 121
+NEWS_RSS_URL = "https://vnexpress.net/rss/tin-moi-nhat.rss"
+_NEWS_CACHE: List[Dict[str, str]] = []
+_NEWS_CACHE_AT = 0.0
 
 
 @app.get("/api/v1/tts")
@@ -918,6 +790,51 @@ async def synthesize_vietnamese_tts(text: str = Query(..., min_length=1, max_len
     except Exception:
         pass
     return Response(status_code=204)
+
+
+@app.get("/api/v1/news/latest")
+async def get_latest_news(limit: int = Query(3, ge=1, le=5)) -> Dict[str, Any]:
+    """Read short, attributed headlines and summaries from VnExpress's official RSS feed."""
+    global _NEWS_CACHE, _NEWS_CACHE_AT
+    now = time.monotonic()
+    if now - _NEWS_CACHE_AT >= 300 or not _NEWS_CACHE:
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(8.0, connect=3.0),
+                follow_redirects=True,
+                headers={"User-Agent": "EchoCaree RSS reader/1.0"},
+            ) as client:
+                response = await client.get(NEWS_RSS_URL)
+                response.raise_for_status()
+            root = ET.fromstring(response.content)
+            items: List[Dict[str, str]] = []
+            for item in root.findall(".//item"):
+                values = {
+                    node.tag.rsplit("}", 1)[-1]: (node.text or "")
+                    for node in item
+                }
+                title = re.sub(r"\s+", " ", html_lib.unescape(values.get("title", ""))).strip()
+                if not title:
+                    continue
+                summary = html_lib.unescape(re.sub(r"<[^>]*>", " ", values.get("description", "")))
+                summary = re.sub(r"\s+", " ", summary).strip()
+                items.append({
+                    "title": title[:240],
+                    "summary": summary[:500],
+                    "link": values.get("link", ""),
+                    "published_at": values.get("pubDate", ""),
+                })
+                if len(items) >= 5:
+                    break
+            if not items:
+                raise ValueError("RSS không có tin hợp lệ")
+            _NEWS_CACHE = items
+            _NEWS_CACHE_AT = now
+        except (httpx.HTTPError, ET.ParseError, ValueError) as exc:
+            logger.warning("Could not load VnExpress RSS feed: %s", exc)
+            if not _NEWS_CACHE:
+                raise HTTPException(status_code=502, detail="Chưa lấy được bản tin RSS. Thử lại sau.") from exc
+    return {"source": "VnExpress RSS", "source_url": "https://vnexpress.net/rss", "items": _NEWS_CACHE[:limit]}
 
 
 @app.get("/api/v1/map/status")
@@ -1883,9 +1800,10 @@ async def _phone_ai_worker_loop() -> None:
         req_target = _active_search_target
         req_sess_id = _search_session_id
         req_camera_generation = _phone_camera_generation
+        req_heading_deg = _phone_heading_deg
 
         try:
-            def _infer(b: bytes, mode: str, target: Optional[str]):
+            def _infer(b: bytes, mode: str, target: Optional[str], heading_deg: Optional[float]):
                 arr = np.frombuffer(b, dtype=np.uint8)
                 img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                 if img is None:
@@ -1900,10 +1818,12 @@ async def _phone_ai_worker_loop() -> None:
                         img,
                         target,
                         precomputed_obstacles=raw_obs if mode == "auto" else None,
+                        search_session_id=req_sess_id,
+                        camera_heading_deg=heading_deg,
                     )
                 return ai_r, search_r
 
-            ai_res, search_res = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target)
+            ai_res, search_res = await asyncio.to_thread(_infer, frame_bytes, req_mode, req_target, req_heading_deg)
             if (
                 not ai_res
                 or len(phone_stream_sockets) == 0
@@ -1927,13 +1847,12 @@ async def _phone_ai_worker_loop() -> None:
 
             if valid_search and search_res:
                 search_target = _active_search_target
-                if search_res.get("arrived"):
-                    _set_search_target(None)
                 s_payload = json.dumps(
                     {
-                        "type": "OBJECT_FOUND" if search_res["status"] == "FOUND" and not search_res.get("arrived") else "SEARCH_STATUS",
+                        "type": "OBJECT_FOUND" if search_res["status"] == "FOUND" else "SEARCH_STATUS",
                         "search_id": req_sess_id,
                         "target": search_target,
+                        "status": search_res.get("status"),
                         "direction": search_res.get("direction"),
                         "distance": search_res.get("distance_m"),
                         "earcon": search_res.get("earcon"),
@@ -1942,12 +1861,6 @@ async def _phone_ai_worker_loop() -> None:
                     ensure_ascii=False,
                 )
                 await _broadcast_websocket(phone_stream_sockets, s_payload)
-                if search_res.get("arrived"):
-                    await _broadcast_websocket(phone_stream_sockets, json.dumps({
-                        "type": "SEARCH_ARRIVED",
-                        "search_id": req_sess_id,
-                        "target": search_target,
-                    }, ensure_ascii=False))
             elif session_still_valid and not _active_search_target:
                 # 1. Báo Tiền VNĐ về điện thoại ngay khi phát hiện
                 curr_item = ai_res.get("currency_detected") or next(
@@ -2003,9 +1916,9 @@ async def get_phone_client_page():
 async def ws_phone_stream_endpoint(websocket: WebSocket):
     """Kênh điện thoại đơn chủ: chỉ một thiết bị được gửi frame/telemetry tại một thời điểm."""
     global _phone_ai_mode, _active_search_target, _search_session_id, _latest_phone_frame
-    global _last_phone_localization_time, _last_phone_localization_xy
     global _phone_camera_active, _phone_camera_generation
     global _phone_map_pose, _phone_map_steps, _phone_map_last_alert, _phone_preview_send_task
+    global _phone_heading_deg
     async with _phone_connection_lock:
         if phone_stream_sockets:
             await websocket.accept()
@@ -2020,6 +1933,7 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
         _phone_camera_generation += 1
         _phone_camera_active = False
         _latest_phone_frame = None
+        _phone_heading_deg = None
         _phone_map_pose = None
         _phone_map_steps = None
 
@@ -2079,8 +1993,7 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                             _phone_camera_generation += 1
                             _phone_camera_active = next_camera_state
                             _latest_phone_frame = None
-                            _last_phone_localization_xy = None
-                            _last_phone_localization_time = 0.0
+                            _phone_heading_deg = None
                         if not _phone_camera_active:
                             _latest_phone_frame = None
                     elif p_type == "VOICE_SEARCH_OBJECT":
@@ -2109,6 +2022,10 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
                         caregiver_state["is_demo_data"] = False
                         _mark_device_freshness("sensor")
                         client_steps = parsed.get("steps")
+                        orientation = parsed.get("orientation")
+                        heading = orientation.get("heading") if isinstance(orientation, dict) else None
+                        if type(heading) in (int, float) and math.isfinite(float(heading)) and 0 <= heading < 360:
+                            _phone_heading_deg = float(heading)
                         sensor_resp = _apply_phone_telemetry(client_steps, parsed.get("accel"))
                         map_info = _get_indoor_minimap_payload()
                         if map_info.get("available"):
@@ -2181,9 +2098,8 @@ async def ws_phone_stream_endpoint(websocket: WebSocket):
             _latest_phone_frame = None
             _phone_camera_active = False
             _phone_map_steps = None
+            _phone_heading_deg = None
             _active_search_target = None
-            _last_phone_localization_time = 0.0
-            _last_phone_localization_xy = None
             _phone_ai_mode = "auto"
             _search_session_id += 1
             await _broadcast_websocket(

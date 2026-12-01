@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import deque
 import logging
+import math
 import re
 import time
 from pathlib import Path
@@ -233,6 +234,9 @@ class UnifiedVisionEngine:
         self._last_search_query: Optional[str] = None
         self._pinned_box: Optional[List[int]] = None
         self._search_anchor: Optional[Dict[str, Any]] = None
+        self._search_candidate: Optional[Dict[str, Any]] = None
+        self._search_pin_ts: Optional[float] = None
+        self._search_session_id: Optional[int] = None
 
     def _init_yolo_model(self) -> None:
         if not YOLO_MODEL_PATH.exists():
@@ -862,15 +866,23 @@ class UnifiedVisionEngine:
         self._last_search_query = None
         self._pinned_box = None
         self._search_anchor = None
+        self._search_candidate = None
+        self._search_pin_ts = None
+        self._search_session_id = None
 
     def search_target_object(
         self,
         frame_bgr: np.ndarray,
         target_query: str,
         precomputed_obstacles: Optional[List[Dict[str, Any]]] = None,
+        search_session_id: Optional[int] = None,
+        camera_heading_deg: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Tìm kiếm đồ vật bằng giọng nói có Pinning đối tượng & Anchor hướng dẫn khi mất dấu."""
         t0 = time.perf_counter()
+        if search_session_id is not None and search_session_id != self._search_session_id:
+            self.reset_search_state()
+            self._search_session_id = search_session_id
         q = (target_query or "").lower().strip()
         q = re.sub(
             r"^(?:(?:echo\s*(?:care|ơi)?|trợ\s*lý\s*(?:ơi)?|tìm\s*kiếm|tìm\s*giúp|tìm\s*giùm|tìm\s*cho\s*(?:tôi|mình)|tìm|kiếm\s*giúp|kiếm\s*giùm|kiếm|xem|hỏi|chỉ\s*đường\s*tới|dẫn\s*đường\s*tới|có\s*thấy)\s+|cái\s+|chiếc\s+)+",
@@ -883,7 +895,13 @@ class UnifiedVisionEngine:
             self._last_search_query = q
             self._pinned_box = None
             self._search_anchor = None
+            self._search_candidate = None
+            self._search_pin_ts = None
 
+        now = time.monotonic()
+        if self._search_pin_ts is not None and now - self._search_pin_ts > 2.0:
+            self._pinned_box = None
+            self._search_pin_ts = None
         h, w = frame_bgr.shape[:2]
         found_item = None
 
@@ -915,7 +933,7 @@ class UnifiedVisionEngine:
                 obstacles = self.detect_person_and_obstacles(frame_bgr, conf_threshold=0.26)
 
             keyword_map = [
-                (("laptop", "máy tính xách tay", "máy tính"), ["laptop", "computer keyboard", "computer mouse", "computer monitor"]),
+                (("laptop", "máy tính xách tay", "máy tính"), ["laptop"]),
                 (("điện thoại", "phone", "di động", "máy điện thoại"), ["mobile phone", "cell phone", "telephone"]),
                 (("màn hình", "tivi", "ti vi", "tv"), ["computer monitor", "tv", "television"]),
                 (("chuột",), ["computer mouse", "mouse"]),
@@ -925,7 +943,8 @@ class UnifiedVisionEngine:
                 (("kính", "mắt kính", "kính mắt"), ["glasses", "sunglasses"]),
                 (("chìa khóa", "khóa"), ["key", "keys"]),
                 (("túi", "ba lô", "balo", "cặp"), ["backpack", "handbag", "bag", "suitcase"]),
-                (("chai nước", "bình nước", "chai", "cốc", "ly", "nước"), ["bottle", "water bottle", "cup", "mug", "coffee cup"]),
+                (("chai nước", "bình nước", "chai"), ["bottle", "water bottle"]),
+                (("cốc", "ly"), ["cup", "mug", "coffee cup"]),
                 (("ghế",), ["chair", "couch", "sofa"]),
                 (("giường",), ["bed"]),
                 (("bàn",), ["desk", "table", "coffee table", "dining table"]),
@@ -948,77 +967,95 @@ class UnifiedVisionEngine:
             ]
 
             if matched:
-                if self._pinned_box is not None and len(matched) > 1:
-                    matched_with_iou = sorted(
-                        ((self._box_iou(self._pinned_box, m["bbox"]), m) for m in matched),
-                        key=lambda item: item[0],
-                        reverse=True,
-                    )
-                    if matched_with_iou[0][0] >= 0.20:
-                        found_item = matched_with_iou[0][1]
-
-                if found_item is None:
-                    if "bên trái" in q or "trái" in q:
+                if self._pinned_box is not None:
+                    associated = [(self._box_iou(self._pinned_box, m["bbox"]), m) for m in matched]
+                    overlap, candidate = max(associated, key=lambda item: item[0])
+                    # Không âm thầm chuyển ghim sang vật cùng loại khi vật cũ mất dấu.
+                    if overlap >= 0.20:
+                        found_item = candidate
+                else:
+                    if "trái" in q:
                         matched.sort(key=lambda x: (x["bbox"][0] + x["bbox"][2]) / 2.0)
-                    elif "bên phải" in q or "phải" in q:
+                    elif "phải" in q:
                         matched.sort(key=lambda x: -(x["bbox"][0] + x["bbox"][2]) / 2.0)
-                    elif "ở giữa" in q or "giữa" in q:
+                    elif "giữa" in q:
                         matched.sort(key=lambda x: abs(((x["bbox"][0] + x["bbox"][2]) / (2.0 * w)) - 0.5))
                     else:
-                        matched.sort(key=lambda x: (x.get("distance_m", 99.0), -x.get("confidence", 0.0)))
+                        matched.sort(key=lambda x: -x.get("confidence", 0.0))
                     found_item = matched[0]
 
-                self._pinned_box = list(found_item["bbox"])
+        if found_item and self._pinned_box is not None and self._box_iou(self._pinned_box, found_item["bbox"]) < 0.20:
+            found_item = None
 
         if found_item:
             bx = found_item["bbox"]
+            confidence = found_item.get("confidence")
+            confidence = float(confidence) if isinstance(confidence, (int, float)) and not isinstance(confidence, bool) and math.isfinite(confidence) else 0.0
+            previous = self._search_candidate
+            same_candidate = bool(previous and now - previous["ts"] <= 1.5
+                                  and previous["label"] == found_item.get("label")
+                                  and self._box_iou(previous["bbox"], bx) >= 0.20)
+            hits = previous["hits"] + 1 if same_candidate and confidence >= 0.45 else (1 if confidence >= 0.45 else 0)
+            self._search_candidate = {"bbox": list(bx), "label": found_item.get("label"), "hits": hits, "ts": now}
             xc = (bx[0] + bx[2]) / (2.0 * max(1, w))
             yc = (bx[1] + bx[3]) / (2.0 * max(1, h))
-            dist = found_item.get("distance_m", 1.0)
-            name_vi = found_item.get("label_vi", q)
-            self._search_anchor = {"xc": xc, "yc": yc, "name_vi": name_vi, "ts": time.monotonic()}
-
+            name_vi = found_item.get("label_vi") or q
+            if hits < 2:
+                return {
+                    "status": "UNCERTAIN", "target_query": q, "found_item": found_item,
+                    "direction": "scanning", "direction_vi": "chưa chắc chắn", "distance_m": None,
+                    "arrived": False, "earcon": None,
+                    "speech_text": f"Có thể thấy {q}, chưa chắc chắn. Hãy giữ camera yên để kiểm tra.",
+                    "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                }
+            self._pinned_box = list(bx)
+            self._search_pin_ts = now
+            self._search_anchor = {
+                "xc": xc, "yc": yc, "name_vi": name_vi, "ts": now,
+                "heading_deg": camera_heading_deg,
+            }
             if xc < 0.35:
-                direction, dir_vi, dir_cmd, earcon = "left", "ở chếch bên trái", "Quay sang trái một chút", "TURN_LEFT"
+                direction, dir_vi, earcon = "left", "bên trái khung hình", "TURN_LEFT"
             elif xc > 0.65:
-                direction, dir_vi, dir_cmd, earcon = "right", "ở chếch bên phải", "Quay sang phải một chút", "TURN_RIGHT"
+                direction, dir_vi, earcon = "right", "bên phải khung hình", "TURN_RIGHT"
             else:
-                direction, dir_vi, dir_cmd, earcon = "straight", "ở ngay phía trước", "Hướng thẳng phía trước", "OBJECT_FOUND"
-
-            arrived = dist <= 0.8
-            if arrived:
-                earcon = "CHIME_ARRIVED"
-                speech_text = f"Đã đến nơi! {name_vi} ngay trước mặt bạn!"
-            else:
-                speech_text = f"{dir_cmd}. {name_vi} {dir_vi}, cách khoảng {dist} mét."
-
+                direction, dir_vi, earcon = "straight", "giữa khung hình", "OBJECT_FOUND"
             return {
-                "status": "FOUND",
-                "target_query": q,
-                "found_item": found_item,
-                "direction": direction,
-                "direction_vi": dir_vi,
-                "distance_m": dist,
-                "arrived": arrived,
-                "earcon": earcon,
-                "speech_text": speech_text,
+                "status": "FOUND", "target_query": q, "found_item": found_item,
+                "direction": direction, "direction_vi": dir_vi, "distance_m": None,
+                "arrived": False, "earcon": earcon,
+                "speech_text": f"Đã thấy {name_vi} ở {dir_vi}. Hãy kiểm tra bằng tay khi an toàn.",
                 "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
+        self._search_candidate = None
         recovery_text = f"Chưa thấy {q}. Hãy lia nhẹ camera xung quanh phòng"
         recovery_dir = "scanning"
         if self._search_anchor and (time.monotonic() - self._search_anchor["ts"]) <= 8.0:
             axc, ayc = self._search_anchor["xc"], self._search_anchor["yc"]
-            if axc < 0.28:
+            previous_heading = self._search_anchor.get("heading_deg")
+            if (
+                isinstance(previous_heading, (int, float))
+                and isinstance(camera_heading_deg, (int, float))
+                and math.isfinite(previous_heading)
+                and math.isfinite(camera_heading_deg)
+            ):
+                # Compass headings increase clockwise; reverse the recent camera turn to re-find the pinned object.
+                delta = ((camera_heading_deg - previous_heading + 180.0) % 360.0) - 180.0
+                if 12.0 <= abs(delta) <= 120.0:
+                    recovery_dir = "left" if delta > 0 else "right"
+                    opposite = "trái" if delta > 0 else "phải"
+                    recovery_text = f"Camera vừa quay sang {'phải' if delta > 0 else 'trái'}; quay chậm sang {opposite} để tìm lại {q}."
+            if recovery_dir == "scanning" and axc < 0.28:
                 recovery_dir = "left"
-                recovery_text = f"{q} vừa lệch sang trái. Hãy quay nhẹ camera sang trái"
-            elif axc > 0.72:
+                recovery_text = f"Trước đó có thể thấy {q} phía trái khung hình. Hãy quay camera chậm và kiểm tra lại"
+            elif recovery_dir == "scanning" and axc > 0.72:
                 recovery_dir = "right"
-                recovery_text = f"{q} vừa lệch sang phải. Hãy quay nhẹ camera sang phải"
-            elif ayc < 0.25:
-                recovery_text = f"{q} ở phía trên. Hãy hơi ngẩng camera lên"
-            elif ayc > 0.75:
-                recovery_text = f"{q} ở phía dưới. Hãy hơi cúi camera xuống"
+                recovery_text = f"Trước đó có thể thấy {q} phía phải khung hình. Hãy quay camera chậm và kiểm tra lại"
+            elif recovery_dir == "scanning" and ayc < 0.25:
+                recovery_text = f"Trước đó có thể thấy {q} phía trên khung hình. Hãy kiểm tra lại"
+            elif recovery_dir == "scanning" and ayc > 0.75:
+                recovery_text = f"Trước đó có thể thấy {q} phía dưới khung hình. Hãy kiểm tra lại"
 
         return {
             "status": "NOT_FOUND",
@@ -1028,7 +1065,7 @@ class UnifiedVisionEngine:
             "direction_vi": "chưa thấy",
             "distance_m": None,
             "arrived": False,
-            "earcon": "RADAR_PING",
+            "earcon": "TURN_LEFT" if recovery_dir == "left" else "TURN_RIGHT" if recovery_dir == "right" else None,
             "speech_text": recovery_text,
             "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         }

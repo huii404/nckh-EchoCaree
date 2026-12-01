@@ -23,7 +23,7 @@ Dự án tập trung giải quyết bài toán tự chủ sinh hoạt và an to�
 
 > **Rà soát hồi quy 27/11/2026:** Nhật ký cũ ghi 35/35 ở một số nhóm và 10 pass/1 skip ở nhóm server/geo; file báo cáo được dẫn không có trong checkout hiện tại. Xem số này là kết quả lịch sử, chưa tái kiểm chứng.
 
-> **Kết nối điện thoại:** Tab Camera AI của dashboard hiển thị mã QR để mở `/phone` trên điện thoại cùng mạng Wi-Fi, giảm thao tác nhập địa chỉ thủ công. Ảnh QR tải từ QuickChart; URL luôn có dạng chữ làm đường dự phòng.
+> **Kết nối điện thoại:** Tab Camera AI của dashboard hiển thị mã QR để mở `/phone` trên điện thoại cùng mạng Wi-Fi, giảm thao tác nhập địa chỉ thủ công. Ảnh QR tải từ QuickChart; địa chỉ mở thủ công xuất hiện nếu tải QR thất bại.
 
 > **Camera điện thoại qua LAN:** `getUserMedia` cần secure context (HTTPS hoặc localhost trên chính thiết bị). URL LAN dùng HTTP có thể bị chặn; kiểm tra trên trình duyệt đích.
 
@@ -62,3 +62,11 @@ Ngày 2026-11-30 đã dọn dataset và checkpoint train gộp thử nghiệm đ
 
 Android phải mở `/phone` qua HTTPS tunnel; QR bị ẩn khi Dashboard mở bằng localhost/HTTP để tránh quét URL không dùng được trên điện thoại. SOS backend có bộ đếm tự leo thang, log/ACK va chạm, và kênh SMTP tùy chọn với trạng thái gửi riêng. Webhook mẫu không còn trỏ vào route POST chưa tồn tại.
 
+
+> **Mobile:** Web Speech API báo xanh dương khi chờ, xanh lá khi ghi nhận hoặc xử lý tiếng nói. Bộ đếm bước trên điện thoại lọc độ lớn gia tốc gồm trọng lực và xác nhận ba đỉnh có nhịp; cần đo thực tế để hiệu chỉnh và đánh giá sai số.
+
+> **Dashboard:** Bốn tab gồm Tổng quan (cảnh báo), Thuốc & Y tế, Camera AI (cấu hình sơ đồ thu gọn), Hồ sơ & Cài đặt (mục Chẩn đoán hệ thống chứa log WebSocket).
+
+> **Tổng quan:** Ưu tiên trạng thái theo dõi, bước chân ước tính, kết nối camera và thuốc; danh sách cảnh báo giới hạn chiều cao và cuộn. Không suy ra sinh hoạt bình thường chỉ từ dữ liệu bước chân.
+
+> **Tìm vật tiếng Việt:** chia trạng thái chưa thấy / chưa chắc / nhận diện ổn định, xác nhận hai khung cùng mục tiêu, giữ ghim tối đa hai giây khi mất dấu và hạn chế lời nhắc lặp. Không tự kết luận đã đến vật từ khoảng cách chưa hiệu chuẩn; cần thử nghiệm trên thiết bị thật và cùng người dùng.

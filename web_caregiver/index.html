@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EchoCaree Caregiver</title>
-  <link rel="stylesheet" href="./styles.css?v=20261129-minimap-fix" />
+  <link rel="stylesheet" href="./styles.css?v=20261201-overview" />
 </head>
 
 <body>
@@ -119,29 +119,10 @@
     <button class="tab-btn active" data-tab="overview" type="button">Tổng quan</button>
     <button class="tab-btn" data-tab="medicine" type="button">Thuốc &amp; Y tế</button>
     <button class="tab-btn" data-tab="camera" type="button">Camera AI</button>
-    <button class="tab-btn" data-tab="logs" type="button">Nhật ký</button>
-    <button class="tab-btn" data-tab="profile" type="button">Hồ sơ</button>
+    <button class="tab-btn" data-tab="profile" type="button">Hồ sơ &amp; Cài đặt</button>
   </nav>
 
   <main class="container">
-    <!-- Banner Cảnh báo Khẩn cấp Smart SOS -->
-    <section id="sosBanner" class="sos-banner hidden" role="alert">
-      <div class="sos-banner-content">
-        <div>
-          <span class="sos-tag">SMART SOS</span>
-          <h2 id="sosBannerTitle">Đang xác minh tình trạng người bệnh...</h2>
-          <p id="sosBannerDesc">Đang chờ phản hồi xác minh an toàn.</p>
-        </div>
-        <div class="sos-countdown-box">
-          <span id="sosTimer" class="sos-timer">20s</span>
-          <div class="sos-actions">
-            <button id="btnSosEscalate" class="btn btn-danger" type="button">Leo thang</button>
-            <button id="btnSosCancel" class="btn btn-secondary" type="button">An toàn</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- TAB 1: TỔNG QUAN -->
     <section id="tab-overview" class="tab-panel active">
       <div class="overview-intro">
@@ -150,14 +131,14 @@
       </div>
       <div class="kpi-grid">
         <article class="card kpi-card">
-          <span class="kpi-label">Trạng thái</span>
+          <span class="kpi-label">Tình trạng theo dõi</span>
           <strong id="kpiStatus" class="kpi-value">--</strong>
           <span id="kpiStatusSub" class="kpi-sub">Đang tải...</span>
         </article>
         <article class="card kpi-card">
-          <span class="kpi-label">Bản đồ nhà (JSON)</span>
-          <strong id="kpiMapStatus" class="kpi-value">--</strong>
-          <span id="kpiMapSub" class="kpi-sub">Đang kiểm tra map...</span>
+          <span class="kpi-label">Bước chân ước tính</span>
+          <strong id="kpiSteps" class="kpi-value">—</strong>
+          <span id="kpiStepsSub" class="kpi-sub">Chưa nhận dữ liệu bước chân</span>
         </article>
         <article class="card kpi-card">
           <span class="kpi-label">Luồng thiết bị</span>
@@ -179,7 +160,7 @@
               <p class="card-desc">Sự kiện mới nhất và trạng thái xử lý</p>
             </div>
           </div>
-          <div id="overviewAlertsList" class="list-stack"></div>
+          <div id="overviewAlertsList" class="list-stack overview-alerts-scroll" role="region" aria-label="Danh sách cảnh báo gần nhất" tabindex="0"></div>
         </article>
 
         <article class="card">
@@ -341,14 +322,17 @@
               <span id="dashboardIndoorMiniMapStatus" class="dashboard-indoor-minimap-status" aria-live="polite">Đang chờ bản đồ thực</span>
             </div>
           </div>
-          <div class="floorplan-controls" aria-label="Điều khiển sơ đồ nhà">
-            <label class="btn btn-secondary btn-sm" for="indoorMapFile">Nạp sơ đồ JSON/CSV</label>
-            <input id="indoorMapFile" type="file" accept=".json,.csv,application/json,text/csv" hidden />
-            <a class="btn btn-secondary btn-sm" href="/api/v1/map/template" download>Tải JSON mẫu</a>
-            <a class="btn btn-secondary btn-sm" href="/api/v1/map/template.csv" download>Tải CSV mẫu</a>
-            <a class="btn btn-secondary btn-sm" href="/map_guide.html" target="_blank" rel="noopener">Hướng dẫn chỉnh sơ đồ</a>
-            <span id="indoorMapUploadStatus">Tường liền: vật cản · nét đứt: lối mở · hình vàng: nội thất</span>
-          </div>
+          <details class="floorplan-settings">
+            <summary>Cấu hình sơ đồ nhà</summary>
+            <div class="floorplan-controls" aria-label="Điều khiển sơ đồ nhà">
+              <label class="btn btn-secondary btn-sm" for="indoorMapFile">Nạp sơ đồ JSON/CSV</label>
+              <input id="indoorMapFile" type="file" accept=".json,.csv,application/json,text/csv" hidden />
+              <a class="btn btn-secondary btn-sm" href="/api/v1/map/template" download>Tải JSON mẫu</a>
+              <a class="btn btn-secondary btn-sm" href="/api/v1/map/template.csv" download>Tải CSV mẫu</a>
+              <a class="btn btn-secondary btn-sm" href="/map_guide.html" target="_blank" rel="noopener">Hướng dẫn chỉnh sơ đồ</a>
+              <span id="indoorMapUploadStatus">Tường liền: vật cản · nét đứt: lối mở · hình vàng: nội thất</span>
+            </div>
+          </details>
         </article>
 
         <!-- Card 3: Cảm biến điện thoại -->
@@ -377,12 +361,21 @@
               <strong id="dispPitch" class="sensor-value">Thẳng đứng (0°)</strong>
               <span id="dispOrientation" class="sensor-sub">Hướng: 0°</span>
             </div>
+            <div id="sensorSafetyCard" class="sensor-tile sensor-tile-wide sensor-safety-card is-safe" role="status" aria-live="assertive">
+              <span class="sensor-label">Trạng thái an toàn</span>
+              <strong id="sensorSafetyValue" class="sensor-value">AN TOÀN</strong>
+              <span id="sensorSafetyDetail" class="sensor-sub">Chưa phát hiện gia tốc bất thường</span>
+              <div class="sensor-safety-actions">
+                <span id="sosTimer" class="sensor-sos-timer hidden">20s</span>
+                <button id="btnSosEscalate" class="btn btn-danger btn-sm hidden" type="button">Leo thang SOS</button>
+                <button id="btnSosCancel" class="btn btn-secondary btn-sm hidden" type="button">Xác nhận an toàn</button>
+              </div>
+            </div>
           </div>
 
           <div class="phone-connect-card" aria-label="Mã QR kết nối điện thoại">
             <div class="phone-connect-text">
               <h3>Mở camera điện thoại</h3>
-              <p class="card-desc">Quét mã QR bằng điện thoại để bắt đầu truyền hình ảnh</p>
               <p id="phoneClientAddress" class="phone-client-address"></p>
             </div>
             <img id="phoneClientQr" class="phone-client-qr" alt="Mã QR mở giao diện điện thoại EchoCaree" width="160" height="160" loading="lazy" />
@@ -392,34 +385,7 @@
       </div>
     </section>
 
-    <!-- TAB 4: NHẬT KÝ WEBSOCKET -->
-    <section id="tab-logs" class="tab-panel">
-      <div class="two-col">
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2>Log WebSocket lưu từ file JSONL</h2>
-              <p class="card-desc">Đọc trực tiếp từ <code>/api/v1/logs/recent</code></p>
-            </div>
-            <button id="btnReloadLogs" class="btn btn-secondary btn-sm" type="button">Tải lại log</button>
-          </div>
-          <div id="wsLogsList" class="list-stack scroll-box"></div>
-        </article>
-
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h2>Cảnh báo hệ thống</h2>
-              <p class="card-desc">Các cảnh báo được ghi nhận từ luồng hoạt động.</p>
-            </div>
-          </div>
-          <h3 class="section-mini-title">Nhật ký Cảnh báo hệ thống</h3>
-          <div id="alertsList" class="list-stack scroll-box"></div>
-        </article>
-      </div>
-    </section>
-
-    <!-- TAB 5: HỒ SƠ NGƯỜI GIÁM HỘ VÀ HỖ TRỢ -->
+    <!-- TAB 4: HỒ SƠ, LIÊN HỆ VÀ CHẨN ĐOÁN -->
     <section id="tab-profile" class="tab-panel">
       <div class="two-col profile-overview-grid">
         <article class="card">
@@ -475,11 +441,22 @@
         </form>
         <div id="contactsList" class="list-stack profile-contacts-list"></div>
       </article>
+      <details id="diagnosticLogs" class="card diagnostic-logs">
+        <summary>Chẩn đoán hệ thống</summary>
+        <div class="card-header diagnostic-header">
+          <div>
+            <h2>Nhật ký WebSocket</h2>
+            <p class="card-desc">Các sự kiện gần đây để kiểm tra kết nối và hoạt động.</p>
+          </div>
+          <button id="btnReloadLogs" class="btn btn-secondary btn-sm" type="button">Tải lại log</button>
+        </div>
+        <div id="wsLogsList" class="list-stack scroll-box"></div>
+      </details>
     </section>
   </main>
 
-  <script src="./phone_feed.js?v=20261129-floorplan-v3"></script>
-  <script src="./app.js?v=20261128-housemap"></script>
+  <script src="./phone_feed.js?v=20261201-camera-safety"></script>
+  <script src="./app.js?v=20261201-camera-safety"></script>
 </body>
 
 </html>

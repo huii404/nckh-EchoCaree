@@ -84,6 +84,8 @@ class TestMergedSystem(unittest.TestCase):
             {"label": "laptop", "label_vi": "Laptop (Máy tính)", "confidence": 0.82, "bbox": [320, 100, 440, 220], "distance_m": 1.5},
         ]
         res1 = ai.search_target_object(frame, "tìm laptop", precomputed_obstacles=obs_two)
+        self.assertEqual(res1["status"], "UNCERTAIN")
+        res1 = ai.search_target_object(frame, "tìm laptop", precomputed_obstacles=obs_two)
         self.assertEqual(res1["status"], "FOUND")
         self.assertEqual(res1["direction"], "left")
         self.assertEqual(res1["earcon"], "TURN_LEFT")

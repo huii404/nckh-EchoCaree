@@ -1,5 +1,19 @@
 # Nhật ký Thay đổi Code & Thư mục (Controlled Changelog)
 
+- **[Codex] | 2026-12-01 12:10:** Giữ trạng thái tìm đồ đang chờ khi TTS/micro bận, đóng cửa sổ wake cũ sau lệnh tìm, hướng dẫn quay ngược theo heading điện thoại khi mất dấu; bổ sung lệnh voice tâm sự, đọc tóm tắt RSS VnExpress có ghi nguồn và phát câu hát tự sáng tác kèm giai điệu cục bộ trong `web_caregiver/phone_client.js`, `web_caregiver/phone_search_feedback.js`, `code/context_brain/unified_vision_engine.py`, `code/api/server.py`; cập nhật tham chiếu script trong `tests/phone_search_ui.test.js`.
+
+- **[Codex] | 2026-12-01 11:52:** Xóa thuật toán định vị camera bằng mốc vật thể đã không còn nơi gọi và các biến/reset đi kèm khỏi `code/api/server.py`; tách JavaScript điện thoại nguyên trạng khỏi `web_caregiver/phone_client.html` sang `web_caregiver/phone_client.js` để giảm HTML xuống còn phần trình bày; thêm chú thích cho vòng leo thang SOS backend.
+
+- **[Codex] | 2026-12-01 11:47:** Chuyển cảnh báo gia tốc/té ngã và thao tác xác nhận SOS vào card trạng thái trong tab Camera AI; xóa banner SOS toàn cục, đồng bộ card theo telemetry và thêm chú thích cho ngưỡng 24 m/s² trong `web_caregiver/index.html`, `web_caregiver/app.js`, `web_caregiver/phone_feed.js`, `web_caregiver/styles.css`; bổ sung kiểm tra cấu trúc dashboard trong `tests/dashboard_tabs.test.js`.
+
+- **[Codex] | 2026-12-01 11:32:** Cải tiến tìm vật tiếng Việt, xác nhận theo thời gian và giữ ghim khi mất dấu, trạng thái chưa chắc/chưa thấy, giới hạn phản hồi và bỏ tự kết thúc theo khoảng cách (`code/context_brain/unified_vision_engine.py`, `code/api/server.py`, `web_caregiver/phone_client.html`, `phone_search_feedback.js`); bổ sung thử nghiệm `tests/`, cập nhật hồi quy và tài liệu.
+
+- **[Codex] | 2026-12-01 11:22:** Giữ logic micro đã tích hợp trong `web_caregiver/phone_client.html`, xóa bài thử micro; thay thẻ trạng thái bản đồ bằng bước chân ước tính và giới hạn vùng cuộn cảnh báo (`web_caregiver/index.html`, `app.js`, `styles.css`); cập nhật tài liệu liên quan.
+
+- **[Codex] | 2026-12-01 11:07:** Gộp cảnh báo vào Tổng quan, chuyển log WebSocket sang mục chẩn đoán trong Hồ sơ & Cài đặt và thu gọn cấu hình sơ đồ Camera AI (`web_caregiver/index.html`, `app.js`, `styles.css`); thêm kiểm tra `tests/dashboard_tabs.test.js`; đồng bộ README, tài liệu kỹ thuật và sơ đồ UI.
+
+- **[Codex] | 2026-12-01 11:04:** Sửa trạng thái micro, lọc chuỗi bước mobile và rút gọn card QR (`web_caregiver/phone_client.html`, `phone_step_detector.js`, `index.html`, `app.js`); thêm kiểm thử mô phỏng trong `tests/`; cập nhật README, tài liệu kỹ thuật và sơ đồ UI.
+
 - **[Codex] | 2026-11-30:** Rà soát tài liệu với code và hiện vật checkout; sửa mô tả nghiên cứu tiền/thuốc, dữ liệu raw, sơ đồ Context Brain và liên kết báo cáo đã mất. Tạo `docs/promt_web/` gồm prompt chia phần và motion brief; tạo PDF review dự án.
 - **[Codex] | 2026-11-30:** Chỉnh trạng thái voice mobile thành nghe/đang đọc/đang mở lại micro để tránh nhấp nháy trạng thái khi callback TTS và recognition đua nhau; xoay mũi tên minimap quanh tâm vị trí và ghi rõ heading là hướng la bàn điện thoại, còn vector bước dùng heading này.
 - **[Codex] | 2026-11-30:** Hiển thị màu xanh lá khi micro nghe và xanh dương khi TTS đọc; tự đóng phiên voice search ở khoảng cách ước lượng ≤0,8 m; thêm earcon Web Audio cho tìm bắt đầu, rẽ trái/phải, va chạm, SOS, tới nơi; cập nhật hướng dẫn Gmail SMTP trong README.

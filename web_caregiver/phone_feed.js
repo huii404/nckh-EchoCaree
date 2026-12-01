@@ -434,6 +434,7 @@ function connectPhoneDashboardFeed() {
           fallEl.textContent = "CẢNH BÁO TÉ NGÃ KHẨN CẤP!";
           fallEl.style.color = "#ef4444";
         }
+        setCameraSafetyCard(true, "Phát hiện sự kiện té ngã từ điện thoại");
         fetchNearbyMedical(5);
       }
     } catch {
@@ -450,15 +451,22 @@ function handlePhoneTelemetry(t) {
   const pitchEl = document.getElementById("dispPitch");
   const orientEl = document.getElementById("dispOrientation");
 
+  // The threshold matches phone-side fall detection; each fresh sample can clear a past warning.
+  const acceleration = Number(t.accel?.mag);
+  const fallDetected = Number.isFinite(acceleration) && acceleration > 24.0;
+  setCameraSafetyCard(fallDetected, fallDetected
+    ? `Gia tốc ${acceleration.toFixed(2)} m/s² vượt ngưỡng 24 m/s²`
+    : "Chưa phát hiện gia tốc bất thường");
+
   if (t.steps !== undefined && stepsEl) {
     stepsEl.textContent = t.steps;
     if (cadEl) cadEl.textContent = t.simMode === "walk" ? "Nhịp: ~105 bước/phút" : "Nhịp: Bình thường";
   }
   if (t.accel && accelEl) {
-    accelEl.textContent = `${Number(t.accel.mag || 9.81).toFixed(2)} m/s²`;
-    if (Number(t.accel.mag) > 24.0 && fallEl) {
-      fallEl.textContent = "CẢNH BÁO TÉ NGÃ!";
-      fallEl.style.color = "#ef4444";
+    accelEl.textContent = `${(Number.isFinite(acceleration) ? acceleration : 9.81).toFixed(2)} m/s²`;
+    if (fallEl) {
+      fallEl.textContent = fallDetected ? "CẢNH BÁO TÉ NGÃ!" : "An toàn";
+      fallEl.style.color = fallDetected ? "#ef4444" : "";
     }
   }
   if (t.orientation && pitchEl) {
@@ -474,6 +482,19 @@ function handlePhoneTelemetry(t) {
     pitchEl.textContent = `${posture} (${p.toFixed(1)}°)`;
     if (orientEl) orientEl.textContent = `Roll: ${r.toFixed(1)}° · Hướng: ${h.toFixed(1)}°`;
   }
+}
+
+function setCameraSafetyCard(isDanger, detail) {
+  const card = document.getElementById("sensorSafetyCard");
+  const value = document.getElementById("sensorSafetyValue");
+  const description = document.getElementById("sensorSafetyDetail");
+  if (!card || !value || !description) return;
+  // SOS state comes from the dashboard API and must not be overwritten by a normal sensor sample.
+  if (card.classList.contains("is-sos")) return;
+  card.classList.toggle("is-danger", isDanger);
+  card.classList.toggle("is-safe", !isDanger);
+  value.textContent = isDanger ? "CẢNH BÁO TÉ NGÃ" : "AN TOÀN";
+  description.textContent = detail;
 }
 
 function renderPhoneAiResult(aiData) {

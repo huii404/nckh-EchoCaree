@@ -201,7 +201,8 @@ body {
   font-size: 0.86rem;
 }
 .overview-intro span { color: #334155; }
-.overview-priority-grid .card:first-child { border-top: 3px solid var(--warn); }
+.overview-priority-grid .card:first-child { border-top: 3px solid var(--warn); align-self: start; }
+.overview-alerts-scroll { max-height: 240px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
 
 /* Container & Cards */
 .container {
@@ -347,34 +348,6 @@ body {
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger-outline { background: #fff; color: var(--danger); border-color: #fca5a5; }
 
-/* SOS Banner */
-.sos-banner {
-  background: #fef2f2;
-  border: 2px solid var(--danger);
-  border-radius: var(--radius);
-  padding: 14px 16px;
-}
-.sos-banner-content {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-.sos-tag {
-  display: inline-block;
-  background: var(--danger);
-  color: #fff;
-  font-size: 0.7rem;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 4px;
-  margin-bottom: 4px;
-}
-.sos-countdown-box { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.sos-timer { font-size: 1.6rem; font-weight: 800; color: var(--danger); min-width: 52px; }
-.sos-actions { display: flex; gap: 8px; }
-
 /* Grids */
 .kpi-grid {
   display: grid;
@@ -506,7 +479,20 @@ body {
   pointer-events: none;
 }
 .dashboard-indoor-minimap svg { display: block; width: 100%; height: 100%; }
-.floorplan-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0 0; color: #a8b7cf; font-size: 12px; }
+.floorplan-settings { padding-top: 10px; }
+.sensor-safety-card {
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+.sensor-safety-card.is-safe { background: #f0fdf4; border-color: #86efac; }
+.sensor-safety-card.is-safe .sensor-value { color: #15803d; }
+.sensor-safety-card.is-danger { background: #fef2f2; border-color: #fca5a5; }
+.sensor-safety-card.is-danger .sensor-value { color: #dc2626; }
+.sensor-safety-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sensor-sos-timer { color: #b91c1c; font-size: 1.1rem; font-weight: 800; }
+.floorplan-settings summary, .diagnostic-logs > summary { cursor: pointer; font-weight: 600; }
+.floorplan-settings summary { color: #334155; font-size: 13px; }
+.diagnostic-header { margin-top: 16px; }
+.floorplan-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0 0; color: #475569; font-size: 12px; }
 .floorplan-controls label { cursor: pointer; }
 .dashboard-indoor-minimap-title,
 .dashboard-indoor-minimap-status {
@@ -633,6 +619,6 @@ body {
   .kpi-value { font-size: 1.25rem; }
   .profile-box, .form-grid-2 { grid-template-columns: 1fr; }
   .btn { width: 100%; }
-  .topbar-actions .btn, .card-header .btn, .sos-actions .btn, .list-item-actions .btn { width: auto; }
+  .topbar-actions .btn, .card-header .btn, .sensor-safety-actions .btn, .list-item-actions .btn { width: auto; }
   .sensor-grid { grid-template-columns: 1fr; }
 }

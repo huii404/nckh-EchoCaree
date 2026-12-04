@@ -1,0 +1,4 @@
+# Optional dependency set. Install a PyTorch/torchvision build matching the
+# machine (CPU or CUDA) using the official PyTorch selector before this file.
+-r requirements.txt
+timm>=0.9

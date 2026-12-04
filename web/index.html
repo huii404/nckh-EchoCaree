@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fa">
+  <title>EchoCare · Chăm sóc gia đình</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <section class="auth-gate" id="authGate" hidden aria-labelledby="authTitle">
+    <div class="auth-card">
+      <a class="brand auth-brand" href="#" aria-label="EchoCare"><span class="brand-mark" aria-hidden="true"><span></span><i></i></span><span class="brand-copy"><strong>EchoCare</strong><small>CHĂM SÓC GIA ĐÌNH</small></span></a>
+      <div class="auth-heading"><span class="care-eyebrow">HỒ SƠ GIA ĐÌNH</span><h1 id="authTitle">Đăng nhập</h1><p id="authDescription">Đăng nhập để xem thông tin chăm sóc.</p></div>
+      <form id="loginForm" class="auth-form" hidden><label>Email<input id="loginEmail" type="email" autocomplete="username" required></label><label>Mật khẩu<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="button button-primary" type="submit">Đăng nhập</button></form>
+      <form id="registerForm" class="auth-form" hidden><label>Họ và tên người giám hộ<input id="registerName" autocomplete="name" required maxlength="160"></label><label>Email<input id="registerEmail" type="email" autocomplete="email" required></label><label>Điện thoại <span class="form-hint">không bắt buộc</span><input id="registerPhone" type="tel" autocomplete="tel"></label><details class="auth-patient-details"><summary>Hồ sơ người được chăm sóc</summary><label>Họ và tên<input id="registerPatientName" maxlength="160"></label><label>Ngày sinh<input id="registerPatientDob" type="date"></label><label>Tình trạng thị lực<input id="registerVision" maxlength="120" placeholder="Ví dụ: khiếm thị"></label><label>Bệnh sử / lưu ý<textarea id="registerMedical" rows="2" maxlength="4000" placeholder="Dị ứng, bệnh nền, lưu ý"></textarea></label></details><label>Mật khẩu<input id="registerPassword" type="password" autocomplete="new-password" minlength="10" required><span class="form-hint">Ít nhất 10 ký tự</span></label><button class="button button-primary" type="submit">Tạo tài khoản</button></form>
+      <p id="authError" class="auth-error" role="alert"></p><button id="authSwitch" class="text-button auth-switch" type="button">Chưa có tài khoản? Đăng ký</button>
+    </div>
+  </section>
+  <div class="app-shell" id="appShell" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="EchoCare tổng quan">
+        <span class="brand-mark" aria-hidden="true"><span></span><i></i></span>
+        <span class="brand-copy"><strong>EchoCare</strong><small>CHĂM SÓC THÔNG MINH</small></span>
+      </a>
+
+      <div class="workspace-label">CHĂM SÓC</div>
+      <nav class="side-nav" aria-label="Điều hướng chính">
+        <button class="nav-link active" data-tab="overview"><span class="nav-icon">◫</span><span>Tổng quan</span></button>
+        <button class="nav-link" data-tab="care"><span class="nav-icon">♡</span><span>Chăm sóc & y tế</span></button>
+        <button class="nav-link" data-tab="camera"><span class="nav-icon">◎</span><span>Camera AI</span><span class="nav-dot" id="navCameraDot"></span></button>
+        <button class="nav-link" data-tab="logs"><span class="nav-icon">≡</span><span>Nhật ký</span></button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-note">
+        <span class="note-icon">✳</span>
+        <div><strong>Chăm sóc tại nhà</strong><p>Thông tin của gia đình bạn</p></div>
+        <span class="note-status" title="Core đang hoạt động"></span>
+      </div>
+      <div class="sidebar-footer"><button id="guardianProfileButton" class="guardian-profile-button" type="button" title="Mở hồ sơ người giám hộ"><span class="avatar">EC</span><span class="guardian-profile-copy"><strong id="accountName">EchoCare v2</strong><small>Người giám hộ</small></span></button><button id="logoutButton" class="footer-more" title="Đăng xuất" aria-label="Đăng xuất">↪</button></div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="breadcrumb"><span>EchoCare</span><span class="crumb-sep">/</span><strong id="breadcrumbPage">Tổng quan</strong></div>
+        <div class="topbar-actions">
+          <div class="connection-pill" id="connection"><span class="connection-light"></span><span>Đang kết nối</span></div>
+          <span class="top-divider"></span>
+          <span class="model-chip"><span class="model-chip-light"></span><span id="topModelStatus">Đang kiểm tra YOLO</span></span>
+        </div>
+      </header>
+
+      <div class="content-wrap">
+        <section id="overview" class="panel active" aria-label="Tổng quan">
+          <div class="page-heading care-page-heading care-page-heading--compact">
+            <div class="date-stamp"><span class="date-icon">◷</span><span id="localClock">—</span></div>
+          </div>
+          <article class="surface-card weather-card"><div class="care-card-heading"><div><span class="care-eyebrow">THỜI TIẾT KHU VỰC HIỆN TẠI</span><h2 id="weatherLocationTitle">Đang xác định vị trí</h2></div><button class="button button-quiet" id="weatherRefresh" type="button">Làm mới</button></div><p id="weatherStatus" role="status">Cho phép vị trí để xem dự báo tại nơi bạn đang ở.</p><div id="weatherDetails" class="weather-details" hidden></div><small class="weather-attribution">Dữ liệu: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · CC BY 4.0. Vị trí chỉ dùng khi mở trang và được trình duyệt cho phép.</small></article>
+          <div class="care-overview-grid">
+            <article class="surface-card care-card"><div class="care-card-heading"><div><span class="care-eyebrow">NHẮC UỐNG THUỐC</span><h2>Lịch hôm nay</h2></div><button class="text-button" data-open-tab="care">Mở lịch <span>→</span></button></div><div class="medication-item"><span class="medication-icon">✳</span><div class="medication-copy"><strong id="nextMedicationName">Chưa có lịch nhắc</strong><span id="nextMedicationDose">Thêm thuốc trong mục Chăm sóc</span></div><span class="medication-time" id="nextMedicationTime">—</span></div><div class="medication-item medication-muted"><span class="medication-icon">✓</span><div class="medication-copy"><strong id="medicationProgress">0 lời nhắc hôm nay</strong><span id="medicationProgressDetail">Lịch dùng thuốc sẽ hiển thị tại đây</span></div></div></article>
+            <article class="surface-card care-card"><div class="care-card-heading"><div><span class="care-eyebrow">HỒ SƠ NGƯỜI THÂN</span><h2 id="patientNameQuick">Chưa có hồ sơ</h2></div><button class="text-button" data-open-profile>Xem hồ sơ <span>→</span></button></div><p id="patientConditionQuick">Thêm thông tin người được chăm sóc</p></article>
+          </div>
+          <span id="patientGreeting" hidden>gia đình</span><span id="patientStatusCurrent" hidden></span>
+        </section>
+
+        <section id="camera" class="panel" aria-label="Camera AI">
+          <div class="camera-layout">
+            <article class="camera-stage-card">
+              <div class="stage-toolbar"><div class="stage-source"><span class="source-icon">◉</span><span><strong id="cameraSourceLabel">Camera trực tiếp</strong><small id="stageStatus">Sẵn sàng</small></span></div><div class="stage-camera-actions"><button id="simulateImpactButton" class="button button-secondary" type="button">Kiểm tra gửi email</button><span class="camera-live-badge" id="cameraLiveBadge"><i></i><span>CAMERA OFF</span></span><button class="button button-primary" id="cameraPageAction"><span>◉</span><span id="cameraPageLabel">Bật camera</span></button></div></div>
+              <p id="sensorAlertStatus" class="form-hint" role="status" hidden></p>
+              <input id="target" type="hidden">
+              <div class="video-wrap" id="videoWrap"><video id="preview" autoplay muted playsinline></video><canvas id="overlay" aria-hidden="true"></canvas><div class="video-placeholder" id="videoPlaceholder"><div class="placeholder-target"><span></span><i></i></div><strong>Đang chờ camera</strong><p>Camera tự khởi động sau khi đăng nhập và được cấp quyền.</p></div><div class="video-overlay-meta"><span>YOLO VISION</span><span id="videoClock">--:--:--</span></div></div>
+              <div class="voice-guidance" id="voiceGuidance"><span class="status-mini-dot" id="searchStatusDot"></span><div><strong id="searchStatus" role="status" aria-live="polite">Bật mic rồi nói: tìm đồ vật, đọc báo hoặc mở nhạc.</strong><p id="guidance">Trong khi phát âm thanh, nhấn Escape để dừng.</p></div><span id="speechWave" class="speech-wave" role="img" aria-label="Đang phát âm thanh" hidden><i></i><i></i><i></i><i></i><i></i></span></div>
+              <div class="stage-footer"><span>Hình ảnh xử lý cục bộ</span><span class="stage-footer-right">Frame không được lưu</span></div>
+            </article>
+            <aside class="camera-side-column">
+            </aside>
+          </div>
+        </section>
+
+        <section id="logs" class="panel" aria-label="Nhật ký chăm sóc">
+          <article class="surface-card logs-card"><ol id="careEvents" class="events"><li class="log-empty">Chưa có cập nhật chăm sóc.</li></ol></article>
+        </section>
+        <section id="care" class="panel" aria-label="Chăm sóc và y tế">
+          <div class="care-section-select"><label for="careSectionSelect">Nội dung</label><select id="careSectionSelect"><option value="careContent">Lịch chăm sóc và hồ sơ</option><option value="servicesContent">Dịch vụ y tế</option></select></div>
+          <div id="careContent"><article class="surface-card care-card care-master-card"><span class="care-eyebrow">CHĂM SÓC VÀ HỒ SƠ</span><h2>Lịch chăm sóc, thuốc và sức khỏe</h2>
+            <section class="medical-row">
+              <h3>Lịch nhắc sinh hoạt và bộ đếm giờ</h3>
+              <p class="reminder-help">Dùng mic trong Camera AI: nói “Hẹn giờ 10 phút” hoặc “Nhắc tôi nghỉ lúc 3 giờ chiều mỗi ngày”, rồi nói “Xác nhận”. Khi được nhắc, nói “Xong” hoặc “Hoãn 5 phút”. Để hủy, nói “Hủy lời nhắc số” và mã lịch.</p>
+              <ul id="habitReminders" aria-label="Lịch nhắc và phản hồi"></ul>
+            </section>
+            <section class="medical-row"><h3>Lịch nhắc thuốc · <span id="careTodayDateFull"></span></h3><form id="medicationForm" class="medication-form"><label>Tên thuốc<input id="medicationName" maxlength="160" required placeholder="Tên thuốc"></label><label>Liều dùng<input id="medicationDose" maxlength="500" placeholder="Liều theo toa"></label><label>Giờ nhắc<input id="medicationTime" type="time" required value="08:00"></label><button class="button button-primary" type="submit">Thêm lịch</button></form><div id="medicationSchedule" class="medication-schedule"><div class="care-empty">Chưa có lịch thuốc.</div></div></section>
+            <section class="medical-row"><h3>Ghi chú sức khỏe</h3><textarea id="healthNote" class="health-note" rows="3" placeholder="Dị ứng, lưu ý chăm sóc…"></textarea><button id="saveHealthNote" class="button button-secondary">Lưu ghi chú</button><p class="form-hint" id="healthNoteStatus">Lưu trên máy chủ cục bộ.</p></section>
+            <section id="profileFormSection" class="medical-row"><div class="care-card-heading"><div><h3>Thông tin người được chăm sóc</h3></div><button id="saveProfile" class="button button-secondary">Lưu hồ sơ</button></div><div class="patient-profile-fields"><label class="profile-field">Họ và tên<input id="profilePatientName" placeholder="Người được chăm sóc"></label><label class="profile-field">Ngày sinh<input id="profilePatientDob" type="date"></label><label class="profile-field">Tình trạng thị lực<input id="profileVision" placeholder="Ví dụ: khiếm thị"></label><label class="profile-field">Ghi chú bệnh sử cũ<textarea id="profileMedical" rows="2" placeholder="Thông tin cũ được giữ nguyên"></textarea></label></div><p class="form-hint" id="profileStatus">Thông tin được lưu trong SQLite trên máy chủ cục bộ.</p></section>
+            <section class="medical-row"><h3>Bệnh nền / tình trạng</h3><form id="conditionForm" class="record-form"><input id="conditionName" placeholder="Tên bệnh/tình trạng" required maxlength="160"><input id="conditionDate" type="date" aria-label="Ngày ghi nhận"><select id="conditionStatus" aria-label="Trạng thái"><option value="current">Đang theo dõi</option><option value="past">Tiền sử</option></select><input id="conditionNotes" placeholder="Ghi chú, nguồn ghi nhận"><button class="button button-secondary" type="submit">Thêm</button></form><div id="conditionList" class="record-list"></div></section>
+            <section class="medical-row"><h3>Dị ứng</h3><form id="allergyForm" class="record-form"><input id="allergyName" placeholder="Tác nhân dị ứng" required maxlength="160"><input id="allergyReaction" placeholder="Phản ứng đã ghi nhận" maxlength="300"><select id="allergySeverity" aria-label="Mức độ"><option value="">Mức độ chưa rõ</option><option>Nhẹ</option><option>Vừa</option><option>Nặng</option></select><input id="allergyNotes" placeholder="Ghi chú"><button class="button button-secondary" type="submit">Thêm</button></form><div id="allergyList" class="record-list"></div></section>
+            <section class="medical-row"><h3>Phẫu thuật / nhập viện</h3><form id="historyForm" class="record-form"><input id="historyType" placeholder="Sự kiện" required maxlength="160"><input id="historyDate" type="date" aria-label="Ngày xảy ra"><input id="historyFacility" placeholder="Cơ sở y tế" maxlength="200"><input id="historyNotes" placeholder="Ghi chú"><button class="button button-secondary" type="submit">Thêm</button></form><div id="historyList" class="record-list"></div></section>
+          </article>
+          </div><div id="servicesContent" hidden>
+            <article class="surface-card care-card medical-services-card"><span class="care-eyebrow">DỊCH VỤ Y TẾ</span><h2>Liên hệ và tìm cơ sở</h2>
+              <section class="medical-row"><h3>Danh bạ y tế gia đình</h3><form id="medicalContactForm" class="medical-contact-form"><input id="contactName" required maxlength="160" placeholder="Tên dịch vụ/người liên hệ"><select id="contactType" aria-label="Loại liên hệ"><option value="emergency">Cấp cứu</option><option value="hospital">Bệnh viện</option><option value="doctor">Bác sĩ</option><option value="family">Người thân</option><option value="other">Khác</option></select><input id="contactSpecialty" maxlength="200" placeholder="Chuyên khoa"><input id="contactPhone" type="tel" maxlength="40" placeholder="Số điện thoại"><input id="contactAddress" maxlength="300" placeholder="Địa chỉ"><input id="contactArea" maxlength="200" placeholder="Tỉnh/thành, quận/huyện"><input id="contactHours" maxlength="160" placeholder="Giờ hoạt động"><input id="contactNotes" maxlength="500" placeholder="Ghi chú"><button class="button button-primary" type="submit">Thêm liên hệ</button></form><div id="medicalContacts" class="medical-contact-list"></div></section>
+              <section class="medical-row">
+                <div class="care-card-heading">
+                  <h3>Cơ sở y tế gần bạn</h3>
+                  <button id="nearbyFacilitiesRefresh" type="button" class="button button-secondary">Cập nhật vị trí</button>
+                </div>
+                <p id="nearbyFacilitiesStatus" class="form-hint" role="status"></p>
+                <div id="nearbyFacilitiesResults"></div>
+                <p class="form-hint">Khoảng cách đường chim bay. Xác nhận thông tin trước khi đến.
+                  <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
+                </p>
+              </section>
+              <section class="medical-row"><h3>Tìm cơ sở theo chuyên khoa</h3><form id="facilitySearchForm" class="facility-search-form"><select id="facilitySpecialty" aria-label="Chuyên khoa hoặc nhu cầu"><option value="bệnh viện đa khoa">Bệnh viện đa khoa</option><option value="cấp cứu">Cấp cứu</option><option value="tim mạch">Tim mạch</option><option value="hô hấp">Hô hấp</option><option value="mắt">Mắt</option><option value="nội tiết">Nội tiết</option><option value="thần kinh">Thần kinh</option><option value="phục hồi chức năng">Phục hồi chức năng</option></select><input id="facilityArea" required maxlength="160" placeholder="Tỉnh/thành hoặc quận/huyện"><button class="button button-secondary" type="submit">Tìm trên bản đồ</button></form><p class="form-hint">Xác nhận trực tiếp thông tin cơ sở. EchoCare không gửi bệnh án lên bản đồ.</p></section>
+            </article>
+          </div>
+        </section>
+      </div>
+      <dialog id="guardianDialog" class="guardian-dialog"><form method="dialog"><div class="care-card-heading"><div><span class="care-eyebrow">TÀI KHOẢN GIA ĐÌNH</span><h2>Thông tin người giám hộ</h2></div><button class="button button-quiet" value="cancel" aria-label="Đóng">Đóng</button></div></form><label class="profile-field">Họ và tên<input id="profileGuardianName" placeholder="Họ và tên"></label><label class="profile-field">Điện thoại<input id="profileGuardianPhone" type="tel" placeholder="Số liên hệ"></label><label class="profile-field">Email<input id="profileGuardianEmail" type="email" placeholder="Email"></label><p class="form-hint" id="guardianProfileStatus">Thông tin được lưu trong SQLite trên máy chủ cục bộ.</p><button id="saveGuardianProfile" class="button button-primary" type="button">Lưu thông tin</button></dialog>
+      <footer class="app-footer"><span>EchoCare <i>·</i> Chăm sóc gia đình</span><span>Riêng tư trên thiết bị này</span></footer>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
+
+
+
+
+

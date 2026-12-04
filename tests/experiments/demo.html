@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EchoCare v2 · Mic Trợ lý</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 16px; background: #f6f8fb; color: #1a202c; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    h1 { font-size: 1.3rem; margin: 0 0 14px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    input[type="text"], select { padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 0.95rem; }
+    input[type="text"] { flex: 1; min-width: 200px; }
+    button { padding: 10px 14px; border: 0; border-radius: 8px; cursor: pointer; background: #2563eb; color: #fff; font-weight: 600; font-size: 0.92rem; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary { background: #e2e8f0; color: #1e293b; }
+    .display-box { margin-top: 4px; padding: 14px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0; min-height: 72px; line-height: 1.55; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #dbeafe; color: #1e40af; font-size: 0.78rem; margin-right: 6px; font-weight: 600; }
+    audio { width: 100%; margin-top: 10px; }
+    ul { padding-left: 18px; margin: 10px 0 0; }
+    li { margin-bottom: 6px; }
+    .hint { margin: 10px 0 0; font-size: 0.85rem; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>EchoCare v2 · Mic Trợ lý (Đọc báo &amp; Phát nhạc)</h1>
+    <div class="row">
+      <button id="micBtn" type="button" aria-pressed="false">🎙 Bật Mic</button>
+      <label class="sr-only" for="cmdInput">Lệnh đọc báo hoặc phát nhạc</label>
+      <input id="cmdInput" type="text" placeholder='Nói hoặc nhập: "Đọc báo sức khỏe", "Mở nhạc Trịnh", "Bật đài VOV3"...'>
+      <select id="voiceSelect" title="Giọng đọc tiếng Việt">
+        <option value="female">Nữ (Hoài My)</option>
+        <option value="male">Nam (Nam Minh)</option>
+      </select>
+    </div>
+    <div class="row" style="margin-top: 10px;">
+      <button id="sendBtn" type="button">Gửi lệnh</button>
+      <button id="nextNewsBtn" class="secondary" type="button">Tin tiếp theo</button>
+    </div>
+    <p class="hint">Bật Mic 1 lần để nghe liên tục: khi đang đọc báo hoặc phát nhạc, chỉ cần nói <strong>"Dừng"</strong> hoặc <strong>"Tắt nhạc"</strong> là hệ thống ngắt ngay và sẵn sàng lệnh mới.</p>
+  </div>
+
+  <div class="card">
+    <div class="display-box" id="displayArea" role="status" aria-live="polite" aria-atomic="true">Sẵn sàng. Hãy bấm Bật Mic hoặc nhập yêu cầu ở trên.</div>
+    <audio id="ttsPlayer" controls hidden></audio>
+    <audio id="mediaPlayer" controls hidden></audio>
+    <ul id="trackList"></ul>
+  </div>
+
+  <script>
+    const displayArea = document.getElementById("displayArea");
+    const cmdInput = document.getElementById("cmdInput");
+    const ttsPlayer = document.getElementById("ttsPlayer");
+    const mediaPlayer = document.getElementById("mediaPlayer");
+    const voiceSelect = document.getElementById("voiceSelect");
+    const trackList = document.getElementById("trackList");
+    const sendBtn = document.getElementById("sendBtn");
+    const micBtn = document.getElementById("micBtn");
+
+    let cmdAbort = null;
+    let activeRec = null;
+    let keepListening = false;
+    let restartTimer = null;
+    let playbackGeneration = 0;
+
+    const SR_STYLE = document.createElement("style");
+    SR_STYLE.textContent = ".sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}";
+    document.head.appendChild(SR_STYLE);
+
+    function isPlaybackActive() {
+      return (!ttsPlayer.paused && !ttsPlayer.ended) || (!mediaPlayer.paused && !mediaPlayer.ended);
+    }
+
+    function normalizeVi(text) {
+      return String(text || "")
+        .toLowerCase()
+        .replace(/đ/g, "d")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9 ]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function stopTts() {
+      playbackGeneration += 1;
+      ttsPlayer.onended = null;
+      ttsPlayer.onerror = null;
+      ttsPlayer.pause();
+      ttsPlayer.removeAttribute("src");
+      ttsPlayer.load();
+      ttsPlayer.hidden = true;
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    }
+
+    function stopMedia() {
+      mediaPlayer.pause();
+      mediaPlayer.removeAttribute("src");
+      mediaPlayer.load();
+      mediaPlayer.hidden = true;
+      trackList.innerHTML = "";
+    }
+
+    function stopMic() {
+      keepListening = false;
+      clearTimeout(restartTimer);
+      if (activeRec) { try { activeRec.abort(); } catch {} }
+      micBtn.textContent = "🎙 Bật Mic";
+      micBtn.setAttribute("aria-pressed", "false");
+    }
+
+    function resetSession(message = "Đã dừng và sẵn sàng cho phiên mới.") {
+      if (cmdAbort) { cmdAbort.abort(); cmdAbort = null; }
+      commandController = null;
+      stopTts();
+      stopMedia();
+      stopMic();
+      cmdInput.value = "";
+      displayArea.textContent = message;
+    }
+
+    function speakFallbackBrowser(text, onFinished = null) {
+      if (!text || !("speechSynthesis" in window)) { if (onFinished) onFinished(); return; }
+      const viVoice = window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith("vi"));
+      if (!viVoice) { displayArea.textContent = "Không tải được giọng đọc. Bạn có thể dùng trình phát âm thanh hoặc đọc nội dung trên màn hình."; if (onFinished) onFinished(); return; }
+      const u = new SpeechSynthesisUtterance(text);
+      u.voice = viVoice;
+      u.lang = "vi-VN";
+      u.onend = onFinished;
+      window.speechSynthesis.speak(u);
+    }
+
+    function speakStream(text, onFinished = null) {
+      if (!text) {
+        if (onFinished) onFinished();
+        return;
+      }
+      stopTts();
+      const generation = playbackGeneration;
+      const url = `/api/exp/tts?voice=${encodeURIComponent(voiceSelect.value)}&text=${encodeURIComponent(text)}`;
+      ttsPlayer.src = url;
+      ttsPlayer.hidden = false;
+      ttsPlayer.onended = () => {
+        ttsPlayer.onended = null;
+        if (onFinished) onFinished();
+      };
+      ttsPlayer.onerror = () => {
+        ttsPlayer.onerror = null;
+        if (generation !== playbackGeneration) return;
+        if (onFinished) speakFallbackBrowser(text, onFinished);
+        else {
+          speakFallbackBrowser(text);
+          displayArea.textContent = `Không phát được audio TTS. Đang đọc bằng giọng của trình duyệt. ${text}`;
+        }
+      };
+      ttsPlayer.play().catch(() => {
+        if (generation !== playbackGeneration) return;
+        ttsPlayer.onerror?.();
+      });
+    }
+
+    function playTrack(track, allTracks) {
+      mediaPlayer.hidden = false;
+      mediaPlayer.src = track.stream_url;
+      mediaPlayer.play().catch(() => {
+        const message = document.createElement("p");
+        message.className = "hint";
+        message.textContent = "Trình duyệt chưa tự phát được. Hãy dùng nút Phát trên trình phát.";
+        displayArea.append(message);
+      });
+      trackList.innerHTML = "";
+      for (const t of allTracks) {
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.className = "secondary";
+        btn.textContent = `Phát ${t.title} — ${t.artist}`;
+        btn.setAttribute("aria-label", `Phát ${t.title}, nghệ sĩ ${t.artist}`);
+        btn.onclick = () => playTrack(t, allTracks);
+        li.appendChild(btn);
+        trackList.appendChild(li);
+      }
+    }
+
+    async function readFullArticle(url) {
+      displayArea.textContent = "Đang tải toàn bộ bài viết...";
+      try {
+        const res = await fetch(`/api/exp/news/article?url=${encodeURIComponent(url)}`, {signal: commandController.signal});
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data.tts_text) {
+          displayArea.textContent = data.truncated ? `Bài viết được rút gọn. ${data.tts_text}` : data.tts_text;
+          speakStream(displayArea.textContent);
+        } else {
+          displayArea.textContent = "Không tìm thấy nội dung bài viết để đọc.";
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") displayArea.textContent = `Không tải được bài viết: ${err.message}`;
+      }
+    }
+
+    let commandController = null;
+    async function sendText(text) {
+      const clean = (text || "").trim();
+      if (!clean) return;
+      if (hasStopKeyword(clean)) {
+        resetSession("Đã nhận lệnh dừng và làm mới phiên. Mời bạn nói lệnh mới.");
+        return;
+      }
+
+      if (cmdAbort) cmdAbort.abort();
+      cmdAbort = new AbortController();
+      commandController = cmdAbort;
+      sendBtn.disabled = true;
+      displayArea.textContent = `Đang xử lý: "${clean}"...`;
+
+      try {
+        const res = await fetch("/api/exp/voice/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: clean }),
+          signal: cmdAbort.signal,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+        if (data.intent === "stop_media" || data.reset) {
+          resetSession("Đã dừng phát và làm mới phiên. Bạn có thể nói lệnh mới.");
+          return;
+        }
+
+        if (data.end_of_news) {
+          displayArea.textContent = data.speech_text;
+          speakStream(data.speech_text);
+          return;
+        }
+
+        if (data.article) {
+          stopMedia();
+          displayArea.replaceChildren();
+          const title = document.createElement("strong");
+          title.textContent = data.article.title || "Bài báo";
+          const speech = document.createElement("p");
+          speech.textContent = data.speech_text || "";
+          const detailButton = document.createElement("button");
+          detailButton.className = "secondary";
+          detailButton.type = "button";
+          detailButton.textContent = "Đọc chi tiết bài này";
+          detailButton.addEventListener("click", () => readFullArticle(data.article.link));
+          displayArea.append(title, speech, detailButton);
+          speakStream(data.speech_text);
+        } else if (data.track) {
+          displayArea.textContent = data.speech_text || "Đang chuẩn bị phát.";
+          speakStream(data.speech_text, () => playTrack(data.track, data.tracks || []));
+        } else {
+          displayArea.textContent = data.speech_text || "Đã xử lý lệnh.";
+          speakStream(data.speech_text);
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          displayArea.textContent = `Lỗi xử lý: ${err.message}`;
+        }
+      } finally {
+        sendBtn.disabled = false;
+        if (cmdAbort === commandController) cmdAbort = null;
+      }
+    }
+
+    sendBtn.onclick = () => sendText(cmdInput.value);
+    document.getElementById("nextNewsBtn").onclick = () => sendText("tin tiếp theo");
+    cmdInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendText(e.target.value);
+    });
+
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    function startContinuousMic() {
+      if (!Recognition || !keepListening || activeRec) return;
+      const rec = new Recognition();
+      rec.lang = "vi-VN";
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      activeRec = rec;
+
+      rec.onstart = () => {
+        micBtn.textContent = "🔴 Mic đang bật";
+        micBtn.setAttribute("aria-pressed", "true");
+      };
+
+      rec.onresult = (e) => {
+        for (let i = e.resultIndex; i < e.results.length; i += 1) {
+          const result = e.results[i];
+          const transcript = (result[0]?.transcript || "").trim();
+          if (!transcript) continue;
+
+          // Không nhận lệnh khi phát để tránh âm thanh đầu ra tranh chấp mic.
+          if (isPlaybackActive()) continue;
+
+          if (result.isFinal) {
+            cmdInput.value = transcript;
+            sendText(transcript);
+          }
+        }
+      };
+
+      rec.onerror = (e) => {
+        if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+          keepListening = false;
+          micBtn.textContent = "🎙 Bật Mic";
+          displayArea.textContent = `Không có quyền Mic (${e.error}).`;
+        }
+      };
+
+      rec.onend = () => {
+        activeRec = null;
+        if (keepListening) {
+          clearTimeout(restartTimer);
+          restartTimer = setTimeout(startContinuousMic, isPlaybackActive() ? 900 : 250);
+        } else {
+          micBtn.textContent = "🎙 Bật Mic";
+          micBtn.setAttribute("aria-pressed", "false");
+        }
+      };
+
+      try {
+        rec.start();
+      } catch {
+        activeRec = null;
+      }
+    }
+
+    if (!Recognition) {
+      micBtn.disabled = true;
+      micBtn.textContent = "Không hỗ trợ Mic";
+    } else {
+      micBtn.onclick = () => {
+        keepListening = !keepListening;
+        if (!keepListening) {
+          clearTimeout(restartTimer);
+          if (activeRec) { try { activeRec.stop(); } catch {} }
+          micBtn.textContent = "🎙 Bật Mic";
+          micBtn.setAttribute("aria-pressed", "false");
+          displayArea.textContent = "Đã tắt mic. Bạn có thể nhập lệnh hoặc bật mic lại.";
+          return;
+        }
+        if (!activeRec) {
+          displayArea.textContent = "Mic đang lắng nghe liên tục...";
+          startContinuousMic();
+        }
+      };
+    }
+
+    window.addEventListener("beforeunload", () => {
+      keepListening = false;
+      clearTimeout(restartTimer);
+      if (activeRec) { try { activeRec.abort(); } catch {} }
+    });
+  </script>
+</body>
+</html>

@@ -1,49 +1,42 @@
-# QUY TẮC LÀM VIỆC DỰ ÁN (TEAM & AI WORKFLOW RULES)
+# Quy tắc làm việc – EchoCare v2
 
-Tài liệu này quy định các nguyên tắc bắt buộc khi phát triển dự án (bao gồm cả quá trình phối hợp giữa thành viên nhóm và AI).
+Tài liệu này quy định các nguyên tắc chung khi phát triển, chỉnh sửa mã nguồn, cập nhật tài liệu và làm việc trên dự án **EchoCare v2**.
 
-## 1. Minh chứng Trao đổi User & AI
+---
 
-- Mọi phiên làm việc quan trọng giữa người dùng và AI được lưu **ngắn gọn** tại `docs/chat_logs/` (đặt tên `YYYY-MM-DD_chu_de.md`), chỉ cần ghi rõ: **thời gian** và **đã sửa gì** (không cần viết dài dòng).
+## 1. Quy tắc cốt lõi
 
-## 2. Quản lý Nhánh Git (Branching)
+1. **Định dạng quy tắc**: Lưu và duy trì quy tắc làm việc tại file `quy_tac_lam_viec.md` (không dấu, định dạng Markdown).
+2. **Đồng bộ tài liệu (`.docx`, `.md`)**: Mọi thay đổi về mã nguồn, tính năng, API, cấu hình hoặc kiến trúc **bắt buộc** phải cập nhật tương ứng vào các file tài liệu `.md` (như `README.md`, `docs/*.md`) và các file `.docx` liên quan (ví dụ hồ sơ mô tả trong `docs/noi-quy/`).
+3. **Ghi nhật ký thay đổi (Changelog / README Log)**: Sau mỗi lần chỉnh sửa, phải ghi rõ **đã thay đổi phần nào, file nào, lý do và kết quả** vào mục nhật ký (`## Log` / `Changelog`) trong `README.md` (hoặc file log được chỉ định).
 
-- **Không push trực tiếp lên nhánh `main`.**
-- Luôn tạo và push code lên nhánh phụ theo quy ước:
-  - Tính năng mới: `feature/<ten-tinh-nang>` (ví dụ: `feature/lifestyle-tracker`)
-  - Sửa lỗi: `fix/<ten-loi>`
-  - Tài liệu: `docs/<ten-tai-lieu>`
-- Chỉ merge vào `main` sau khi đã tự rà soát và kiểm tra không làm hỏng chức năng khác.
+---
 
-## 3. Vibe Code có Kiểm soát (Controlled Changelog)
+## 2. Quy trình phát triển & chỉnh sửa code
 
-- Mọi thay đổi về đoạn code, tài liệu hoặc thêm/xóa thư mục phải được ghi lại rõ ràng trong [docs/CHANGELOG_CODE.md](./docs/CHANGELOG_CODE.md) theo đúng định dạng chuẩn để dễ kiểm soát:
-  ```markdown
-  - **[Tên người làm] | YYYY-MM-DD HH:MM:** Nội dung thay đổi (File / thư mục bị tác động, khoảng dòng `L12–L45` và lý do thay đổi).
-  ```
-- Ví dụ:
-  - `**[Đức Huy] | 2026-11-21 04:30:** Cập nhật lọc nhiễu EMA trong code/lifestyle_tracker/step_counter.py (L90–L145) để giảm đếm bước giả.`
+- **Đọc kỹ trước khi sửa**: Luôn kiểm tra luồng hoạt động hiện tại và các module liên quan (`app/`, `web/`, `configs/`, `tests/`) trước khi thay đổi.
+- **Thử nghiệm tách biệt**: Các tính năng mới hoặc thử nghiệm (như voice, RSS, TTS, cảm biến) nên được kiểm chứng trong `tests/` trước khi tích hợp chính thức vào `app/`.
+- **Kiểm thử sau khi sửa**:
+  - Chạy lại các bài test liên quan trong `tests/` sau mỗi thay đổi.
+  - Nếu sửa mã backend (`app/`), cần dừng tiến trình Uvicorn cũ và khởi động lại để xác minh thực tế.
+  - Kiểm tra không phát sinh lỗi hồi quy trên các luồng chính (Camera AI, Voice, Care/Dashboard).
+- **Giữ code gọn và nhất quán**: Không để lại code thừa, file tạm không dùng đến, hoặc logic trùng lặp. Nếu thêm biến môi trường mới, phải cập nhật vào `.env.example`.
 
-## 4. Bảo mật API, Tài liệu & Dữ liệu Cá nhân (`.gitignore`)
+---
 
-- **Tuyệt đối không commit** API key, file `.env`, thông tin cá nhân thật của người dùng, hồ sơ y tế thật, hoặc dữ liệu ảnh/GPS thật lên GitHub.
-- Mọi file nhạy cảm phải được khai báo trong `.gitignore`. Chỉ commit file cấu hình mẫu dạng `*_sample.json` hoặc `.env.example`.
+## 3. Quản lý Model AI & Dữ liệu
 
-## 5. Đồng bộ Tài liệu khi Thay đổi Tính năng
+- **Không ghi đè checkpoint gốc**: Khi huấn luyện hoặc cập nhật model YOLO mới (đồ vật, tiền, thuốc...), sử dụng `tools/promote_model.py` để tạo phiên bản mới kèm SHA-256 và manifest, tuyệt đối không ghi đè trực tiếp lên checkpoint nền.
+- **Bảo vệ dữ liệu người dùng**:
+  - Không commit dữ liệu thật (`data/echocare.db`, `.env`, thông tin SMTP, mật khẩu, dữ liệu nhạy cảm) lên kho mã nguồn.
+  - Không lưu trữ frame camera YOLO vào nhật ký hệ thống hoặc cơ sở dữ liệu chăm sóc.
+- **Trung thực về giới hạn kỹ thuật**: Trong tài liệu và báo cáo NCKH/cuộc thi, luôn nêu rõ phạm vi hoạt động và giới hạn của prototype (ví dụ: độ chính xác model, thiết bị hỗ trợ, cảnh báo cảm biến chỉ mang tính tham khảo).
 
-- Bất kỳ khi nào **thêm, bớt hoặc chỉnh sửa** 1 tính năng, bắt buộc cập nhật đồng bộ:
-  1. [README.md](./README.md) ở thư mục gốc.
-  2. File tổng hợp kỹ thuật [y_tuong_vide_coding_chi_tiet.md](./y_tuong_vide_coding_chi_tiet.md).
-  3. Các sơ đồ liên quan trong `docs/diagrams/`.
+---
 
-## 6. Chống Làm việc Hời hợt (Self-Review & Phản biện ngầm)
+## 4. Quy tắc trình bày & bàn giao sau mỗi phiên làm việc
 
-- Trước khi chốt bất kỳ file tài liệu hoặc đoạn code nào:
-  1. Tự đặt câu hỏi phản biện: *Có khả thi với nguồn lực/vật liệu hiện tại không? Có mâu thuẫn với định hướng Web–App–Lifestyle không? Có để sót nội dung cũ lỗi thời không?*
-  2. Nếu thấy cấn hoặc bất ổn, sửa triệt để ngay trước khi hoàn tất.
-
-## 7. Quy tắc Bổ sung (Chuẩn kỹ thuật & Pháp lý)
-
-- **Đặt tên file/thư mục:** Dùng tiếng Anh hoặc tiếng Việt **không dấu**, viết thường dạng `snake_case` (tránh dấu cách và ký tự đặc biệt để không lỗi đường dẫn trên Windows/Linux/Git).
-- **Giấy phép Mã nguồn mở (Open-Source License):** Trước khi đưa repo GitHub nào làm core, bắt buộc kiểm tra `LICENSE` và tải `README.md` về `docs/repo_reviews/` để đánh giá. Chỉ ưu tiên **MIT, Apache-2.0, BSD, ISC**; tránh các thư viện **AGPL-3.0 / GPL-3.0** nếu dự án có hướng đóng gói thương mại.
-- **Kiểm tra trước khi commit:** Không commit file rác (`__pycache__/`, `.pyc`, file tạm Word `~$*.docx`, ảnh nháp).
+Mỗi khi hoàn thành một tác vụ hoặc yêu cầu chỉnh sửa, cần tóm tắt rõ ràng:
+1. **Phần đã thay đổi**: Liệt kê file/module đã sửa hoặc thêm mới.
+2. **Tài liệu đã cập nhật**: Xác nhận đã cập nhật `.md` / `.docx` và ghi `README` log chưa (nếu chưa cập nhật `.docx` tự động được thì phải nhắc rõ phần cần bổ sung thủ công).
+3. **Trạng thái kiểm thử**: Đã chạy lệnh test/kiểm tra nào và kết quả thực tế ra sao.
